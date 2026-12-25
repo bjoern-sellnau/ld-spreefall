@@ -83,7 +83,7 @@ export class Pickups {
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, -0.7]]) {
           if (w.raycast(x, g + 1.0, z, dx, 0, dz, 2.2)) { boxed = true; break; }
         }
-        if (boxed) continue;
+        if (boxed || (w.indoors && w.indoors(x, z))) continue;
         let tooClose = false;
         for (const p of this.pads) {
           if (Math.hypot(p.x - x, p.z - z) < 45) { tooClose = true; break; }

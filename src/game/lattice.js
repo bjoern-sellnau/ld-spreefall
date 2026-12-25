@@ -326,6 +326,8 @@ export class Lattice {
     };
     for (let t = 0; t < tris; t++) {
       const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+      // Struck out: a parked car was here, and is a car now (src/engine/unpark.js).
+      if (a === b) continue;
       const o = m.vOff + a * VERTEX_STRIDE, flags = v.getUint8(o + 17);
       const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
       const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];

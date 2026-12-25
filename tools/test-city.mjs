@@ -1373,17 +1373,21 @@ async function run() {
     const n = { gun: 0, rockets: 0 };
     const f0 = s.vehicles.onFire, l0 = s.vehicles.onLaunch;
     s.vehicles.onFire = (a, b) => { n.gun++; f0(a, b); };
-    s.vehicles.onLaunch = (a, b) => { n.rockets++; l0(a, b); };
+    // The rocket itself, as it leaves. Looked for afterwards among what is in
+    // the air it was not there once in the real city: they are kept and used
+    // again, and it had been a round of the cannon a moment before.
+    let left = null;
+    s.vehicles.onLaunch = (a, b) => { n.rockets++; l0(a, b); left = s.projectiles.active[s.projectiles.active.length - 1]; };
+    // High enough that there is nothing in front of it but air.
+    j.y = Math.max(j.y, s.world.groundHeight(j.x, j.z) + 260);
     s.input.fire = true;
     for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
     s.input.fire = false;
-    const was = new Set(s.projectiles.active);
     s.input.secondary = true;
     for (let i = 0; i < 6; i++) s.fixedForTest(1 / 60);
     s.input.secondary = false;
-    const r = s.projectiles.active.find((b) => !was.has(b) && b.weapon === 'jet');
-    // As far ahead as it gets in half a second or until it meets something:
-    // whoever turns over the roofs has one of them in front of him.
+    const r = left && left.weapon === 'jet' ? left : null;
+    // As far ahead as it gets in half a second or until it meets something.
     let ahead = 0;
     for (let i = 0; i < 30 && r && r.alive; i++) { s.fixedForTest(1 / 60); ahead = Math.max(ahead, Math.hypot(r.x - j.x, r.y - j.y, r.z - j.z)); }
     const jet = { gun: n.gun, rockets: n.rockets, ahead: Math.round(ahead) };
@@ -1697,6 +1701,102 @@ async function run() {
     small.skip || (small.points > 4 && small.worst < 0.4),
     small.skip ? small.why : `worst ${small.worst} m apart over ${small.points} points`);
 
+  // --- what a parked car looks like -----------------------------------------
+  // The nets are made by a worker while one walks, and what they are made of
+  // is one shader, so nothing but a picture says that all of it is there: the
+  // same street with its cars and without, then one of them with a few rounds
+  // in its door, and burnt out.
+  const sight = await page.evaluate(async () => {
+    const s = window.spreefall, actors = s.renderer.actors, park = actors.carpark, gl = s.renderer.gl;
+    const { PAINTS, hullOf } = await import('/src/game/coaches.js');
+    const frame = async (n = 2) => {
+      await s.frames(n);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, buf = new Uint8Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      return buf;
+    };
+    const other = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24;
+    s.demolition.reset(); s.renderer.clearCollapses(); s.cars.reset();
+    s.setTime(12); s.state.holstered = true;
+    for (let i = 0; i < 900 && park.left; i++) { await s.frames(1); await new Promise((r) => setTimeout(r, 20)); }
+    if (park.left) return { skip: false, why: `${park.left} nets are not there yet`, share: 0 };
+    // A light one, so that a hole and soot show, with room beside it to stand.
+    // Both out in the open: the city made up for want of the real one has a car
+    // here and there in a house, and whoever stands in one with it sees out
+    // through its walls until something tears them open.
+    const cells = s.demolition.lattice;
+    const housed = (x, z) => { cells.prepare(x, z, x, z); const q = cells.columnAt(x, z); return !!q && q.n > 0 && q.stands(0); };
+    let best = null;
+    const [px, pz] = [s.player.x, s.player.z];
+    for (const c of s.cars.list) {
+      const near = Math.hypot(c.x - px, c.z - pz);
+      if (near > 900 || (best && near >= best.near) || !(c.taxi || ['white', 'silver', 'yellow', 'orange', 'beige'].includes(PAINTS[c.paint] ? PAINTS[c.paint].name : c.paint.name))) continue;
+      for (const side of [1, -1]) {
+        const x = c.x + Math.cos(c.yaw) * 6 * side, z = c.z - Math.sin(c.yaw) * 6 * side, g = s.world.groundHeight(x, z);
+        if (Math.abs(g - s.world.groundHeight(c.x, c.z)) > 0.3 || s.world.tallestNear(x, z, 1.2) > 0.4 || housed(x, z) || housed(c.x, c.z)) continue;
+        const hit = s.world.raycast(x, g + 1.0, z, (c.x - x) / 6, 0, (c.z - z) / 6, 9);
+        if (!hit || Math.abs(hit.t - 6 + hullOf(c.sort).W / 2) > 0.15) continue;
+        best = { car: c, near, x, z, side, yaw: Math.atan2(x - c.x, z - c.z) };
+        break;
+      }
+    }
+    if (!best) return { skip: true, why: 'no light car with room beside it in this district' };
+    const { car } = best;
+    s.teleport(best.x, best.z); s.look(best.yaw * 180 / Math.PI, -5);
+    // What is still on its way to the card throws its shadow when it gets
+    // there: until the middle of the picture stays as it is.
+    const middle = (a, b) => {
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight; let n = 0;
+      for (let y = Math.floor(h * 0.3); y < h * 0.7; y++) for (let x = Math.floor(w * 0.3); x < w * 0.7; x++) if (other(a, b, (y * w + x) * 4)) n++;
+      return n;
+    };
+    let last = await frame(12), still = 0;
+    for (let i = 0; i < 30 && still < 2; i++) { const now = await frame(5); still = now.length === last.length && middle(last, now) < 20 ? still + 1 : 0; last = now; }
+    const draw = Object.getPrototypeOf(actors).drawCars;
+    const there = await frame();
+    actors.drawCars = () => 0;
+    const bare = await frame();
+    actors.drawCars = draw;
+    const mask = [];
+    for (let i = 0; i < there.length; i += 4) if (other(there, bare, i)) mask.push(i);
+    const light = (b) => { let sum = 0; for (const i of mask) sum += b[i] * 0.21 + b[i + 1] * 0.72 + b[i + 2] * 0.07; return Math.round(sum / Math.max(1, mask.length)); };
+    // What is new in c. Whatever moves by itself, a shadow on it or somebody
+    // behind its windows, is not the same in a and b either and is left out.
+    const fresh = (a, b, c) => { let n = 0; for (const i of mask) if (!other(a, b, i) && other(a, c, i) && other(b, c, i)) n++; return n; };
+    const rest = async () => { for (let i = 0; i < 12; i++) { for (let k = 0; k < 9; k++) s.fixedForTest(1 / 60); await s.frames(1); } return frame(); };
+    const quiet = await rest(), again = await rest(), third = await rest();
+    // Ten rounds into the side of it, where they meet the walls round it, each
+    // too weak to do anything else, and it has stopped rocking before anybody looks.
+    const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw), out = best.side * hullOf(car.sort).W / 2;
+    for (let i = 0; i < 10; i++) { const along = -0.9 + i * 0.2; s.hitCarForTest(car.x + cos * out + sin * along, car.z - sin * out + cos * along, 0.05); }
+    const shot = await rest(), marked = park.lookOf(car).marked;
+    s.cars.destroy(car);
+    for (let i = 0; i < 80 && !car.blown; i++) { for (let k = 0; k < 10; k++) s.fixedForTest(1 / 60); await s.frames(1); }
+    // Until the fire over it has gone out it is lit by that, and it glows for
+    // as long: twenty seconds of the world, which nobody has to see all of.
+    const metal = s.gibs.active.filter((g) => g.wide).length, look = park.lookOf(car);
+    let waited = 0;
+    for (; waited < 40 && (look.glow > 0 || look.burnt < 1); waited += 0.2) {
+      for (let k = 0; k < 6; k++) s.fixedForTest(1 / 30);
+      park.update([], s.camera, s.state.time);
+    }
+    s.effects.clear();
+    // Nothing that was thrown about may lie in front of it either.
+    s.gibs.clear();
+    const burnt = await frame(6);
+    s.cars.reset(); s.state.holstered = false;
+    return { skip: false, sort: car.sort, share: Math.round(mask.length / there.length * 4000) / 10, seen: park.stats.seen, noise: fresh(quiet, again, third), holes: fresh(quiet, again, shot), marked, before: light(there), burnt: light(burnt), of: mask.length, metal, waited: Math.round(waited), glow: look.glow };
+  });
+  check('a parked car is in the picture where its walls are',
+    sight.skip || sight.share > 4, sight.why || `${sight.sort}: ${sight.share}% of the picture`);
+  check('a round leaves a hole in it that one sees',
+    sight.skip || (sight.marked === 10 && sight.holes > sight.noise * 2 + 90 && sight.holes < sight.of * 0.25), sight.why || `${sight.marked} marks, ${sight.holes} of its ${sight.of} pixels, ${sight.noise} without any`);
+  check('and burnt out there is no paint left on it',
+    sight.skip || (sight.glow === 0 && sight.burnt < sight.before * 0.6), sight.why || `as light as ${sight.before} before, ${sight.burnt} after ${sight.waited} s`);
+  check('what flew off it was sheet metal',
+    sight.skip || sight.metal >= 12, sight.why || `${sight.metal} pieces`);
+
   // --- the parked cars ------------------------------------------------------
   const car = await page.evaluate(async () => {
     const s = window.spreefall;
@@ -1711,6 +1811,8 @@ async function run() {
     // Measured inside the car's own footprint: it is 1.78 by 4.3, so a metre
     // and a bit finds its own sides and not the bin on the pavement.
     const tallBefore = s.world.tallestNear(car.x, car.z, 1.2);
+    const { hullOf } = await import('/src/game/coaches.js');
+    const sill = hullOf(car.sort).glass;
     // Two rifle magazines into it, one round at a time, the way a player
     // would: the hit goes in through the same path a bullet takes.
     let shots = 0;
@@ -1726,7 +1828,7 @@ async function run() {
     until(4);
     const atFour = (s.state.carsBlown || 0) - blownBefore;
     return {
-      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour, steps,
+      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour, steps, sort: car.sort, sill,
       tallBefore: Math.round(tallBefore * 100) / 100,
       tallAfter: Math.round(s.world.tallestNear(car.x, car.z, 1.2) * 100) / 100,
     };
@@ -1737,9 +1839,13 @@ async function run() {
   check('and it burns for a couple of seconds before it goes up',
     car.skip || (car.atOneSecond === 0 && car.atFour >= 1),
     car.skip ? car.why : `${car.atOneSecond} gone after a second, ${car.atFour} after four, in ${car.steps} steps`);
-  check('and what is left of it is a knee high wreck rather than a car',
-    car.skip || (car.tallBefore > 1.2 && car.tallAfter > 0.2 && car.tallAfter < 1.0),
-    car.skip ? car.why : `${car.tallBefore} m before, ${car.tallAfter} m after`);
+  // It used to be crushed to a knee high box. Since phase 162 it is a shell on
+  // its rims with the glass gone, and what stops a shot or a step is its
+  // doors: they end where the windows were, a little under or over a metre by
+  // what sort of car it is.
+  check('and what is left of it is a shell one shoots over the doors of rather than a car',
+    car.skip || (car.tallBefore > 1.2 && car.tallAfter > 0.5 && car.tallAfter <= car.sill && car.tallAfter < car.tallBefore - 0.3),
+    car.skip ? car.why : `${car.tallBefore} m before, ${car.tallAfter} m after, the windows of a ${car.sort} begin at ${car.sill} m`);
 
   // --- and the hole is a hole rather than a picture of one -----------------
   // The shader's punch is one of sixteen marks and goes when the ring comes

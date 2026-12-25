@@ -101,6 +101,20 @@ test('a rocket into the ground floor of a corner takes the corner, from there up
   grounded(s);
 });
 
+test('a front takes as much from the south as from the north, wherever the squares end', () => {
+  // Eighty centimetres of it reach into the next square on every side, which
+  // are no rooms of their own and belong to the ones behind them.
+  const took = [[38, 19.2], [38, 32.8], [19.2, 26], [60.8, 26]].map(([x, z]) => {
+    const s = made(({ house }) => house(19.2, 19.2, 60.8, 32.8));
+    s.d.blast(x, GROUND + 1.6, z, 1.4, 20, false);
+    let sum = 0;
+    for (const v of s.d.damage.values()) sum += v;
+    return sum;
+  });
+  assert.ok(Math.min(...took) > 2, `a round leaves something behind on every side: ${took.map((v) => v.toFixed(1))}`);
+  assert.ok(Math.max(...took) < Math.min(...took) * 1.3, `and as much on each of them: ${took.map((v) => v.toFixed(1))}`);
+});
+
 test('a hole high up in a long front leaves the storeys over it hanging across', () => {
   const s = made(block);
   // Hard enough for one room, and too narrow for the ones beside it.

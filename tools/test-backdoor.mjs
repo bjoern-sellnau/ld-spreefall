@@ -326,6 +326,9 @@ async function run() {
       && /Stall engine/.test(carSeen.acts) && /Ram/.test(carSeen.acts),
     JSON.stringify(carSeen));
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-02-traffic.png') });
+  // Pointed at it once more: while the picture was taken the street went on, and
+  // a cover in the road behind it can be the nearer thing to get into by now.
+  await aimAt(1.0);
   const stall = await page.evaluate(() => {
     const s = window.spreefall;
     const v = window.lastCar;
@@ -333,9 +336,10 @@ async function run() {
     v.speed = 11;
     const ok = s.hackKey(0);
     for (let i = 0; i < 60 * 2.5; i++) { s.fixedForTest(1 / 60); window.keepClear([v]); }
-    return { ok, speed: +v.speed.toFixed(2), stalled: +v.traffic.stalled.toFixed(1) };
+    return { ok, speed: +v.speed.toFixed(2), stalled: +v.traffic.stalled.toFixed(1), said: document.getElementById('killfeed').textContent };
   });
-  check('Q stalls it: it stops dead in the road', stall.ok && stall.speed < 0.5 && stall.stalled > 0, JSON.stringify(stall));
+  check('Q stalls it: it stops dead in the road, and the feed says whose it was',
+    stall.ok && stall.speed < 0.5 && stall.stalled > 0 && /engine stalled B-[A-Z]{2} \d{4}/.test(stall.said), JSON.stringify(stall));
 
   await byRoad();
   await place('car', 20, true);
@@ -351,10 +355,11 @@ async function run() {
     const ok = s.hackKey(1);
     for (let i = 0; i < 60 * 4; i++) { s.fixedForTest(1 / 60); window.keepClear([a, b]); }
     return { ok, crashes: s.crashes - crashes, aHurt: a.health < a.maxHealth, bHurt: b.health < b.maxHealth,
-      stopped: !!a.traffic.crashed };
+      stopped: !!a.traffic.crashed, said: document.getElementById('killfeed').textContent };
   });
   check('E takes its throttle and sends it into whatever is ahead: a crash, both hurt',
-    rammer.on && ram.ok && ram.crashes >= 1 && ram.aHurt && ram.bHurt && ram.stopped, JSON.stringify({ rammer, ram }));
+    rammer.on && ram.ok && ram.crashes >= 1 && ram.aHurt && ram.bHurt && ram.stopped
+      && /throttle taken B-[A-Z]{2} \d{4}/.test(ram.said), JSON.stringify({ rammer, ram }));
 
   await byRoad();
   await place('bus', -16);
@@ -382,12 +387,13 @@ async function run() {
     s.teleport(v.x + 2.5, v.z + 2.5);
     const people = s.soldiers.active.length;
     s.toggleVehicle();
-    const out = { inIt: s.state.inVehicle === v, traffic: v.traffic, driver: s.soldiers.active.length - people };
+    const out = { inIt: s.state.inVehicle === v, traffic: v.traffic, driver: s.soldiers.active.length - people,
+      said: document.getElementById('killfeed').textContent };
     s.toggleVehicle();
     return out;
   });
   check('F at a car in the traffic throws the driver out and it is yours',
-    jacked.inIt && jacked.traffic === null && jacked.driver === 1, JSON.stringify(jacked));
+    jacked.inIt && jacked.traffic === null && jacked.driver === 1 && /car taken B-[A-Z]{2} \d{4}/.test(jacked.said), JSON.stringify(jacked));
 
   // --- crime ------------------------------------------------------------------------
   // One started by hand, with the two in it put where the check can watch

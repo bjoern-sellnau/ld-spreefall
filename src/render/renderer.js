@@ -43,9 +43,10 @@ export const QUALITY = {
   // or two metres and so many lumps to a square of it. Of smoke there are no
   // more puffs in the air than that, and no more layers over the screen. The
   // people nearer than the two numbers of metres are in the finest shape
-  // there is of them and in the one after it.
-  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, people: [0, 8], treeDist: 240, farTreeDist: 700, pieces: 128, rubble: { fine: 1, lumps: 0.5 }, puffs: 160, layers: 6 },
-  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, people: [4, 14], treeDist: 420, farTreeDist: 1100, pieces: 256, rubble: { fine: 2, lumps: 0.7 }, puffs: 320, layers: 11 },
+  // there is of them and in the one after it. The cars have four nets, and
+  // the last number is how far off one is still drawn.
+  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, people: [0, 8], cars: [0, 9, 34, 420], treeDist: 240, farTreeDist: 700, pieces: 128, rubble: { fine: 1, lumps: 0.5 }, puffs: 160, layers: 6 },
+  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, people: [4, 14], cars: [6, 18, 60, 600], treeDist: 420, farTreeDist: 1100, pieces: 256, rubble: { fine: 2, lumps: 0.7 }, puffs: 320, layers: 11 },
   // From here on the frame goes through the second renderer. The scale is
   // smaller because the picture is put together again out of several frames
   // at the size of the screen.
@@ -54,7 +55,7 @@ export const QUALITY = {
     aoSlices: 1, aoSteps: 5, aoRadius: 1.7, bounce: 7, lamps: 32, lampSteps: 0, ssrSteps: 16, ssrTaps: 7, shaftSteps: 7,
     skyWidth: 1536, skyHeight: 384, skySteps: 60, skyLight: 5,
     treeTufts: 42, treeDist: 700, farTreeDist: 1600, lawnReach: 16, lawnThick: 0.42, lawnMap: 224,
-    pieces: 512, rubble: { fine: 2, lumps: 1 }, people: [8, 22],
+    pieces: 512, rubble: { fine: 2, lumps: 1 }, people: [8, 22], cars: [9, 26, 80, 800],
     puffs: 700, layers: 42, smokePixels: 0.55e6, veil: 256,
   },
   ultra: {
@@ -62,13 +63,13 @@ export const QUALITY = {
     aoSlices: 2, aoSteps: 6, aoRadius: 2.2, bounce: 10, lamps: 64, lampSteps: 8, ssrSteps: 28, ssrTaps: 12, shaftSteps: 14,
     skyWidth: 2560, skyHeight: 640, skySteps: 84, skyLight: 6,
     treeTufts: 64, treeDist: 900, farTreeDist: 2200, lawnReach: 34, lawnThick: 1, lawnMap: 448,
-    pieces: 640, rubble: { fine: 2, lumps: 1.5 }, people: [13, 34],
+    pieces: 640, rubble: { fine: 2, lumps: 1.5 }, people: [13, 34], cars: [14, 36, 110, 880],
     puffs: 1200, layers: 90, smokePixels: 1.0e6, veil: 384,
   },
 };
 
 /** The best the first renderer can do, for a card that cannot run the second. */
-const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, people: [8, 22], treeDist: 700, farTreeDist: 1600, pieces: 384, rubble: { fine: 2, lumps: 1 }, puffs: 480, layers: 16 };
+const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, people: [8, 22], cars: [9, 26, 80, 800], treeDist: 700, farTreeDist: 1600, pieces: 384, rubble: { fine: 2, lumps: 1 }, puffs: 480, layers: 16 };
 
 const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 /** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
@@ -296,6 +297,7 @@ export class Renderer {
     this.q = q;
     this.renderScale = q.scale;
     this.actors.crowd.reach = q.people;
+    this.actors.carpark.reach = q.cars;
     this.tiles.setQuality(name);
     this._buildShadowTargets();
     // Neither way keeps its targets while the other one is drawing.
@@ -761,7 +763,7 @@ export class Renderer {
     if (!near.count && !this._lampsWere) return;
     this._lampsWere = near.count;
     const A = this.actors;
-    for (const p of [this.progWorld, this.progTree, A.progDrone, A.progSoldier, A.progPeople, A.progMech, A.progPickup, A.progGib]) {
+    for (const p of [this.progWorld, this.progTree, A.progDrone, A.progSoldier, A.progPeople, A.progMech, A.progPickup, A.progGib, A.progCars]) {
       L.give(this.gl, p.use());
     }
   }
@@ -865,6 +867,7 @@ export class Renderer {
         draws += this.wreck.draw(this.progShadow, (index, l) => !(l.ox + 104 < x0 || l.ox - 4 > x1 || l.oz + 104 < z0 || l.oz - 4 > z1)).draws;
       }
 
+      draws += this.actors.carpark.shade(this.actors.progCarsShadow, this.lightVp[i], i);
       if (i !== 1 && this.drawActors) {
         draws += this.actors.drawDroneShadows(this.lightVp[i]);
         draws += this.actors.drawSoldierShadows(this.lightVp[i], i === 2);
@@ -1086,6 +1089,9 @@ export class Renderer {
       }
     }
     gl.enable(gl.CULL_FACE);
+
+    draws += this.actors.drawCars();
+    tris += this.actors.carpark.stats.tris;
 
     // Drones, which are solid, then the sky, then the additive effects on top.
     if (this.drawActors) {

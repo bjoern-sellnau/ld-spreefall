@@ -6,6 +6,8 @@ import { createProgram } from '../engine/gl.js';
 import { CHASSIS, WARLORD } from '../game/chassis.js';
 import { MECH_BUILDERS } from './mechmeshes.js';
 import { HULLS, packHoles } from '../game/dents.js';
+import { SHEETS } from '../game/coaches.js';
+import { SCRAP, WHEEL } from '../game/gibs.js';
 import { isDust } from './lights.js';
 import { mat4 } from '../engine/math.js';
 import {
@@ -19,6 +21,8 @@ import { HELD_LENS } from '../shaders/gbuffer.js';
 import { MeshBuild } from './meshbuild.js';
 import { Rack } from './rack.js';
 import { Crowd, BONE_UNIT, PAST_UNIT } from './crowd.js';
+import { Carpark, MARK_UNIT, GLYPH_UNIT } from './carpark.js';
+import { CARS_VS, CARS_FS, CARS_SHADOW_VS, CARS_DARK_VS, CARS_DARK_FS } from '../shaders/cars.js';
 
 const MAX_DRONES = 48;
 const MAX_SPARKS = 3072;
@@ -37,6 +41,11 @@ const MAX_POSTS = 320;
 const MAX_MECHS = 8;
 const MAX_PICKUPS = 16;
 const MAX_GIBS = 1536;
+// Pieces of sheet metal, of the last dozen things that went up, and their wheels.
+const MAX_SCRAP = 128, MAX_WHEELS = 24;
+// What a wheel is made of where it is not rubber, the back of a piece of
+// bodywork too, and what one sees through it.
+const STEEL = SCRAP + SHEETS.findIndex((q) => q.name === 'steel'), BLACK = 113;
 // Ultra plasma's balls in the air at once, which is its own ceiling.
 const MAX_ULTRA = 480;
 // And the void storm's balls, which VOID_STORM.maxLive holds to 48.
@@ -365,6 +374,93 @@ export function buildRubbleMesh() {
 }
 
 /**
+ * Pieces of bodywork as an explosion leaves them, three of them: a skin with
+ * its folded edge, a strip of a bumper or a sill, and a panel folded in two.
+ * How long and how wide, how far it is arched, how sharply it is folded, how
+ * wide its edge is turned down and how badly its torn end is crumpled.
+ * Painted on the outside and bare on the inside.
+ */
+export const SCRAPS = [
+  { long: 0.54, wide: 0.34, arch: 0.075, fold: 0, edge: 0.034, crumple: 0.05, seed: 11 },
+  { long: 0.74, wide: 0.13, arch: 0.050, fold: 0.05, edge: 0.040, crumple: 0.03, seed: 29 },
+  { long: 0.46, wide: 0.36, arch: 0.020, fold: 0.34, edge: 0, crumple: 0.06, seed: 47 },
+];
+export function buildScrapMesh(shape) {
+  const m = new MeshBuild(), NX = 8, NZ = 4, { long, wide, arch, fold, edge, crumple } = SCRAPS[shape];
+  let seed = SCRAPS[shape].seed;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const at = [], rows = edge ? NZ + 1 : NZ;
+  let low = 0;
+  for (let i = 0; i <= NX; i++) {
+    const u = i / NX - 0.5, torn = Math.max(0, u * 2);
+    for (let k = 0; k <= rows; k++) {
+      // The last row, where there is one, is the edge that is turned down.
+      const down = k > NZ, w = Math.min(k, NZ) / NZ - 0.5, end = i === NX || (k === 0 && u > -0.2);
+      const x = u * long * (end ? 0.78 + rnd() * 0.42 : 1), z = w * wide * (end ? 0.85 + rnd() * 0.25 : 1);
+      const y = arch * (1 - 4 * w * w) - (down ? edge : 0) + fold * Math.abs(u * long + w * wide * 0.3) + (rnd() - 0.5) * crumple * torn;
+      at.push([x, y, z]);
+      low += y;
+    }
+  }
+  // About its own middle, which is what it turns round and lies on.
+  low /= at.length;
+  for (const q of at) q[1] -= low;
+  const faces = [], N = rows + 1;
+  const face = (...ids) => {
+    const [a, b, c] = ids.map((q) => at[q]), ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n) || 1;
+    faces.push({ ids, n: n.map((q) => q / l) });
+  };
+  // Every one of them goes round the same way, so that up is up on all of it.
+  for (let i = 0; i < NX; i++) {
+    for (let k = 0; k < rows; k++) {
+      const a = i * N + k, b = a + N, c = a + 1, d = b + 1;
+      if ((i + k) & 1) { face(a, d, b); face(a, c, d); } else { face(a, c, b); face(b, c, d); }
+    }
+  }
+  // Round where it is arched, and sharp where it is creased.
+  for (const f of faces) {
+    const ns = f.ids.map((id) => {
+      const sum = [0, 0, 0];
+      for (const g of faces) if (g.ids.includes(id) && g.n[0] * f.n[0] + g.n[1] * f.n[1] + g.n[2] * f.n[2] > 0.82) for (let q = 0; q < 3; q++) sum[q] += g.n[q];
+      const l = Math.hypot(...sum) || 1;
+      return sum.map((q) => q / l);
+    });
+    for (const side of [1, -1]) {
+      const base = m.n;
+      f.ids.forEach((id, q) => m.vertex(at[id], ns[q].map((v) => v * side), side > 0 ? 0 : STEEL));
+      if (side > 0) m.i.push(base, base + 1, base + 2); else m.i.push(base + 2, base + 1, base);
+    }
+  }
+  return m;
+}
+
+/** A wheel that has come off, as large as it is: its axle stands up, so that it lies there flat. */
+export function buildWheelMesh() {
+  const m = new MeshBuild(), SEG = 16, line = [[0.205, -0.085], [0.290, -0.100], [0.318, -0.070], [0.318, 0.070], [0.290, 0.100], [0.205, 0.085]];
+  const at = (r, y, t) => [Math.cos(t) * r, y, Math.sin(t) * r];
+  for (let s = 0; s < SEG; s++) {
+    const a = s / SEG * Math.PI * 2, b = (s + 1) / SEG * Math.PI * 2, mid = (a + b) / 2, o = Math.cos(mid), q = Math.sin(mid);
+    for (let i = 1; i < line.length; i++) {
+      const [r0, y0] = line[i - 1], [r1, y1] = line[i], l = Math.hypot(r1 - r0, y1 - y0), nr = (y1 - y0) / l, ny = -(r1 - r0) / l;
+      m.quad([at(r0, y0, a), at(r1, y1, a), at(r1, y1, b), at(r0, y0, b)], [o * nr, ny, q * nr], 32);
+    }
+    // The rim: its lip, and the well of it, which is dark.
+    for (const side of [-1, 1]) {
+      m.quad([at(0.205, side * 0.085, a), at(0.180, side * 0.070, a), at(0.180, side * 0.070, b), at(0.205, side * 0.085, b)], [-o * 0.5, side * 0.866, -q * 0.5], STEEL);
+      m.tri([at(0.182, side * 0.02, a), [0, side * 0.02, 0], at(0.182, side * 0.02, b)], [0, side, 0], BLACK);
+    }
+  }
+  // Five spokes, further in when one looks at it from behind, and the hub.
+  for (let i = 0; i < 5; i++) {
+    const t = i / 5 * Math.PI * 2;
+    m.box(Math.cos(t) * 0.105, 0.012, Math.sin(t) * 0.105, 0.165, 0.092, 0.046, STEEL, t);
+  }
+  m.box(0, 0.015, 0, 0.082, 0.110, 0.082, STEEL);
+  return m;
+}
+
+/**
  * A fighter, about fifteen metres long, nose towards -z like everything else
  * here. The origin is the middle of the fuselage, which sits 1.9 m over the
  * road on its wheels. Parts: 33 the grey it is painted, 2 dark metal, 24 the
@@ -535,10 +631,9 @@ export function buildNestMesh() {
 }
 
 /**
- * A city car: a saloon of no make in particular. The paint is part 90,
- * which the shader turns into one of six colours by the instance, so a
- * street of them is not one car twenty times; one of the six is the ivory
- * of a Berlin taxi, which also gets the sign on the roof.
+ * The box a city car is for the first moments, until the bodies have been made
+ * that src/render/carpark.js draws. The paint is part 90, which the shader
+ * turns into white or the ivory of a taxi by the instance.
  */
 export function buildCarMesh() {
   const m = new MeshBuild();
@@ -1042,6 +1137,8 @@ export const MECH_MUZZLE = {
 
 /** The units the two shadow maps are on. */
 const onShadows = (p) => p.int('uShadow0', 4).int('uShadow1', 5);
+/** And those of the cars: what has hit them, and the letters on their plates. */
+const onCars = (p) => p.int('uMarks', MARK_UNIT).int('uGlyphs', GLYPH_UNIT);
 
 export class Actors {
   constructor(gl, caps) {
@@ -1068,6 +1165,13 @@ export class Actors {
     this.progPeopleShadow = createProgram(gl, PEOPLE_SHADOW_VS, PEOPLE_SHADOW_FS, 'peopleShadow');
     this.progPeopleShadow.first(onBones);
     this.crowd = new Crowd(gl);
+    // Every car, parked or driving: src/render/carpark.js.
+    this.progCars = createProgram(gl, CARS_VS, CARS_FS, 'cars');
+    this.progCars.first((p) => onCars(onShadows(p)));
+    this.progCarsShadow = createProgram(gl, CARS_SHADOW_VS, DRONE_SHADOW_FS, 'carsShadow');
+    this.progCarsShadow.first((p) => p.int('uMarks', MARK_UNIT));
+    this.progCarsDark = createProgram(gl, CARS_DARK_VS, CARS_DARK_FS, 'carsDark');
+    this.carpark = new Carpark(gl);
     // A mech rides the shared body shader with a transform of its own.
     this.progMech = createProgram(gl, MECH_VS, BODY_FS, 'mech');
     this.progMech.first(onShadows);
@@ -1082,7 +1186,7 @@ export class Actors {
     this.lit = {
       drone: this.progDrone, soldier: this.progSoldier, people: this.progPeople, mech: this.progMech,
       pickup: this.progPickup, gib: this.progGib, viewmodel: this.progViewmodel,
-      spark: this.progSpark,
+      spark: this.progSpark, cars: this.progCars, carsDark: this.progCarsDark,
     };
 
     this.drone = this._uploadMesh(buildDroneMesh(), MAX_DRONES, 2);
@@ -1139,6 +1243,10 @@ export class Actors {
     this.gib = this._uploadMesh(buildGibMesh(), MAX_GIBS, 2);
     // Rubble draws through the same program out of its own mesh.
     this.rubble = this._uploadMesh(buildRubbleMesh(), MAX_GIBS, 2);
+    // And so does what is torn off a vehicle.
+    this.scrap = SCRAPS.map((_, i) => this._uploadMesh(buildScrapMesh(i), MAX_SCRAP, 2));
+    this.wheel = this._uploadMesh(buildWheelMesh(), MAX_WHEELS, 2);
+    this.pieces = [this.gib, this.rubble, this.wheel, ...this.scrap];
 
     // The pads. One instanced mesh per kind, drawn only for what is near you.
     this.pickups = {};
@@ -1394,6 +1502,8 @@ export class Actors {
       gib: createProgram(gl, GIB_VS, surface(BODY_FS), 'gib.g'),
       viewmodel: createProgram(gl, HELD_VS, surface(HELD_FS), 'viewmodel.g'),
       spark: createProgram(gl, SPARK_VS, over(SPARK_FS), 'spark.next'),
+      cars: createProgram(gl, surface(CARS_VS), surface(CARS_FS), 'cars.g').first(onCars),
+      carsDark: createProgram(gl, surface(CARS_DARK_VS), surface(CARS_DARK_FS), 'carsDark.g'),
     };
   }
 
@@ -1408,6 +1518,8 @@ export class Actors {
     this.progGib = s.gib;
     this.progViewmodel = s.viewmodel;
     this.progSpark = s.spark;
+    this.progCars = s.cars;
+    this.progCarsDark = s.carsDark;
   }
 
   drawSoldiers() {
@@ -1508,20 +1620,19 @@ export class Actors {
 
   updateGibs(list) {
     const gl = this.gl;
-    const flesh = this.gib.instData, stone = this.rubble.instData;
-    let n = 0, k = 0;
+    for (const mesh of this.pieces) mesh.instanceCount = 0;
     for (const g of list) {
       if (!g.alive) continue;
       // Broken render and brick are parts 21 and 22, and go to the rubble.
-      const isStone = g.part > 20.5 && g.part < 22.5;
-      if (isStone ? k >= MAX_GIBS : n >= MAX_GIBS) continue;
-      const data = isStone ? stone : flesh;
-      const o = (isStone ? k++ : n++) * 8;
+      const mesh = g.part > 20.5 && g.part < 22.5 ? this.rubble : g.part === WHEEL ? this.wheel : g.part >= SCRAP ? this.scrap[g.shape % SCRAPS.length] : this.gib;
+      const data = mesh.instData, o = mesh.instanceCount * 8;
+      if (o >= data.length) continue;
+      mesh.instanceCount++;
       data[o] = g.x; data[o + 1] = g.y; data[o + 2] = g.z; data[o + 3] = g.yaw;
       data[o + 4] = g.pitch; data[o + 5] = g.roll; data[o + 6] = g.scale; data[o + 7] = g.part;
     }
-    for (const [mesh, count] of [[this.gib, n], [this.rubble, k]]) {
-      mesh.instanceCount = count;
+    for (const mesh of this.pieces) {
+      const count = mesh.instanceCount;
       if (count > 0) {
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instVbo);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.instData, 0, count * 8);
@@ -1531,11 +1642,11 @@ export class Actors {
   }
 
   drawGibs() {
-    if (!this.gib.instanceCount && !this.rubble.instanceCount) return 0;
+    if (!this.pieces.some((mesh) => mesh.instanceCount)) return 0;
     const gl = this.gl;
     this.progGib.use();
     let calls = 0;
-    for (const mesh of [this.gib, this.rubble]) {
+    for (const mesh of this.pieces) {
       if (!mesh.instanceCount) continue;
       gl.bindVertexArray(mesh.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
@@ -1545,8 +1656,15 @@ export class Actors {
     return calls;
   }
 
-  updateVehicles(list) {
+  /**
+   * @param {object[]} list whatever drives or flies, with a type
+   * @param {object} camera @param {number} time seconds of the world, for how the cars among them move
+   */
+  updateVehicles(list, camera, time) {
     const gl = this.gl;
+    if (camera) this.carpark.update(list, camera, time);
+    // Only until there are bodies for them.
+    const boxes = !this.carpark.ready;
     const counts = { car: 0, bus: 0, jeep: 0, tank: 0, heli: 0, jet: 0, train: 0 };
     // The live ones first and the burnt out shells after, so a street full of
     // wrecks never leaves a car that is still driving without a body.
@@ -1554,7 +1672,7 @@ export class Actors {
       ? [...list.filter((v) => !(v.health <= 0)), ...list.filter((v) => v.health <= 0)] : list;
     for (const v of ordered) {
       const mesh = this.vehicles[v.type];
-      if (!v.alive || !mesh || counts[v.type] >= mesh.maxInstances) continue;
+      if (!v.alive || !mesh || counts[v.type] >= mesh.maxInstances || (v.type === 'car' && !boxes)) continue;
       const o = counts[v.type] * 16;
       const d = mesh.instData;
       d[o] = v.x; d[o + 1] = v.y; d[o + 2] = v.z;
@@ -1576,7 +1694,8 @@ export class Actors {
       // nought to one, which leaves the gear of those always up.
       // A tank sends its turret's angle on the hull instead, which the shader
       // turns the turret's own parts by.
-      // A car has neither, and sends which of the six paints it wears.
+      // A car has neither. It is only drawn here until there is a body for it
+      // (carpark.js), and sends whether it is a taxi, which are ivory.
       d[o + 7] = v.type === 'jet' ? (v.gearDown === false ? 0 : 2)
         : (v.type === 'tank' ? (v.turret || 0) : (v.type === 'car' ? (v.paint || 0) : v.rotor));
       // Its damage, for the ones on the ground that keep any.
@@ -1791,6 +1910,15 @@ export class Actors {
     return draws;
   }
 
+  /** The cars, which are part of the street and there whether anybody else is or not. */
+  drawCars() {
+    const dark = this.carpark.darken(this.progCarsDark);
+    if (this.told && this.carpark.inSight) this.told(true);
+    const draws = dark + this.carpark.draw(this.progCars);
+    if (this.told && this.carpark.inSight) this.told(false);
+    return draws;
+  }
+
   drawVehicles() {
     const gl = this.gl;
     let draws = 0;
@@ -1869,8 +1997,7 @@ export class Actors {
     draw(this.jet);
     for (const kind in this.props) draw(this.props[kind]);
     this.progBodyShadow.float('uGib', 1);
-    draw(this.gib);
-    draw(this.rubble);
+    for (const mesh of this.pieces) draw(mesh);
     gl.bindVertexArray(null);
     return draws;
   }
@@ -2036,7 +2163,7 @@ export class Actors {
   dispose() {
     const gl = this.gl;
     this.rack.dispose();
-    for (const mesh of [this.drone, this.soldier, this.jet, this.gib, this.rubble,
+    for (const mesh of [this.drone, this.soldier, this.jet, ...this.pieces,
       ...this.mechMeshes.map((e) => e.mesh),
       ...Object.values(this.props), ...Object.values(this.pickups),
       ...Object.values(this.vehicles)]) {

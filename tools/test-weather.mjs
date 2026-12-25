@@ -142,6 +142,51 @@ async function run() {
     snow.kind === 'snow' && snow.snow > snow.rain && snow.drawn > 1000 && snow.cover === 1 && snow.uWeather[3] === 1,
     `${snow.drawn} flakes, cover ${snow.cover}`);
   await page.screenshot({ path: path.join(SHOTS, 'weather-03-snow.png') });
+  // Two black cars, one that stands there and one that drives, in turn in the
+  // same place: the wind and the wipers have had what lay on the second. So
+  // that is where the first is white and the second is not, and nowhere is it
+  // the other way about.
+  const onCars = await page.evaluate(async () => {
+    const s = window.spreefall, actors = s.renderer.actors, park = actors.carpark, gl = s.renderer.gl;
+    const { dress, PAINTS } = await import('/src/game/coaches.js');
+    const { freshDamage } = await import('/src/game/dents.js');
+    const frame = async (n = 2) => {
+      await s.frames(n);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, buf = new Uint8Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      return buf;
+    };
+    for (let i = 0; i < 900 && park.left; i++) { await s.frames(1); await new Promise((r) => setTimeout(r, 20)); }
+    const { x, z } = s.player, yaw = s.camera.yaw ?? 0, f = [s.camera.forward[0], s.camera.forward[2]], l = Math.hypot(...f);
+    const at = [x + f[0] / l * 5, z + f[1] / l * 5], look = { ...dress(0.31, false), sort: 'saloon', paint: PAINTS.find((p) => p.name === 'black') };
+    // Without what is falling, or every flake would be counted for the car.
+    const kept = s.cars.list, seen = [], hand = s.state.holstered;
+    s.renderer.precip.draw = () => 0; s.state.holstered = true;
+    for (const drives of [false, true]) {
+      let car;
+      if (drives) { car = s.vehicles.spawn('car', at[0], at[1], yaw + 2.2); car.seed = look.seed; car.paint = 0; car.dressed = look; }
+      else { car = freshDamage({ x: at[0], z: at[1], a: yaw + 2.2, yaw: yaw + 2.2, y: s.world.groundHeight(...at), ...look, district: 'none', index: 0, health: 70, maxHealth: 70, dead: false, blown: false, flat: false, knock: null }); s.cars.list = [car]; }
+      const there = await frame(4), draw = Object.getPrototypeOf(actors).drawCars;
+      actors.drawCars = () => 0;
+      const bare = await frame();
+      actors.drawCars = draw;
+      seen.push([there, bare]);
+      if (drives) s.vehicles.reset(); else s.cars.list = [];
+    }
+    s.cars.list = kept; delete s.renderer.precip.draw; s.state.holstered = hand;
+    const [[stood, none], [drove, empty]] = seen, out = { of: 0, whiter: 0, darker: 0 };
+    const other = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24;
+    for (let i = 0; i < stood.length; i += 4) {
+      if (!other(stood, none, i) && !other(drove, empty, i)) continue;
+      out.of++;
+      const d = stood[i + 1] - drove[i + 1];
+      if (d > 40) out.whiter++; else if (d < -40) out.darker++;
+    }
+    return out;
+  });
+  check('it lies on a car that stands there and not on one that drives',
+    onCars.of > 5000 && onCars.whiter > onCars.of * 0.15 && onCars.darker < onCars.whiter * 0.5, JSON.stringify(onCars));
 
   // --- a storm ------------------------------------------------------------------
   await set('storm');
@@ -156,14 +201,20 @@ async function run() {
     const orig = s.weather.onStrike;
     let told = 0;
     s.weather.onStrike = (e) => { s.weather.onStrike = orig; told = e.strokes; orig({ ...e, bearing: fwd, distance: 1500, delay: 1500 / 343 }); };
+    // How bright it gets, whichever picture that is in: it fades in under
+    // half a second, which on a slow machine is the time one picture takes.
+    let bright = 0;
+    const step = s.weather.update;
+    s.weather.update = function (...a) { const r = step.apply(this, a); bright = Math.max(bright, s.weather.flash); return r; };
     s.weather.strikeIn = 0;
     await window.spreefall.frames();
+    delete s.weather.update;
     const bolt = s.effects.list.filter((p) => p.alive && p.kind === 0 && p.size > 1);
     // Held still for the picture: the strokes are gone in a quarter second.
     s.effects._update = s.effects.update;
     s.effects.update = () => {};
     return { strikes: (s.state.strikes || 0) - before, strokesBefore, told, bolt: bolt.length,
-      top: Math.max(...bolt.map((p) => Math.max(p.ay, p.by))), thunder: s.audio.lastThunder, flash: s.weather.flash };
+      top: Math.max(...bolt.map((p) => Math.max(p.ay, p.by))), thunder: s.audio.lastThunder, flash: Math.max(bright, s.weather.flash) };
   });
   await page.screenshot({ path: path.join(SHOTS, 'weather-04-storm.png') });
   const after = await page.evaluate(async () => {

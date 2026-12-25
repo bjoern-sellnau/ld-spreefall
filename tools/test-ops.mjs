@@ -142,8 +142,9 @@ async function run() {
     JSON.stringify(compass.order));
 
   // A mark: open the map, click it, and the compass points there.
-  await page.evaluate(() => { const s = window.spreefall; if (!s.minimap.big) s.toggleMap(); });
-  await page.waitForTimeout(700);
+  // Where a click is on it is known from when it was last drawn, so that is
+  // what this waits for and not a time.
+  await page.evaluate(async () => { const s = window.spreefall; if (!s.minimap.big) s.toggleMap(); await s.frames(3); });
   const target = await page.evaluate(() => {
     const r = document.getElementById('minimap').getBoundingClientRect();
     const x = r.left + r.width * 0.7, y = r.top + r.height * 0.4;
@@ -151,8 +152,9 @@ async function run() {
     return { x, y, top: top ? (top.id || top.className) : null };
   });
   await page.mouse.click(target.x, target.y);
-  const marked = await page.evaluate((target) => {
+  const marked = await page.evaluate(async (target) => {
     const s = window.spreefall;
+    await s.frames(1);
     return { mark: s.state.waypoint ? { ...s.state.waypoint } : null, big: s.minimap.big, top: target.top,
       button: !document.getElementById('mapunmark').classList.contains('hidden') };
   }, target);

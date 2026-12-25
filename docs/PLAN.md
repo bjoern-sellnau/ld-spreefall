@@ -7664,6 +7664,176 @@ any tier, hour and weather, for comparing two states of a shader.
   the game, a picture every 0.09, 0.055 and 0.15 seconds, and
   [a fight at night](screenshots/v2-42-night-fight.png).
 
+## 162. v2: cars
+
+- A car was four boxes with a windscreen, the same one in six paints. Those that
+  drive could be dented and shot through. Those that stand at the kerb, 1,017 of
+  them in the middle of the made up city alone, were baked into the ground with
+  the lamp posts: they could go up, and never had a scratch before that. Now
+  there are six sorts and a taxi, parked and driving alike, with paint, glass
+  one looks through, a room behind it and somebody at the wheel. The files are
+  `src/game/coaches.js` (what each sort measures and which one a car is),
+  `src/render/coach.js` and `coachworker.js` (the bodywork),
+  `src/render/carpark.js` (how a car stands and which net it gets),
+  `src/shaders/cars.js` (what it is made of), `src/engine/unpark.js` (what
+  strikes the old boxes out of the ground), `src/game/cars.js` (the parked ones)
+  and `src/game/gibs.js` (what flies off them). Still no model and no picture.
+- **Sorts.** A small one, a compact, an estate, a saloon, an SUV and a van, in
+  the shares the streets have them in. For those the [stock at the start of
+  2024](https://www.auto-motor-und-sport.de/verkehr/fahrzeugbestand-2023-rund-60-5-millionen-kfz/)
+  counted half, with 23 compacts, 18 small ones and 12 SUVs in a hundred, and
+  [what was sold that
+  year](https://www.auto-motor-und-sport.de/verkehr/neuzulassungen-marken-2024/)
+  the other half, with 30 SUVs. The compact has the measures of [a
+  Golf](https://carwiki.de/vw-golf-8-abmessungen/), 4.28 m by 1.79 with 2.63
+  between the axles, and so does the estate, 4.63 m; the others are by eye after
+  them. None of them is any one make. Colours go by [what was bought in
+  2024](https://www.adac.de/news/beliebteste-autofarben/): a third grey or
+  silver, 27 in a hundred black, 20 white. How many are blue or red I did not
+  find.
+- **A taxi** is [ivory, RAL 1015, with a sign across its roof that is lit from
+  inside](https://www.gesetze-im-internet.de/bokraft_1975/__26.html). It was one
+  car in six of the traffic and is one in ten, by eye.
+- **Plates** measure [520 by 110 mm with a blue field of 45 by 88 at the
+  left](https://www.gesetze-im-internet.de/fzv_2023/anlage_4.html), and what the
+  phone and the messages say of a car is what one reads on it. Berlin [gives out
+  no HJ, KZ, NS, SA, SS, SD and
+  IS](https://service.berlin.de/dienstleistung/121484/) ([the
+  reason](https://www.berlin.de/aktuelles/7381496-958090-senat-gesperrte-autokennzeichen-in-berli.html)),
+  so neither does this one.
+- **Bodywork.** A sort of car is a page of measures and a few lines: how the
+  edge under the windows runs from the nose to the tail, how the nose leans
+  back, where the windscreen stands and how it is raked. Out of those comes a
+  surface one can ask at any place, and out of that a net, as fine as it is
+  wanted. Which way it faces a corner knows from the surface and not from the
+  net, so a coarse one shines like a fine one. What has no thickness is not
+  built: the gaps round the doors, the lamps, the grille and the posts between
+  the windows are drawn by the shader in metres of the car, and are as sharp
+  from a hand's breadth as from across the street.
+- **Four nets** of about 10,900, 4,950, 960 and 175 triangles, made by a worker,
+  the coarse ones first. The finest is for the first 14 m at `ultra`, 9 at
+  `high` and 6 at `medium` and never at `low`, the coarsest from 110, 80, 60 and
+  34 m on. A shadow is thrown by the next coarser one.
+- **Paint** is [a base coat, metal flakes in it and a clear coat over
+  both](https://help.maxon.net/r3d/katana/en-us/Content/html/Car+Paint.html):
+  the first gives the colour, the second throws light back where it came from
+  and the third mirrors the street. Dirt sits along the sill and behind the
+  wheels.
+- **Glass** is looked through. The ray that meets a window goes on into a room
+  with a dashboard, a wheel, seats and perhaps a driver and out again on the
+  other side. A pane that has gone leaves an empty frame with the street in it,
+  the real one; the windscreen crazes and stays.
+- **At the kerb.** When a district lands, the 40 triangles of every baked car
+  are struck out of its bytes before anybody has read them, the four walls round
+  it are moved to where the bodywork will be, and what is left of the car is a
+  line in a list. So the site has not grown, and no other part of the game knows
+  that there were boxes. A parked car faces the way one drives on its side of
+  the road.
+- **On the road.** It stands on its four wheels on the street one sees, so with
+  two of them on a kerb it leans. The body hangs on springs, dips when it
+  brakes, leans out of a bend and rocks when it is hit. Wheels turn by as far as
+  it has come and steer where it goes, brake lamps and indicators do what they
+  are for.
+- **What a round does.** It is asked where the bodywork is and not the box round
+  it, and there is a hole there, twelve on a car, on the 64 that were hit last.
+  Sides go in, lamps and bumpers go, panes fall out, for parked cars as for the
+  others.
+- **Fire.** It catches, burns for a few seconds and goes up. Then [the paint is
+  gone and bare steel
+  rusts](https://depts.washington.edu/vehfire/fire-pattern/index.html), the
+  tyres are burnt off and it stands on its rims, the roof hangs, and since
+  [springs lose their strength by 650
+  degrees](https://www.fireengineering.com/fire-safety/coiled-metal-compression-springs-and-fire-investigations/)
+  the body comes down on them. Three in four lose a wheel and hang over that
+  corner; that is by eye, and so is how many pieces fly how far. They are sheets
+  in the car's own paint with soot on them, a bumper, the wheel. The air gets
+  hold of them, they slide, and lie there for half a minute. A shell stays, and
+  is still there when one comes back to a district.
+- **Weather.** Rain stands on it in drops, and snow covers what is parked and
+  lies in patches on the roof of what drives.
+- **Light.** At night the lamps are where that sort of car has them, and what is
+  behind the tail lamps lights the road and not the car.
+- What came up while building it:
+  - In the shade a car seemed to float. There is no shadow there to say that it
+    stands on anything, only the dark under it, and the second renderer is told
+    what is dark by a picture that ends at its edges. So there is a dark sheet
+    under every car now, in both of them.
+  - The first pieces of metal looked like torn paper and the next like birch
+    bark, embers like a labyrinth and then like a leopard. A piece has paint on
+    one side and none on the other now, and embers are points.
+  - A test found a slit of 6.6 mm at the nose of one of them.
+  - **Nobody had ever asked whether a place is in a house.** Whoever and
+    whatever is set down in the street, men, machines, vehicles, supplies,
+    camps, was put where there was room on four sides, and a house is hollow in
+    here. Round Pariser Platz in the made up city 26 of 60 machines stood in
+    one, and one in six of the supplies lay where nobody can get at them. It
+    came out because a check had two machines side by side and a wall in
+    between. A place is in a house if a line through it crosses the same outline
+    an odd number of times to either side (`World.indoors`), and none of them is
+    put there any more.
+  - **A room that reaches over the line** into the next square, by the last of
+    its front, was measured from whichever of its squares came first. To
+    somebody north or west of a house that is the one with the front in it, to
+    somebody south or east of it the one behind that, so the same round took an
+    eighth from there of what it took from here. It counts from the nearest of
+    them now. The fault is from phase 157 and had stayed small, until a city
+    built with that phase's cornices had such rooms along every street.
+- **What it costs**, at a crossing with parked cars on all sides, against the
+  phase before, on a machine whose processor has to draw everything (medians):
+
+  | tier | picture | street, before | street, now | ten driving, before | now | cars in sight | their triangles |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | 93 ms | 97 ms | 99 ms | 107 ms | 89 | 31,000 |
+  | `medium` | 1280 x 720 | 153 ms | 159 ms | 161 ms | 173 ms | 144 | 55,000 |
+  | `high` | 960 x 540 | 614 ms | 621 ms | 620 ms | 646 ms | 224 | 89,000 |
+
+  What that is on a graphics card could not be measured here. The code is 43 kB
+  larger over the wire, 712 kB of it, and what one waits for before one can play
+  is 5.65 MB instead of 5.61.
+- What it does not do. A door does not open and a side goes in as a whole. A
+  round that passes over the bonnet of a parked car still stops at the walls
+  round it, though it leaves no hole then. The light behind a car gets no
+  brighter when it brakes. The builder still bakes the boxes, which could be
+  left out with the next city and would make the site smaller. Buses, jeeps,
+  tanks, mechs, drones and the floating eye are as plain as before.
+- Checked with 60 more unit tests, 473 in all: `coaches.test.mjs` (as many of
+  each sort and colour as counted, plates Berlin could give out, a line that
+  meets a car where one sees it), `coach.test.mjs` (one looks into a car from no
+  side but through a wheel arch, and a corner faces the way its net does),
+  `unpark.test.mjs` (forty triangles a car go and nothing else does),
+  `carpark.test.mjs` (kerbs, springs, wheels, fire, who gets which net),
+  `cars.test.mjs`, `gibs.test.mjs` and `indoors.test.mjs`. Then 110 faults went
+  into copies of the code, one at a time. All but one were noticed in the end,
+  some of them only after a check had been added, and the one that is left only
+  saves time.
+- The twelve browser suites pass here: combat 18, arsenal 92, cheats 141, city
+  102, districts 34, machines 71, ops 95, hunt 39, backdoor 54, weather 36, ui
+  53 and mobile 31, which is 766. Two of them did not at first, and only now and
+  then. One took whatever had changed in the picture of a car for the holes in
+  it, and in the other a jeep was to drive off through what a warhead had left
+  of a house: the mode drops one on the city every three seconds.
+- Ten checks had been red the last time in the city as it is (run 51807855018),
+  for seven reasons, and every one of them was the check:
+  - The void cannon was fired from inside a house, out through the back of its
+    walls.
+  - The rocket of the fighter was looked for among what is in the air by asking
+    what had not been there before. They are used again and again, and this one
+    had been a round of the cannon a moment earlier.
+  - A machine that was to show where its shots begin had not raised its rifle
+    yet.
+  - The bite a weapon takes out of the city was looked for on the Brandenburg
+    Gate and had been taken out of something three metres in front of it.
+  - The map was clicked before it had been drawn, a flash of lightning was over
+    before the next picture, and at two pictures a second a thumb on the trigger
+    for 600 ms is not seen. All three wait for the picture now.
+- Screenshots: [a street as it was and as it is, by day and by
+  night](screenshots/v2-43-boxes-and-cars.png), [the six
+  sorts](screenshots/v2-44-six-sorts.png), [rain at
+  night](screenshots/v2-45-rain-at-night.png),
+  [snow](screenshots/v2-46-snow-on-cars.png), [shot and burnt
+  out](screenshots/v2-47-shot-and-burnt.png) and [one on fire at
+  dusk](screenshots/v2-48-car-on-fire.png).
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

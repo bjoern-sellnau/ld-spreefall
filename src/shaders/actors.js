@@ -1,5 +1,7 @@
 import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
 import { GBUFFER_OUT, SOFT_DEPTH } from './gbuffer.js';
+import { SHEETS } from '../game/coaches.js';
+import { SCRAP } from '../game/gibs.js';
 
 // Drones are one generated mesh drawn instanced, with a per instance transform
 // packed into two vec4s: position and yaw, then tilt, roll, hit flash and state.
@@ -505,18 +507,14 @@ void main() {
     // Reeling: it glows from inside, which is the cue to finish it.
     emissive += vec3(1.4, 0.55, 0.08) * vStun * (0.6 + 0.4 * sin(uCamPos.w * 12.0));
   } else if (vPart > 89.5 && vPart < 99.5) {
-    // The city's traffic: six car paints (white, black, silver, blue, red
-    // and the ivory of a Berlin taxi), the bus's yellow, its dark skirt, its
-    // lit destination board, and red tail lights on both.
+    // The city's traffic: the bus's yellow, its dark skirt, its lit destination
+    // board, red tail lights, and two paints, white and the ivory of a taxi, for
+    // the box a car is until its body has been made (src/shaders/cars.js).
     int k = int(vPart + 0.5);
     rough = 0.32; metal = 0.45;
     albedo = vec3(0.5);
     if (k == 90) albedo = vec3(0.72, 0.73, 0.74);
-    else if (k == 91) albedo = vec3(0.025, 0.026, 0.03);
-    else if (k == 92) albedo = vec3(0.36, 0.37, 0.39);
     else if (k == 99) { albedo = vec3(0.2, 0.01, 0.01); emissive = vec3(0.9, 0.04, 0.02); rough = 0.3; }
-    else if (k == 93) albedo = vec3(0.05, 0.09, 0.2);
-    else if (k == 94) albedo = vec3(0.42, 0.05, 0.04);
     else if (k == 95) albedo = vec3(0.78, 0.72, 0.56);
     else if (k == 96) { albedo = vec3(0.86, 0.66, 0.05); rough = 0.4; metal = 0.25; }
     else if (k == 97) { albedo = vec3(0.04, 0.04, 0.045); rough = 0.7; metal = 0.2; }
@@ -613,6 +611,15 @@ void main() {
     else if (k == 104) { albedo = vec3(0.3, 0.02, 0.01); emissive = vec3(4.2, 0.1, 0.03); rough = 0.2; }
     else if (k == 105) { albedo = vec3(0.3, 0.16, 0.01); emissive = vec3(3.8, 1.25, 0.03); rough = 0.2; }
     else if (k == 106) { albedo = vec3(0.02, 0.3, 0.14); emissive = vec3(0.08, 3.4, 1.1); rough = 0.2; }
+  } else if (vPart > ${(SCRAP - 0.5).toFixed(1)} && vPart < ${(SCRAP + SHEETS.length - 0.5).toFixed(1)}) {
+    // Sheet metal off something that went up: what the fire has left of its
+    // paint, soot, and bare where it was bent.
+    const vec3 SHEETS[${SHEETS.length}] = vec3[${SHEETS.length}](${SHEETS.map((q) => `vec3(${q.rgb.map((v) => v.toFixed(4)).join(', ')})`).join(', ')});
+    float fleck = vnoise(vWorld.zx * 47.0 - vWorld.y * 31.0), soot = vnoise(vWorld.xz * 2.6 + vWorld.y * 2.0);
+    albedo = mix(vec3(0.40, 0.36, 0.31) * SHEETS[int(vPart + 0.5) - ${SCRAP}], vec3(0.15, 0.147, 0.142), smoothstep(0.60, 0.80, fleck) * 0.6);
+    albedo = mix(albedo, vec3(0.030, 0.027, 0.024), smoothstep(0.10, 0.80, soot + (fleck - 0.5) * 0.3) * 0.86);
+    rough = 0.55;
+    metal = 0.20;
   } else if (vPart > 84.5 && vPart < 87.5) {
     // A camp's alarm box: yellow and black, a red lamp, the lamp lit and
     // flashing while the alarm sounds.
@@ -901,7 +908,8 @@ void main() {
   vNormal = normalize(r * aNormal);
   // Each chunk declares what it is made of, so one mesh covers flesh, cloth,
   // a helmet and a piece of rifle without four meshes and four draw calls.
-  vPart = iState.w;
+  // Only a wheel, and the back of a piece of bodywork, know it themselves.
+  vPart = aInfo.x > 1.5 ? aInfo.x : iState.w;
   vFlash = 0.0;
   vViewDist = length(world - uCamPos.xyz);
   gl_Position = uViewProj * vec4(world, 1.0);

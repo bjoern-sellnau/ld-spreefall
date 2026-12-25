@@ -23,7 +23,7 @@ export const TRAFFIC = {
   gap: 8,                       // what it leaves to the one in front, plus its speed
   join: 14,                     // how near the end of one line another must begin
   busStop: { every: 260, wait: 5 },
-  paints: 6,                    // car colours, one of which is a taxi
+  taxis: 0.1,                   // so many of the cars are one
 };
 
 const DRIVABLE = new Set([

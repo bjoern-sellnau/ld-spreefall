@@ -240,7 +240,7 @@ export class Cutter {
     // stand in it and the ones with triangles in it
     this.touched = new Map();
     this.holes = new Map();     // column key -> shell holes that reach into it
-    this.crushed = new Map();   // tile -> small things pressed flat: a parked car
+    this.crushed = new Map();   // tile -> places where the walls have come down: a car that has burnt out
     this.moved = new Map();     // tile -> things knocked over: which, and how it lies
     this.stats = { tiles: 0, ms: 0, worst: 0 };
   }
@@ -783,7 +783,7 @@ export class Cutter {
     this._things(t, T, sink);
     for (let i = 0, n = T ? T.tris : 0; i < n; i++) {
       const whose = T.whose[i];
-      if (whose === -2 && own) continue;
+      if (T.idx[i * 3] === T.idx[i * 3 + 1] || (whose === -2 && own)) continue;
       if (whose === -1 && mark[i]) { this._cut(this._load(T, m, i), sink); continue; }
       if (whose >= 0 && moved && moved.get(whose) && moved.get(whose).as === 'gone') continue;
       if (sink.m + 3 > sink.mostI) sink.need(0, 3);
@@ -809,22 +809,9 @@ export class Cutter {
     return true;
   }
 
-  /** What stands on the street by itself and has been knocked over or flat. */
+  /** What stands on the street by itself and has been knocked over. */
   _things(t, T, sink) {
     const v = sink.view, ox = sink.ox, oz = sink.oz;
-    for (const q of this.crushed.get(t) || []) {
-      // Down onto its wheels and then some: a car that has burnt out is still
-      // a car shaped thing in the road, half the height it was and black.
-      for (let i = 0, n = this.world.tiles[t].vCount; i < n; i++) {
-        const o = i * VERTEX_STRIDE;
-        const dx = v.getInt16(o, true) / POS_SCALE + ox - q.x, dz = v.getInt16(o + 4, true) / POS_SCALE + oz - q.z;
-        if (dx * dx + dz * dz > q.r * q.r) continue;
-        const flags = v.getUint8(o + 17), y = v.getInt16(o + 2, true) / POS_SCALE;
-        if (flags & FACADE_FLAG.GROUND || y > q.y + q.tall || y < q.y - 1) continue;
-        v.setInt16(o + 2, Math.round((q.y + 0.05 + Math.max(0, y - q.y) * q.squash) * POS_SCALE), true);
-        v.setUint8(o + 17, flags | FACADE_FLAG.RUBBLE);
-      }
-    }
     const moved = this.moved.get(t);
     if (!moved || !T) return;
     const seen = new Uint8Array(T.pos.length / 3);
@@ -893,8 +880,8 @@ export class Cutter {
       let thing = false;
       for (const q of crushed) {
         if (Math.hypot(mx - q.x, mz - q.z) > q.r - 0.2 || top - base > q.tall + 0.2) continue;
-        // Still something to bump into: a burnt out shell is knee high.
-        top = Math.min(top, q.y + 0.72);
+        // Still something to bump into: as high as what is left of it.
+        top = Math.min(top, q.y + q.keep);
         thing = true;
       }
       if (thing) { if (top > base) out.push(x1, z1, x2, z2, base, top); continue; }

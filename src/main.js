@@ -42,7 +42,8 @@ import { CHASSIS, mechKey } from './game/chassis.js';
 import { Onslaught, ONSLAUGHT, pickStrike } from './game/onslaught.js';
 import { Ultra, ULTRA, ULTRA_STATE, VOID_STORM } from './game/ultra.js';
 import { Gibs } from './game/gibs.js';
-import { Cars, CAR_HEALTH } from './game/cars.js';
+import { Cars, CAR_HEALTH, holeIn } from './game/cars.js';
+import { TAXI_PAINT, carOf, hullOf, plateOf, sheetOf } from './game/coaches.js';
 import { Trains, TRAIN } from './game/trains.js';
 import { Demolition, DEMO, craterAt, rehearse } from './game/demolition.js';
 import { Travel, TRAVEL } from './game/travel.js';
@@ -343,6 +344,11 @@ async function main() {
   const cheats = new Cheats();
   const gibs = new Gibs(world);
   const cars = new Cars(world);
+  const carpark = renderer.actors.carpark;
+  carpark.parked = () => cars.list;
+  carpark.ground = renderer.actors.crowd.ground;
+  // Only near by: nobody sees what a stone lies in three streets off, and whoever asks has it worked out.
+  gibs.over = (x, z) => (Math.abs(x - player.x) < 90 && Math.abs(z - player.z) < 90 ? pavement.over(x, z) : 0);
   const trains = new Trains(world);
   const demolition = new Demolition(world, shielded);
   demolition.inField = (x, z) => combat.inField(x, z);
@@ -1241,8 +1247,9 @@ async function main() {
     // the one parked in front of it, which is a street you can take apart one
     // bonnet at a time.
     for (const car of cars.near(x, z, splash.radius * 0.9)) {
-      const r = Math.hypot(car.x - x, car.z - z);
-      cars.hurt(car, splash.damage * (1 - r / (splash.radius * 0.9)));
+      const r = Math.hypot(car.x - x, car.z - z), hurt = splash.damage * (1 - r / (splash.radius * 0.9));
+      breaks(car, hullOf(car.sort), cars.buffet(car, hurt, x, z));
+      cars.hurt(car, hurt);
     }
     // And you, unless you are inside something, in which case the thing you
     // are inside has already taken it above and taking it twice would mean a
@@ -2063,12 +2070,11 @@ async function main() {
   trains.onPass = (away) => audio.jetPass ? audio.jetPass(away) : null;
 
   // --- the parked cars ------------------------------------------------------
-  // A car is four boxes baked into a tile with a collision box beside it, so
-  // what is left of one that has gone up is a thing that has happened to that
-  // tile: the geometry onto the road and the collision box down with it.
-  // Down onto its wheels, and still something to bump into: a burnt out shell
-  // is knee high and solid, not a mark on the road.
-  cars.onFlatten = (car) => { demolition.crush(car.x, car.z, 3.1, 2.2); };
+  // What one bumps into are four walls in the tile it stands in, so what is
+  // left of one that has gone up is a thing that has happened to that tile:
+  // the walls come down to where the doors end, or to one's knees if
+  // something has driven over it.
+  cars.onFlatten = (car) => { demolition.crush(car.x, car.z, 3.1, 2.4, car.flat ? 0.6 : hullOf(car.sort).glass - 0.06); };
 
   // What setting one off looks like. The blast itself goes through the same
   // explode() everything else uses, so it hurts what is standing next to it,
@@ -2081,7 +2087,7 @@ async function main() {
     // other is a chain, and a chain that fires inside its own blast is not a
     // thousand deep stack of them.
     const burn = CAR_FIRE.burn[0] + Math.random() * (CAR_FIRE.burn[1] - CAR_FIRE.burn[0]);
-    carBlasts.push({ x: car.x, z: car.z, at: state.time + burn, burn, flame: 0 });
+    carBlasts.push({ car, x: car.x, z: car.z, at: state.time + burn, burn, flame: 0 });
     const y = world.groundHeight(car.x, car.z);
     effects.flame(car.x, y + 0.7, car.z, 1.8, 1);
     feed('<i>car</i> on fire');
@@ -2089,7 +2095,7 @@ async function main() {
 
   // Whole again means not on fire either: what was burning when the street was
   // put back used to go up all the same, out of a car with nothing wrong with it.
-  cars.onReset = () => { carBlasts.length = 0; hurtCars.clear(); };
+  cars.onReset = () => { carBlasts.length = 0; hurtCars.clear(); carpark.clear(); };
 
   function updateCarBlasts(dt = 1 / 60) {
     for (let i = carBlasts.length - 1; i >= 0; i--) {
@@ -2107,8 +2113,11 @@ async function main() {
       }
       carBlasts.splice(i, 1);
       const y = world.groundHeight(b.x, b.z);
+      const whole = 255 & ~b.car.broke;
+      cars.blow(b.car);
+      breaks(b.car, hullOf(b.car.sort), whole);
       explode(b.x, y + 0.8, b.z, CAR_BLAST, { weapon: 'car' });
-      gibs.rubble(b.x, y + 1.1, b.z, 6, 16, 2);
+      fliesOff(b.car, hullOf(b.car.sort), 16, 1);
       for (let k = 0; k < CAR_FIRE.fireballs; k++) {
         const a = (k / CAR_FIRE.fireballs) * Math.PI * 2 + Math.random() * 0.6;
         const r = 1 + Math.random() * 4;
@@ -2138,23 +2147,25 @@ async function main() {
    * @returns {boolean} whether that was the one that set it off
    */
   // The parked cars that have been hit and are still standing, for their
-  // smoke. A parked car is part of the street it is baked into, so what
-  // shows of a hit on it is the glass that comes off and the smoke after.
+  // smoke.
   const hurtCars = new Set();
   function hitCar(x, y, z, damage) {
-    const car = cars.at(x, z, 2.4);
+    const car = cars.touched(x, y, z);
     if (!car) return false;
-    const g = world.groundHeight(x, z);
-    if (y > g + 2.2) return false;
-    if (y > g + 0.9 && !car.dead) {
-      for (let k = 0; k < 8; k++) {
-        effects.spark(x + (Math.random() - 0.5) * 0.5, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.5, 0.75, 0.85, 0.95);
-      }
-    }
+    breaks(car, hullOf(car.sort), cars.strike(car, x, y, z, damage));
+    leaveHole(car, x, y, z);
+    if (car.dead) return false;
     const gone = cars.hurt(car, damage);
     if (!car.dead) hurtCars.add(car);
     return gone;
   }
+
+  /** The hole a round has made in a car, where it met the metal or the glass and not where the box round it is. */
+  function leaveHole(car, x, y, z) {
+    const at = holeIn(car, carOf(car).sort, camera.position, [x, y, z]);
+    if (at) carpark.mark(car, at.side, at.a, at.y, 0.0055 + Math.random() * 0.002);
+  }
+  vehicles.onRound = (v, x, y, z) => { if (v.type === 'car') leaveHole(v, x, y, z); };
 
   mechs.onEject = () => { if (state.inMech) leaveMech(false); };
 
@@ -2170,7 +2181,7 @@ async function main() {
     // a shower of parts now, so a kill still reads as a kill, and the real
     // one when the containment goes.
     explode(m.x, m.y + 3.0, m.z, { radius: 12, damage: 160, crater: false }, { weapon: 'mech' });
-    gibs.rubble(m.x, m.y + 2.0, m.z, 9, 16, 2.4);
+    gibs.scrap(m.x, m.y + m.spec.height * 0.55, m.z, sheetOf(null), 22, 1.25);
     const own = state.inMech === m;
     reactors.push({ m, left: own ? FUSION.fuseOwn : FUSION.fuse, spark: 0, chord: false });
     feed(`<b>${m.spec.name.toLowerCase()} down</b>, reactor critical`);
@@ -2415,7 +2426,7 @@ async function main() {
     for (const v of [...vehicles.active]) {
       if (v.health > 0 && under(v, 1.6)) vehicles.blast(v, hurt * 0.8, x, z);
     }
-    for (const car of cars.near(x, z, wide + 1.2)) cars.hurt(car, hurt * 0.4);
+    for (const car of cars.near(x, z, wide + 1.2)) { breaks(car, hullOf(car.sort), cars.buffet(car, hurt * 0.4, x, z)); cars.hurt(car, hurt * 0.4); }
     if (!state.inMech && !state.inVehicle && combat.health > 0 && under(player, 0.35)) {
       combat.hurt(hurt * BRUISE.you, x, z, player.x, player.z);
       effects.shake = Math.min(1.6, effects.shake + 0.5);
@@ -3061,7 +3072,8 @@ async function main() {
     const g = world.groundHeight(v.x, v.z);
     fires.ignite(v.x, g, v.z, WRECK.ground.radius + 3, 1);
     burning.push({ x: v.x, y: g, z: v.z, radius: WRECK.ground.radius, left: WRECK.ground.seconds, damagePerSecond: WRECK.ground.damagePerSecond });
-    gibs.rubble(v.x, y, v.z, 8, 20, 2.4);
+    v.blown = true;
+    fliesOff(v, vehicles.hull(v), 20, 1.15);
     const crew = convoys.find((c) => c.v === v);
     if (crew && crew.crew) {
       feed(`<i>${v.spec.name.toLowerCase()} went up</i> with ${crew.crew} aboard`);
@@ -3075,9 +3087,9 @@ async function main() {
   // What breaks off a vehicle, as it breaks: the windscreen crazes with a
   // crack and a glitter, a side or rear window goes into the road in small
   // pieces, a light goes out with a pop, and a bumper falls off.
-  vehicles.onBreak = (v, broke) => {
-    const H = vehicles.hull(v);
-    if (!H) return;
+  vehicles.onBreak = (v, broke) => breaks(v, vehicles.hull(v), broke);
+  function breaks(v, H, broke) {
+    if (!H || !broke) return;
     const c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
     const at = (lx, ly, lz) => ({ x: v.x + c * lx + sn * lz, y: v.y + ly, z: v.z - sn * lx + c * lz });
     const out = (lx, lz) => ({ x: c * lx + sn * lz, z: -sn * lx + c * lz });
@@ -3108,11 +3120,25 @@ async function main() {
       if (!(broke & bit)) continue;
       const p = at(0, 0.45, lz);
       const n = out(0, Math.sign(lz));
-      gibs.spall(p.x, p.y, p.z, n.x, 0.2, n.z, 3, 0.5, 2, 1.8);
+      gibs.bumper(p.x, p.y, p.z, sheetOf(v), n, v.yaw);
       for (let k = 0; k < 10; k++) effects.spark(p.x + (Math.random() - 0.5) * 1.6, p.y, p.z + (Math.random() - 0.5) * 1.6, 1.0, 0.8, 0.45);
       state.bumpersLost = (state.bumpersLost || 0) + 1;
     }
-  };
+  }
+  /**
+   * What is thrown about when something on wheels goes up: its own bodywork,
+   * in its own paint, and with a car the wheel it is found without afterwards.
+   */
+  function fliesOff(v, H, count, force) {
+    gibs.scrap(v.x, v.y + 0.9, v.z, sheetOf(v), count, force);
+    if (v.sort === undefined && v.type !== 'car') return;
+    const { lost } = carOf(v);
+    if (lost < 0) return;
+    const c = Math.cos(v.yaw), s = Math.sin(v.yaw), lx = (lost & 1 ? -0.5 : 0.5) * H.W, lz = (lost < 2 ? -0.3 : 0.3) * H.L;
+    // Outwards, and more or less the way its axle does not point.
+    const a = Math.atan2(-s * lx + c * lz, c * lx + s * lz) + (Math.random() - 0.5) * 0.9, fast = 5 + Math.random() * 6;
+    gibs.wheel(v.x + c * lx + s * lz, v.y + 0.5, v.z - s * lx + c * lz, Math.cos(a) * fast, 4 + Math.random() * 5, Math.sin(a) * fast);
+  }
   /**
    * A vehicle that has taken enough smokes from under its bonnet, grey and
    * then black, and below that it is on fire and burning down to the point
@@ -3126,8 +3152,9 @@ async function main() {
       if (Math.abs(car.x - player.x) > 260 || Math.abs(car.z - player.z) > 260) continue;
       car.smokeAt = (car.smokeAt || 0) - dt;
       if (car.smokeAt > 0) continue;
-      const y = world.groundHeight(car.x, car.z) + 1.1;
-      effects.smoke(car.x, y, car.z, share < DENTS.black ? 0.9 : 0.1, 1);
+      // From under its bonnet, like the ones that drive.
+      const e = hullOf(car.sort).engine;
+      effects.smoke(car.x + Math.sin(car.yaw) * e[2], car.y + e[1] + 0.35, car.z + Math.cos(car.yaw) * e[2], share < DENTS.black ? 0.9 : 0.1, 1);
       car.smokeAt = share < DENTS.black ? 0.08 : 0.14;
     }
     for (const v of vehicles.active) {
@@ -3202,9 +3229,10 @@ async function main() {
     }
     // A parked car.
     if (top - base < 2.5) {
-      const car = cars.at(hx, hz, 4);
+      const car = cars.at(hx, hz, 4) || cars.at(hx, hz, 4, true);
       if (car) {
-        cars.destroy(car);
+        // Over it, whole or burnt out.
+        if (!cars.destroy(car, true)) cars.flatten(car);
         effects.shake = Math.min(1.4, effects.shake + 0.4);
         return true;
       }
@@ -4044,7 +4072,7 @@ async function main() {
           boxed = true; break;
         }
       }
-      if (boxed) continue;
+      if (boxed || world.indoors(x, z)) continue;
       const v = vehicles.spawn(type, x, z, a + Math.PI);
       if (v) return v;
     }
@@ -4188,7 +4216,8 @@ async function main() {
   /**
    * Somewhere near you with room for eight metres of machine: loaded ground,
    * nothing within seven metres in any of the four directions, so it is not
-   * dropped into a courtyard it cannot walk out of.
+   * dropped into a courtyard it cannot walk out of, and not in a house: there
+   * is room enough in the middle of a big one, and no way out either.
    *
    * @param {number} away how far out to look
    * @returns {{x,z,a}|null}
@@ -4220,7 +4249,7 @@ async function main() {
               boxed = true; break;
             }
           }
-          if (boxed) continue;
+          if (boxed || world.indoors(x, z)) continue;
           return { x, z, a };
         }
       }
@@ -4273,7 +4302,7 @@ async function main() {
             boxed = true; break;
           }
         }
-        if (boxed) continue;
+        if (boxed || world.indoors(x, z)) continue;
         const air = kinds[i] === 'heli' || kinds[i] === 'jet';
         if (vehicles.spawn(kinds[i], x, z, a, air ? 0 : 0)) { placed++; break; }
       }
@@ -7526,12 +7555,6 @@ async function main() {
     }
     return out;
   }
-  /** A number plate, from the car's own seed: B for Berlin, letters and digits. */
-  function plateOf(v) {
-    const r = Math.floor((v.seed || 0.5) * 1e9);
-    const L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
-    return `B-${L[r % 23]}${L[Math.floor(r / 23) % 23]} ${1000 + (Math.floor(r / 529) % 9000)}`;
-  }
   /** The two hacks a target offers, on Q and on E. */
   function hacksFor(t) {
     if (t.kind === 'signal') {
@@ -7602,7 +7625,7 @@ async function main() {
     } else if (job.kind === 'stall') {
       const v = t.ref;
       if (v.traffic) v.traffic.stalled = BACKDOOR.hacks.stall.effect;
-      feed(`<b>engine stalled</b> ${v.type === 'bus' ? 'a bus' : plateOf(v)}`);
+      feed(`<b>engine stalled</b> ${v.type === 'bus' ? 'a bus' : plateOf(v.seed).text}`);
     } else if (job.kind === 'ram') {
       const v = t.ref;
       if (v.traffic) {
@@ -7610,7 +7633,7 @@ async function main() {
         v.traffic.wild = BACKDOOR.hacks.ram.effect;
         v.traffic.ramAt = ramTarget(v);
       }
-      feed(`<b>throttle taken</b> ${plateOf(v)}`);
+      feed(`<b>throttle taken</b> ${plateOf(v.seed).text}`);
     } else if (job.kind === 'doors') {
       const v = t.ref;
       if (v.traffic) { v.traffic.opened = true; v.traffic.stalled = Math.max(v.traffic.stalled || 0, 6); }
@@ -7743,7 +7766,7 @@ async function main() {
     } else if (found.kind === 'car') {
       const v = found.ref;
       const owner = profileFor(v.seed || 0.5);
-      el.hcName.textContent = `${v.paint === 5 ? 'Taxi' : 'Car'} ${plateOf(v)}`;
+      el.hcName.textContent = `${carOf(v).taxi ? 'Taxi' : 'Car'} ${plateOf(v.seed).text}`;
       el.hcJob.textContent = `Registered to ${owner.name}, ${owner.job.toLowerCase()}`;
       el.hcFact.textContent = `${Math.round(Math.abs(v.speed) * 3.6)} km/h${v.traffic && v.traffic.stalled > 0 ? ', engine dead' : ''}`;
       el.hcRec.textContent = '';
@@ -8219,7 +8242,7 @@ async function main() {
     const v = vehicles.spawn(type, at.x, at.z, at.yaw);
     if (!v) return null;
     v.traffic = { li: at.li, i: at.i, dir: at.dir, stalled: 0, waiting: 0, since: Math.random() * 200 };
-    v.paint = Math.floor(Math.random() * TRAFFIC.paints);
+    v.paint = Math.random() < TRAFFIC.taxis ? TAXI_PAINT : 0;
     v.seed = Math.random();
     v.speed = type === 'bus' ? 6 : 9;
     if (type === 'bus') {
@@ -8271,7 +8294,7 @@ async function main() {
     }
     v.traffic = null;
     v.ai = null;
-    feed(`<b>car taken</b> ${plateOf(v)}`);
+    feed(`<b>car taken</b> ${plateOf(v.seed).text}`);
   }
   /** Whether two ground vehicles' footprints overlap, by separating axes. */
   function boxesMeet(A, B) {
@@ -9236,7 +9259,7 @@ async function main() {
     const top = m.y + m.spec.height;
     effects.blast(m.x, top, m.z, 4);
     for (let i = 0; i < 3; i++) effects.explode(m.x + (Math.random() - 0.5) * 2, top - 1 - i, m.z + (Math.random() - 0.5) * 2);
-    gibs.rubble(m.x, top - 1, m.z, 4, 10, 1.6);
+    gibs.scrap(m.x, top - 1, m.z, sheetOf(null), 12, 0.8);
     effects.shake = Math.min(1.4, effects.shake + 0.9);
     state.flash = Math.max(state.flash, 0.35);
     audio.explosion && audio.explosion();
@@ -11853,7 +11876,7 @@ async function main() {
       renderer.actors.updateSparks(effects.list);
       renderer.actors.updatePickups(pickups.live, camera.position);
       renderer.actors.updateGibs(gibs.active);
-      renderer.actors.updateVehicles([...vehicles.active, ...trains.cars]);
+      renderer.actors.updateVehicles([...vehicles.active, ...trains.cars], camera, state.time);
       renderer.actors.updateMechs(mechs.active);
       renderer.actors.updateCamps(tactics.enabled ? tactics.drawList(player.x, player.z) : []);
       renderer.actors.updateNests(slayer.enabled ? slayer.drawList(player.x, player.z) : []);
@@ -11879,7 +11902,7 @@ async function main() {
       renderer.actors.updateSparks(live ? effects.list : []);
       renderer.actors.updatePickups(live ? pickups.live : [], camera.position);
       renderer.actors.updateGibs(live ? gibs.active : []);
-      renderer.actors.updateVehicles(live ? [...vehicles.active, ...trains.cars] : []);
+      renderer.actors.updateVehicles(live ? [...vehicles.active, ...trains.cars] : [], camera, state.time);
       // From the canopy your own machine is not drawn: it is all round the
       // camera, and the only thing it ever did from in here was get in the way.
       renderer.actors.updateMechs(!live ? []

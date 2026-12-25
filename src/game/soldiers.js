@@ -375,7 +375,7 @@ export class Soldiers {
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         if (w.raycast(x, g + 1.0, z, dx, 0, dz, 1.6)) { boxed = true; break; }
       }
-      if (boxed) continue;
+      if (boxed || (w.indoors && w.indoors(x, z))) continue;
       s.spawn(x, g, z, this.tier);
       this.active.push(s);
       if (arrive && this.onArrive) this.onArrive(s);

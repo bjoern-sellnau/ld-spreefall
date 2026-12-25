@@ -348,14 +348,16 @@ export class NextPipeline {
     this.lawn.chart(eye, q);
     const visible = r.tiles.cull(camera.frustum, eye[0], eye[2]);
 
-    const told = r.drawActors && r.actors.crowd.inSight;
+    const people = r.drawActors && r.actors.crowd.inSight, cars = r.actors.carpark.inSight, told = people || cars;
     if (told) {
       this.tracked.bind();
       gl.colorMask(true, true, true, true);
       gl.disable(gl.BLEND);
       gl.clearBufferfv(gl.COLOR, 3, [MOTION_UNKNOWN, 0, 0, 0]);
-      this.set.actors.people.use().mat4('uRelNow', this.rel).mat4('uRelPast', this.fresh ? this.rel : this.relPast)
-        .vec3('uEyePast', eye[0] - (this.fresh ? 0 : mx), eye[1] - (this.fresh ? 0 : my), eye[2] - (this.fresh ? 0 : mz));
+      for (const p of [people && this.set.actors.people, cars && this.set.actors.cars]) {
+        if (p) p.use().mat4('uRelNow', this.rel).mat4('uRelPast', this.fresh ? this.rel : this.relPast)
+          .vec3('uEyePast', eye[0] - (this.fresh ? 0 : mx), eye[1] - (this.fresh ? 0 : my), eye[2] - (this.fresh ? 0 : mz));
+      }
     }
     r.actors.told = told ? (on) => (on ? this.tracked : this.surfaces).bind() : null;
     this.surfaces.bind();

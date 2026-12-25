@@ -619,16 +619,23 @@ void main() {
     float b = dot(ray, vPlace.xyz);
     float h2 = max(dot(vPlace.xyz, vPlace.xyz) - b * b, 0.0);
     if (h2 < r * r) {
-      float h = sqrt(h2 + 0.02);
+      // A pair of headlamps is not a point.
+      bool narrow = vAim.w > 0.4;
+      float h = sqrt(h2 + (narrow ? 0.10 : 0.02));
       float half_ = sqrt(max(r * r - h2, 0.0));
       float t0 = max(0.0, b - half_), t1 = min(hand ? 1.0 : dist, b + half_);
       if (t1 > t0) {
         float air = (atan((t1 - b) / h) - atan((t0 - b) / h)) / h;
         float edge = 1.0 - h2 / (r * r);
         if (vAim.w > -1.5) {
-          // Of a beam, only the part of the line that runs through the cone.
-          vec3 mid = ray * clamp(b, t0, t1) - vPlace.xyz;
-          air *= smoothstep(vAim.w, mix(vAim.w, 1.0, 0.4), dot(normalize(mid + vAim.xyz * 0.6), vAim.xyz));
+          // Of a beam, only what of the line runs through the cone. It is asked in
+          // five places of it that each stand for as much of the light.
+          float a0 = atan((t0 - b) / h), a1 = atan((t1 - b) / h), turn = narrow ? dither(gl_FragCoord.xy, 3.0) : 0.5, part = 0.0;
+          for (int i = 0; i < 5; i++) {
+            vec3 v = ray * (b + h * tan(mix(a0, a1, (float(i) + turn) * 0.2))) - vPlace.xyz;
+            part += smoothstep(vAim.w, mix(vAim.w, 1.0, 0.45), dot(v, vAim.xyz) / max(length(v), 0.03));
+          }
+          air *= part * 0.2;
         }
         add += vColour.rgb * air * edge * edge * uLampMode.x * vColour.w;
       }

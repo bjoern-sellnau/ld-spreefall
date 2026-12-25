@@ -34,6 +34,11 @@ const PARTS = [
   7,                    // what they were carrying
 ];
 
+/** Pieces of sheet metal are this number and which of SHEETS in coaches.js they are painted. */
+export const SCRAP = 140;
+/** And a wheel is this one. */
+export const WHEEL = 170;
+
 class Gib {
   constructor() { this.alive = false; }
 }
@@ -54,6 +59,8 @@ export class Gibs {
     // A piece of somebody hitting the street for the first time: fn(piece,
     // speed), for the splat.
     this.onLand = null;
+    // How far the street one sees is over the ground the game has there: fn(x, z).
+    this.over = null;
     // How long a piece of somebody lies there once it has stopped, in
     // seconds; nought is as long as it always has.
     this.keep = 0;
@@ -167,6 +174,7 @@ export class Gibs {
       g.wet = false;
       g.mass = 1.4 + g.scale;
       g.heap = null;
+      g.wide = 0;
       this.active.push(g);
     }
     return n;
@@ -219,9 +227,74 @@ export class Gibs {
       // and it takes the spin out of itself the moment it lands.
       g.mass = 2.2 + g.scale;
       g.heap = { x, z, radius };
+      g.wide = 0;
       this.active.push(g);
     }
     return n;
+  }
+
+  /**
+   * What flies off something made of sheet metal when it goes up: pieces of
+   * its bodywork, thrown out and up rather than let fall, most of them the
+   * size of a hand and one or two of half a door. The air gets hold of them,
+   * so they are fast at first and then come down turning over.
+   *
+   * @param {number} paint which of SHEETS in coaches.js
+   * @returns {number} how many pieces it made
+   */
+  scrap(x, y, z, paint, count = 16, force = 1) {
+    const n = Math.min(MAX, count);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, out = (3 + Math.random() * 9) * force;
+      const g = this._metal(SCRAP + paint, x + Math.cos(a) * 0.7, y + (Math.random() - 0.3) * 0.7, z + Math.sin(a) * 0.7,
+        Math.cos(a) * out, (3 + Math.random() * 7) * force, Math.sin(a) * out, 0.35 + Math.pow(Math.random(), 2.6) * 1.35, 16, 0.24);
+      g.shape = i % 3;
+    }
+    return n;
+  }
+
+  /** A bumper that has been driven off: most of it in one piece, along the car it was on. */
+  bumper(x, y, z, paint, way, yaw) {
+    const a = Math.atan2(way.z, way.x);
+    for (let i = 0; i < 3; i++) {
+      const b = a + (Math.random() - 0.5) * (i ? 1.6 : 0.5), out = 1.5 + Math.random() * 2;
+      const g = this._metal(SCRAP + paint, x, y, z, Math.cos(b) * out, 1 + Math.random() * 1.5, Math.sin(b) * out, i ? 0.4 + Math.random() * 0.3 : 2.0, i ? 12 : 3, i ? 0.24 : 0.07);
+      g.shape = 1;
+      if (!i) { g.yaw = yaw; g.pitch = 0; g.roll = 0; }
+    }
+  }
+
+  /** A wheel that has come off: it flies, lands on its tread and lies down where it stops. */
+  wheel(x, y, z, vx, vy, vz) {
+    const g = this._metal(WHEEL, x, y, z, vx, vy, vz, 1, 7, 0.32);
+    // Its axle is across the way it goes, so it turns over the road and not over its rim.
+    g.yaw = Math.atan2(-vz, vx); g.pitch = Math.PI / 2; g.roll = 0;
+    g.spinY = (Math.random() - 0.5) * 2; g.spinX *= 0.2; g.spinZ = 0;
+    return g;
+  }
+
+  /** One of either. wide is how far it reaches when it stands on its edge. */
+  _metal(part, x, y, z, vx, vy, vz, scale, spin, wide) {
+    const g = this._free();
+    g.alive = true;
+    g.x = x; g.y = y; g.z = z;
+    g.vx = vx; g.vy = vy; g.vz = vz;
+    g.yaw = Math.random() * 6.28; g.pitch = Math.random() * 6.28; g.roll = Math.random() * 6.28;
+    g.spinY = (Math.random() - 0.5) * spin; g.spinX = (Math.random() - 0.5) * spin; g.spinZ = (Math.random() - 0.5) * spin;
+    g.scale = scale;
+    g.part = part;
+    g.shape = 0;
+    g.maxLife = 28 + Math.random() * 18;
+    g.life = g.maxLife;
+    g.resting = false;
+    g.body = false;
+    g.dripAt = 0;
+    g.wet = false;
+    g.mass = 1.3;
+    g.heap = null;
+    g.wide = wide * scale;
+    this.active.push(g);
+    return g;
   }
 
   /**
@@ -263,6 +336,7 @@ export class Gibs {
       g.body = true; g.landed = false; g.born = ++this._born;
       g.mass = 0.8;
       g.heap = null;
+      g.wide = 0;
       g.dripAt = 0;
       g.wet = false;
       this.active.push(g);
@@ -306,6 +380,7 @@ export class Gibs {
       g.body = true; g.landed = false; g.born = ++this._born;
       g.mass = 1;
       g.heap = null;
+      g.wide = 0;
       g.dripAt = 0;
       g.wet = g.part === 19 || g.part === 20;
       this.active.push(g);
@@ -322,6 +397,8 @@ export class Gibs {
       if (g.resting) continue;
 
       g.vy -= 22 * dt;
+      // A sheet of metal has the air against it, all the more the faster it goes.
+      if (g.wide && g.part !== WHEEL) { const k = 1 - Math.min(0.5, 0.045 * Math.hypot(g.vx, g.vy, g.vz) / (0.6 + g.scale) * dt * 2); g.vx *= k; g.vy *= k; g.vz *= k; }
       g.yaw += g.spinY * dt;
       g.pitch += g.spinX * dt;
       g.roll += g.spinZ * dt;
@@ -366,6 +443,10 @@ export class Gibs {
       // and the one the geometry underneath has taken too.
       const floor = w.groundHeight(g.x, g.z);
       let rest = floor + 0.08 * g.scale;
+      // On the pavement one sees, or what is flat would lie in it.
+      if (this.over && g.y < rest + 0.6) rest += this.over(g.x, g.z);
+      // What is flat reaches further down the more it stands on its edge.
+      if (g.wide) { const up = Math.cos(g.roll) * Math.cos(g.pitch); rest += Math.max(0, g.wide - 0.08 * g.scale) * Math.sqrt(1 - up * up); }
       if (g.heap) {
         const d = Math.hypot(g.x - g.heap.x, g.z - g.heap.z);
         const k = Math.max(0, 1 - d / Math.max(1, g.heap.radius));
@@ -380,16 +461,25 @@ export class Gibs {
         g.y = rest;
         // Restitution falls with mass: a lump of concrete lands once and
         // stays, a piece of somebody skips.
-        const bounceAt = -1.2 * g.mass;
+        // A wheel on its tread is another matter: it jumps, and rolls on.
+        const bounceAt = -1.2 * g.mass, rolls = g.part === WHEEL && Math.abs(Math.cos(g.pitch)) < 0.6;
         if (g.vy < bounceAt) {
-          g.vy = -g.vy * (0.22 / g.mass);
-          g.vx *= 0.5; g.vz *= 0.5;
+          g.vy = -g.vy * (rolls ? 0.42 : 0.22 / g.mass);
+          const kept = rolls ? 0.85 : 0.5;
+          g.vx *= kept; g.vz *= kept;
           g.spinY *= 0.5; g.spinX *= 0.3; g.spinZ *= 0.3;
+          if (rolls) this._rolls(g);
         } else {
           g.vy = 0;
           // Rolling, then friction: whatever is still sliding turns as it
           // goes, and the turn is what takes the rest of the speed out.
           const slide = Math.hypot(g.vx, g.vz);
+          if (rolls && slide > 1.2) {
+            const k = Math.max(0, 1 - 0.7 * dt);
+            g.vx *= k; g.vz *= k;
+            this._rolls(g);
+            continue;
+          }
           if (slide > 0.4) {
             const radius = Math.max(0.1, 0.12 * g.scale);
             g.spinX = (g.vz / radius) * 0.35;
@@ -403,11 +493,18 @@ export class Gibs {
           g.spinX *= Math.max(0, 1 - 9 * dt);
           g.spinZ *= Math.max(0, 1 - 9 * dt);
           g.spinY *= Math.max(0, 1 - 6 * dt);
+          if (g.wide && slide < 1.2) {
+            // What is flat falls over onto whichever side is nearer.
+            const k = 1 - Math.exp(-7 * dt);
+            let left = 0;
+            for (const turn of ['pitch', 'roll']) { const by = Math.round(g[turn] / Math.PI) * Math.PI - g[turn]; g[turn] += by * k; left += Math.abs(by); }
+            g.y = rest;
+            if (left > 0.06) continue;
+          }
           if (slide < 0.25) {
             // Lie flat where it stopped, rather than standing on a corner.
             g.resting = true;
-            g.pitch = 0;
-            g.roll = 0;
+            if (!g.wide) { g.pitch = 0; g.roll = 0; }
             // And with ultra comical gore it stays there.
             if (g.body && this.keep > 0) { g.life = this.keep; g.maxLife = this.keep; }
             // Not every piece leaves one, or a burst paints the whole
@@ -419,6 +516,13 @@ export class Gibs {
         }
       }
     }
+  }
+
+  /** The road turns a wheel as fast as it goes, with its axle across the way it goes. */
+  _rolls(g) {
+    g.yaw = Math.atan2(-g.vz, g.vx);
+    g.spinX = g.spinY = 0;
+    g.spinZ = -Math.hypot(g.vx, g.vz) / g.wide;
   }
 
   get count() { return this.active.length; }

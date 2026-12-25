@@ -3,6 +3,7 @@
 
 import { craterProfile, CRATER_RIM_OUT } from '../shared/crater.js';
 import { TILE_SIZE, COLLISION_GRID, GROUND_SCALE, SURFACE } from '../shared/constants.js';
+import { unpark } from './unpark.js';
 
 /**
  * Ray against the vertical quad standing on segment a to b between base and top.
@@ -332,6 +333,8 @@ export class World {
       district.indices.push(rec.t);
     }
     this.districts.set(entry.id, district);
+    // The parked cars come out of the tiles before anybody has read one.
+    district.parked = unpark(district, this);
     this._mergeManifest(district, 1);
     for (const fn of this.districtListeners) fn(district);
     return district;
@@ -860,42 +863,69 @@ export class World {
    * is in the collision as its outline at its own height, the attic over
    * the Gate's passages from fifteen metres up, a canopy, a bridge between
    * two buildings, so the question is whether the point is inside an outline
-   * like that: counted the usual way, by how many of its edges a line from
-   * the point going east crosses, odd being inside. Every segment of one
-   * outline shares its base and top, so that is what tells outlines apart;
-   * and a segment is in every tile it crosses, so it is counted once.
+   * like that.
    *
    * @param {number} reach how far above the height a roof still counts
-   * @param {number} far how far east the line is followed
+   * @param {number} far how far to either side the line is followed
    * @returns {number|null} the height of the underside, or null
    */
   roofOver(x, y, z, reach = 40, far = 300) {
-    const counts = new Map();
-    const seen = new Set();
-    this.forEachSegmentTile(x, z, x + far, z, (segs) => {
-      for (const i of this.overheadOf(segs)) {
-        const o = i * 6;
-        const base = segs[o + 4];
-        if (base <= y + 0.3 || base > y + reach) continue;
-        const z1 = segs[o + 1], z2 = segs[o + 3];
-        if ((z1 > z) === (z2 > z)) continue;
-        const x1 = segs[o], x2 = segs[o + 2];
-        const xc = x1 + ((z - z1) / (z2 - z1)) * (x2 - x1);
-        if (xc <= x || xc > x + far) continue;
-        const key = `${x1},${z1},${x2},${z2},${base}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const outline = `${base},${segs[o + 5]}`;
-        counts.set(outline, (counts.get(outline) || 0) + 1);
+    const bases = this._outlines(x, z, far, 0, y + 0.3, y + reach, -Infinity, (segs) => this.overheadOf(segs));
+    return bases.length ? Math.min(...bases) : null;
+  }
+
+  /**
+   * Whether a point on the ground is in a house. In here a house is its walls
+   * and nothing between them, so room on every side of a point does not say
+   * that it is in the street: the middle of a big block has more of it than
+   * most streets have. Asked over the roofs of the cars, and along both axes,
+   * because what a warhead has left of a wall is no outline any more.
+   *
+   * @param {number} far how far to either side the lines are followed: a house
+   *   is not deeper than that, and further out nobody has read the walls yet
+   */
+  indoors(x, z, far = 250) {
+    const y = this.groundHeight(x, z) + 2.6;
+    return [0, 1].some((axis) => this._outlines(x, z, far, axis, -Infinity, y, y).length > 0);
+  }
+
+  /**
+   * The feet of the outlines a point lies in, counted the usual way: a line
+   * out of the middle of one crosses it an odd number of times. To either
+   * side, because the line has an end, and what it ends in the middle of has
+   * been crossed once as well. Every segment of one outline has the same foot
+   * and the same top, which is what tells outlines apart, and a segment is in
+   * every tile it crosses, so it is counted once.
+   *
+   * @param {number} axis 0 for a line east and west, 1 for north and south
+   * @param {number} above, @param {number} upTo where the foot has to be
+   * @param {number} over what the top has to be over
+   * @param {Function} pick which segments of a tile there is any point in asking
+   */
+  _outlines(x, z, far, axis, above, upTo, over, pick = null) {
+    const sides = new Map(), seen = new Set(), u = axis ? z : x, v = axis ? x : z;
+    const dx = axis ? 0 : far, dz = axis ? far : 0;
+    this.forEachSegmentTile(x - dx, z - dz, x + dx, z + dz, (segs, count) => {
+      const list = pick && pick(segs), n = list ? list.length : count;
+      for (let k = 0; k < n; k++) {
+        const o = (list ? list[k] : k) * 6, foot = segs[o + 4];
+        if (foot <= above || foot > upTo || segs[o + 5] <= over) continue;
+        const v1 = segs[o + 1 - axis], v2 = segs[o + 3 - axis];
+        if ((v1 > v) === (v2 > v)) continue;
+        const u1 = segs[o + axis], u2 = segs[o + 2 + axis], at = u1 + ((v - v1) / (v2 - v1)) * (u2 - u1) - u;
+        if (Math.abs(at) > far) continue;
+        const id = `${u1},${v1},${u2},${v2},${foot}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const key = `${foot},${segs[o + 5]}`;
+        let had = sides.get(key);
+        if (!had) sides.set(key, had = [0, 0]);
+        had[at > 0 ? 1 : 0]++;
       }
     });
-    let best = null;
-    for (const [outline, n] of counts) {
-      if (n % 2 === 0) continue;
-      const base = parseFloat(outline);
-      if (best === null || base < best) best = base;
-    }
-    return best;
+    const out = [];
+    for (const [key, [a, b]] of sides) if (a % 2 && b % 2) out.push(parseFloat(key));
+    return out;
   }
 
   /** The segments of a tile that start more than two metres off the ground. */

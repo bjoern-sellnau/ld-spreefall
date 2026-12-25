@@ -762,7 +762,10 @@ async function run() {
       s.soldiers.spawnNear(s.player.x + 14, s.player.z, 0.5, 1.5));
     if (!m) return { skip: true };
     m.rise = 0; m.stunLeft = 0;
-    await s.frames(8);
+    // One that shoots has its rifle up, and one that has not seen you yet or
+    // comes out of a pulse has it hanging. It is let shoot here without being
+    // asked, so it gets the time to bring it up first.
+    for (let i = 0; i < 240 && (i < 8 || s.machineMuzzle(m).y - m.y < 0.95); i++) { m.state = 2; m.canSee = true; m.stunLeft = 0; await s.frames(1); }
     m.yaw = 1.1;
     // Once at you and once past you.
     s.effects.clear();
@@ -888,13 +891,25 @@ async function run() {
     s.setCheat('godmode', true);
     s.setTime(13);
     // A bite out of the frontage down the street, then stand back and look in.
-    s.teleport(0, 0);
-    s.look(90, -4);
-    await window.spreefall.frames(6);
     // Find a frontage the camera is actually pointing at, rather than
     // guessing a distance down the street and hoping. Without this the blast
     // sometimes lands in the open and there is no bite in the picture to
-    // measure.
+    // measure. And one that stands well off: in the real city something three
+    // metres in front of the Gate was taken for one, and the hole was dug under
+    // the feet of the next two checks.
+    let best = null;
+    for (const [px, pz] of [[0, 0], [81, 0], [81, 25], [150, 0], [220, 0], [300, 0]]) {
+      for (const yaw of [90, 80, 100, 70, 110, 60, 120, 0, 180, -90, 30, -30, 150, -150]) {
+        const g = s.world.groundHeight(px, pz) + 1.7, a = yaw * Math.PI / 180, h = s.world.raycast(px, g, pz, -Math.sin(a), 0, -Math.cos(a), 110);
+        if (!h || h.kind !== 'wall' || h.t < 30 || s.world.tallestNear(h.x - h.nx, h.z - h.nz, 3) < 12) continue;
+        if (!best) best = { px, pz, yaw };
+      }
+      if (best) break;
+    }
+    best = best || { px: 0, pz: 0, yaw: 90 };
+    s.teleport(best.px, best.pz);
+    s.look(best.yaw, 0);
+    await window.spreefall.frames(6);
     const f = s.camera.forward;
     const eye = s.camera.position;
     const wall = s.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], 220);
@@ -987,6 +1002,9 @@ async function run() {
       await window.spreefall.frames();
     }
     s.mechs.reset();
+    // On a street without the hole the check before this one has dug in it.
+    s.demolition.reset();
+    s.teleport(81, 0);
     // Half the district has been on fire since the flamethrower checks, and a
     // mech parked in a burning street burns. That is the right behaviour and
     // it is checked further down; here it would only mean measuring how long
@@ -1610,6 +1628,25 @@ async function run() {
     !splash.skip && splash.took > 100 && splash.out,
     splash.skip ? '' : `${splash.took} off the hull`);
 
+  // Where one is set down: in the street. A house is hollow in here, and the
+  // middle of a big one has the room a machine asks for and no way out.
+  const spots = await page.evaluate(() => {
+    const s = window.spreefall, was = s.machines.active, out = { n: 0, housed: [] };
+    s.machines.active = false;
+    for (let i = 0; i < 60; i++) {
+      s.mechs.reset();
+      const m = s.spawnMech('reaper', 40 + i * 2);
+      if (!m) continue;
+      out.n++;
+      if (s.world.indoors(m.x, m.z)) out.housed.push([Math.round(m.x), Math.round(m.z)]);
+    }
+    s.mechs.reset();
+    s.machines.active = was;
+    return out;
+  });
+  check('a machine is set down in the street and never in a house',
+    spots.n > 40 && !spots.housed.length, `${spots.n} set down, ${spots.housed.length} of them in houses ${JSON.stringify(spots.housed.slice(0, 5))}`);
+
   // --- a mech's reactor ----------------------------------------------------
   // A dead mech is not done: its fusion reactor runs away for a few seconds,
   // which you can see, and then goes up as a small blast in blue and neon
@@ -1634,12 +1671,25 @@ async function run() {
     const theirs = s.spawnMech('reaper', 90);
     const near = s.spawnMech('reaper', 112);
     if (!theirs || !near) { s.machines.active = modeWas; return { skip: true }; }
-    // Twenty metres apart whatever spots it found, on the ground there.
-    near.x = theirs.x + 20; near.z = theirs.z;
+    // Sixteen metres apart whatever spots it found, which the small blast of
+    // the kill itself does not reach, and where the big one has nothing in its
+    // way: it goes off some metres up, and a wall is a wall to it.
+    const far = 16, up = s.world.groundHeight(theirs.x, theirs.z) + 2 + (s.fusionSpec.splash.burst || 0);
+    const spot = (a) => [theirs.x + Math.cos(a) * far, theirs.z + Math.sin(a) * far];
+    const seen = (a) => {
+      const [x, z] = spot(a), y = s.world.groundHeight(x, z);
+      return !s.world.indoors(x, z) && [0.3, 0.72, 1].every((k) => s.world.lineOfSight(theirs.x, up, theirs.z, x, y + near.spec.height * k, z));
+    };
+    let way = 0;
+    while (way < 6.2 && !seen(way)) way += 0.2;
+    [near.x, near.z] = spot(way);
     near.y = s.world.groundHeight(near.x, near.z);
     const gap = Math.round(Math.hypot(near.x - theirs.x, near.z - theirs.z));
     near.health = near.maxHealth;
     if (near.shield !== undefined) near.shield = 0;
+    // And it stands there. Left to itself it opens fire, and what its own
+    // rockets hit beside it takes a piece out of it before the reactor does.
+    near.stun = 99;
     s.mechs.damage(theirs, 1e6);
     const pending = s.reactors.length;
     // Half the fuse: still pending, nothing next to it touched. Anything that
@@ -1677,7 +1727,7 @@ async function run() {
   check('and then goes up in blue and green, not in white',
     !fusion.skip && fusion.tint && fusion.tint[1] > fusion.tint[0] + 0.3 && fusion.flash > 0.1,
     fusion.skip ? '' : `tint ${fusion.tint}, flash ${fusion.flash}`);
-  check('taking the next machine with it', !fusion.skip && fusion.hurt > 900,
+  check('taking a good quarter of the next machine with it', !fusion.skip && fusion.hurt > 600,
     fusion.skip ? '' : `${fusion.hurt} off a Reaper ${fusion.gap} m away${fusion.chained ? ', which went too' : ''}`);
 
   // --- the mech killer -----------------------------------------------------

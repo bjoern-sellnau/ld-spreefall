@@ -431,8 +431,17 @@ async function run() {
       // From out in the open. Somebody inside a house sees its far wall forty
       // metres off through rooms that are not there yet, and once the ball has
       // torn that wall open he has the torn edges of the rooms in his way: in
-      // the city as it really is one of these places is in a house.
-      if (s.world.roofOver(px, s.player.y + 0.5, pz) !== null) continue;
+      // the city as it really is one of these places is in a house. Houses
+      // have no roofs one could walk under, so it is the cells that know: no
+      // house in the four metres one stands in, nor in those next to them.
+      const cells = s.demolition.lattice, near = 4;
+      cells.prepare(px - near, pz - near, px + near, pz + near);
+      let housed = s.world.roofOver(px, s.player.y + 0.5, pz) !== null;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const c = cells.columnAt(px + i * near, pz + j * near);
+        if (c && c.n > 0 && c.stands(0)) housed = true;
+      }
+      if (housed) continue;
       const ey = s.player.y + 1.7;
       for (let a = 0; a < 360; a += 4) {
         const r = a * Math.PI / 180;

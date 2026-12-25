@@ -231,7 +231,7 @@ export class Demolition {
   _strike(job) {
     const L = this.lattice, { x, y, z, radius: R } = job;
     L.prepare(x - R - CELL, z - R - CELL, x + R + CELL, z + R + CELL);
-    const weak = R < DEMO.dent ? R / DEMO.dent : 1, broken = [], seen = new Set();
+    const weak = R < DEMO.dent ? R / DEMO.dent : 1, broken = [], near = new Map();
     // Measured to the heart of a room and not to its nearest corner, or what
     // goes off in the middle of one front would break the next one on each
     // side of it as well.
@@ -239,20 +239,24 @@ export class Demolition {
     for (let cz = L.czOf(z - R); cz <= L.czOf(z + R); cz++) {
       for (let cx = L.cxOf(x - R); cx <= L.cxOf(x + R); cx++) {
         const c = L.at(cx, cz);
-        if (!c || !c.ys || seen.has(c)) continue;
-        seen.add(c);
+        if (!c || !c.ys) continue;
         const x0 = L.xOf(cx), z0 = L.zOf(cz);
         if (this.isShielded(x0 + CELL / 2, y, z0 + CELL / 2)) continue;
         const flat = Math.hypot(Math.max(x0 + heart - x, 0, x - x0 - CELL + heart), Math.max(z0 + heart - z, 0, z - z0 - CELL + heart));
-        if (flat >= R) continue;
-        for (let k = 0; k < c.n; k++) {
-          if (!c.stands(k)) continue;
-          const up = Math.min(heart, (c.ys[k + 1] - c.ys[k]) * 0.3), d = Math.hypot(flat, Math.max(c.ys[k] + up - y, 0, y - c.ys[k + 1] + up));
-          if (d >= R) continue;
-          let share = job.damage * (1 - d / R) ** DEMO.fade * weak;
-          if (R > DEMO.dent) share *= this._sheltered(x, y, z, x0 + CELL / 2, (c.ys[k] + c.ys[k + 1]) / 2, z0 + CELL / 2, c, k);
-          if (share > 0.02 && this._hurt(c, k, share)) broken.push([c, k]);
-        }
+        // A room that reaches into the next square with the last of it is as
+        // near as the nearer of the two: its front stands there.
+        const had = near.get(c);
+        if (flat < R && (!had || flat < had[0])) near.set(c, [flat, x0 + CELL / 2, z0 + CELL / 2]);
+      }
+    }
+    for (const [c, [flat, mx, mz]] of near) {
+      for (let k = 0; k < c.n; k++) {
+        if (!c.stands(k)) continue;
+        const up = Math.min(heart, (c.ys[k + 1] - c.ys[k]) * 0.3), d = Math.hypot(flat, Math.max(c.ys[k] + up - y, 0, y - c.ys[k + 1] + up));
+        if (d >= R) continue;
+        let share = job.damage * (1 - d / R) ** DEMO.fade * weak;
+        if (R > DEMO.dent) share *= this._sheltered(x, y, z, mx, (c.ys[k] + c.ys[k + 1]) / 2, mz, c, k);
+        if (share > 0.02 && this._hurt(c, k, share)) broken.push([c, k]);
       }
     }
     this._hitThings(x, y, z, R, job.damage);
@@ -415,7 +419,7 @@ export class Demolition {
         if (!c || !c.ys || seen.has(c)) continue;
         seen.add(c);
         let any = false;
-        const flat = Math.hypot(L.xOf(cx) + CELL / 2 - x, L.zOf(cz) + CELL / 2 - z);
+        const flat = Math.hypot(L.xOf(c.cx) + CELL / 2 - x, L.zOf(c.cz) + CELL / 2 - z);
         for (let k = 0; k < c.n; k++) {
           if (!c.stands(k) || c.ys[k + 1] <= y - radius || c.ys[k] >= y + radius) continue;
           any = true;
@@ -493,16 +497,21 @@ export class Demolition {
   }
 
   /**
-   * Something small pressed flat where it stands: a car that has burnt out.
+   * The walls round something small come down where it stands: a car that has
+   * burnt out, or that something has driven over. The car itself is not in the
+   * tile (src/engine/unpark.js).
+   * @param {number} tall only walls no higher than that are its own
+   * @param {number} keep and as high as that they stay
    * @returns {number[]} the tiles that changed
    */
-  crush(x, z, radius, tall = 2.2, squash = 0.42) {
+  crush(x, z, radius, tall = 2.2, keep = 0.72) {
     const L = this.lattice, out = [], y = this.world.builtHeight(x, z);
     for (const t of L.tilesIn(x - radius, z - radius, x + radius, z + radius)) {
       let list = this.cutter.crushed.get(t);
-      if (list && list.some((q) => Math.hypot(q.x - x, q.z - z) < 0.3)) continue;
+      const had = list && list.find((q) => Math.hypot(q.x - x, q.z - z) < 0.3);
+      if (had && had.keep <= keep) continue;
       if (!list) { list = []; this.cutter.crushed.set(t, list); }
-      list.push({ x, z, r: radius, tall, squash, y });
+      if (had) had.keep = keep; else list.push({ x, z, r: radius, tall, keep, y });
       this.dirty.add(t);
       out.push(t);
     }

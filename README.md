@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 5.61 MB over the wire for the city built here, 0.67 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
+| Payload | the code, the index and the district you are standing in: 5.65 MB over the wire for the city built here, 0.71 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -892,10 +892,11 @@ three cells and what you have taken so far.
 - **Traffic.** Cars and yellow double deckers drive the real streets round
   you in the right hand lane, take the next street at the end of one, keep
   their distance, stop for anybody standing in the road, and the buses pull
-  in every so often. Pointed at a car, the phone shows its plate and who it
-  is registered to: **Q** stalls it dead in the road, **E** takes its
-  throttle and sends it flat out at whatever is ahead of it. Pointed at a
-  bus: **Q** stops it, **E** opens its doors and lets its passengers off.
+  in every so often. One car in ten is a taxi, in ivory with a sign on its
+  roof. Pointed at a car, the phone shows its plate and who it is registered
+  to: **Q** stalls it dead in the road, **E** takes its throttle and sends it
+  flat out at whatever is ahead of it. Pointed at a bus: **Q** stops it,
+  **E** opens its doors and lets its passengers off.
   Two that meet crash, and a car hits whoever it drives into. **F** at a
   car in the traffic throws the driver out and it is yours.
 - **Crime.** Every half minute or so somebody near you snatches a bag and
@@ -1041,10 +1042,11 @@ catch fire and they go up.
 
 Everything with wheels or tracks keeps a damage model, and shows it.
 
-- A round stops in the box the vehicle stands in, so a car is cover and a
-  shot over its roof misses. It leaves a hole with a ring of bare metal
-  round it in the side it went into, up to fifteen a side, and pushes the
-  panel in only a little. Above the waistline it takes the glass with it.
+- A round stops in the bodywork of a car and in the box anything bigger
+  stands in, so a car is cover and a shot over its roof misses. It leaves a
+  hole with a ring of bare metal round it where it went in, twelve on a car
+  and up to fifteen a side on the others, and pushes the panel in only a
+  little. Above the waistline it takes the glass with it.
 - The windscreen is laminated, two sheets on a plastic film: hit, it
   crazes white and stays in its frame. The side and rear windows are
   toughened and go all at once into small pieces, leaving the frame empty.
@@ -1057,15 +1059,20 @@ Everything with wheels or tracks keeps a damage model, and shows it.
   under 15 % it is on fire and burns down by itself until it goes up.
 - It takes most of a magazine from the rifle to set a car or a jeep
   alight, about three for a bus, and a tank does not notice.
-- A parked car is part of the street, so it shows a hit as glass coming off
-  and smoke as it runs down, and goes up as it always has.
+- A car that has gone up is a shell: no paint, no glass and no tyres left on
+  it, down on its rims, and three in four have lost a wheel. What flew off it
+  lies about.
+- All of that goes for the cars at the kerb as well, and a burnt one is still
+  there when you come back to that part of town.
 
 In .BACKDOOR the road blockers take part: a car driven into them is stopped
 dead and its nose pushed in, and blockers coming up under a car standing
 over them go into its floor and throw it, nose up, back off the row. The
 posts stand no more than 1.2 m apart, so there is always one under a car.
 
-![A car shot through the side](docs/screenshots/backdoor-09-shot-car.png)
+![Shot, and burnt out](docs/screenshots/v2-47-shot-and-burnt.png)
+*One that has been shot at, and what a fire leaves of the next.*
+
 ![Thrown by the blockers](docs/screenshots/backdoor-11-thrown-car.png)
 
 ## Free travel
@@ -1575,6 +1582,16 @@ people, the hips turn to where one goes and the chest to what one looks at. A
 rifle is held with both hands and points at you before it goes off, and the shot
 leaves the end of it.
 
+**The cars.** Six sorts, from a small one to a van, in the shares and the colours
+they have on German streets, and taxis. A sort is a page of measures and a few
+lines, out of which a coachbuilder (`src/render/coach.js`) makes the bodywork
+while the game runs, in four finenesses. Gaps, lamps and grilles are drawn on it
+by formula, so they are sharp from a hand's breadth. The paint has flakes under a
+clear coat, a window is looked through into a room with seats, a wheel and whoever
+drives, and the plates are ones Berlin could give out. A car stands on its four
+wheels and its body on springs: it leans on a kerb, dips when it brakes and rocks
+when it is hit. Those at the kerb are the same cars as those that drive past.
+
 **What stands on the street.** Lamp posts every forty five metres, alternating
 sides the way they do here, cars parked at the kerb down the quieter streets,
 and a bench or a bin at the odd corner. None of it is in the map: OpenStreetMap
@@ -1861,8 +1878,17 @@ and a brute.*
 ![A fight at night](docs/screenshots/v2-42-night-fight.png)
 *A shot leaves the end of the weapon one sees, and lights up the street.*
 
-![A car on fire at dusk](docs/screenshots/v2-22-car.png)
-*A car on fire at dusk. The street is lit by the fire and by nothing else.*
+![Six sorts of cars](docs/screenshots/v2-44-six-sorts.png)
+*The six sorts of cars there are, one of them a taxi, and one driving past.*
+
+![Two streets before and now](docs/screenshots/v2-43-boxes-and-cars.png)
+*The same streets with the cars they had, and with those they have.*
+
+![Rain at night](docs/screenshots/v2-45-rain-at-night.png)
+*Traffic in the rain at night.*
+
+![A car on fire at dusk](docs/screenshots/v2-48-car-on-fire.png)
+*A car on fire at dusk, a moment after it has gone up.*
 
 ![A blast in a house](docs/screenshots/v2-23-blast.png)
 *Two seconds after thirty metres of blast: smoke is lit from six sides, dust

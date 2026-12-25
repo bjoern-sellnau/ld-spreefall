@@ -13,6 +13,7 @@
 // has a physics library behind it and nothing here needs one.
 
 import { HULLS, freshDamage, toLocal, boxHit, hitAt, blastFrom, crash } from './dents.js';
+import { carOf, hullOf } from './coaches.js';
 
 // How many burnt out shells may stand about at once before the oldest goes.
 const KEEP_WRECKS = 12;
@@ -138,6 +139,7 @@ export class Vehicles {
     this.onLaunch = null;       // fn(vehicle, spec) for a rocket or a shell
     this.onDestroyed = null;
     this.onBump = null;         // fn(vehicle, speed) when it hits something
+    this.onRound = null;        // fn(vehicle, x, y, z) for the hole a round leaves
     // fn(vehicle, speed, hit) when it drives into a wall hard enough to do
     // something about it; true if the wall gave way and it carries on.
     this.onSmash = null;
@@ -214,6 +216,7 @@ export class Vehicles {
     v.throttle = 0;
     v.occupied = false;
     v.dying = 0;
+    v.blown = false;
     v.grounded = spec.kind === KIND.GROUND || height <= 0;
     // A slot from the pool carries what the last thing in it had: a driver
     // with no hands, a bomb, a fire. A new one has none of them.
@@ -225,6 +228,8 @@ export class Vehicles {
     // Traffic's driver and paint, which the pool would otherwise hand on.
     v.traffic = null;
     v.paint = 0;
+    // Which car it is goes by this: src/game/coaches.js.
+    v.seed = Math.random();
     v.airborne = false;
     v.lift = 0;
     v.tumble = 0;
@@ -234,8 +239,11 @@ export class Vehicles {
     return v;
   }
 
-  /** The box a vehicle stands in, for the ones that have one. */
-  hull(v) { return v.spec.kind === KIND.GROUND ? HULLS[v.type] || null : null; }
+  /** The box a vehicle stands in, for the ones that have one. A van's is another than a small car's. */
+  hull(v) {
+    if (v.type === 'car') return hullOf(carOf(v).sort);
+    return v.spec.kind === KIND.GROUND ? HULLS[v.type] || null : null;
+  }
 
   /**
    * A hit at a point on it, for this much: the side it lands on is pushed in
@@ -253,6 +261,7 @@ export class Vehicles {
     const lx = clamp(l.x, -H.W / 2, H.W / 2), lz = clamp(l.z, -H.L / 2, H.L / 2);
     const r = hitAt(v, H, lx, clamp(l.y, 0, H.H), lz, take, bullet);
     if (r.broke && this.onBreak) this.onBreak(v, r.broke, r.zone);
+    if (bullet && this.onRound) this.onRound(v, x, y, z);
     return this.damage(v, take);
   }
 

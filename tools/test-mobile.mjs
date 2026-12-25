@@ -176,6 +176,9 @@ async function run() {
     s.setCheat('godmode', true);
     s.soldiers.budget = 0; s.drones.budget = 0; s.jets.budget = 0;
     s.soldiers.reset(); s.drones.reset && s.drones.reset();
+    // And no warheads: the mode drops one on the city every three seconds, and
+    // a jeep that is to drive off stands in what is left of a house then.
+    s.machines.active = false;
   });
   await page.waitForTimeout(1500);
 
@@ -261,7 +264,9 @@ async function run() {
   shot.yaw0 = await page.evaluate(() => window.spreefall.camera.yaw);
   await thumbs.down(3, fireB.x, fireB.y);
   shot.held = await page.evaluate(() => window.spreefall.input.fire);
-  await page.waitForTimeout(600);
+  // Until it has, which on a machine that draws two pictures a second is not
+  // within any time one could name.
+  await page.waitForFunction((n) => window.spreefall.weapon.ammo < n, shot.before, { timeout: 30000 }).catch(() => {});
   for (let i = 1; i <= 6; i++) await thumbs.move(3, fireB.x - i * 12, fireB.y);
   await page.waitForTimeout(150);
   shot.yaw1 = await page.evaluate(() => window.spreefall.camera.yaw);

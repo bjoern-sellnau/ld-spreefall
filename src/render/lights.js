@@ -21,6 +21,7 @@ import { MAT, FACADE_FLAG, POS_SCALE, HEIGHT_SCALE, VERTEX_STRIDE } from '../sha
 import { tileMesh } from '../engine/world.js';
 import { clamp } from '../engine/math.js';
 import { glowOf } from '../engine/puffmaps.js';
+import { carOf, hullOf } from '../game/coaches.js';
 
 /** How many can be handed over in one frame. */
 export const MAX_LAMPS = 96;
@@ -283,11 +284,12 @@ export class Lamps {
       const dx = v.x - eye[0], dz = v.z - eye[2];
       if (dx * dx + dz * dz > 170 * 170) continue;
       const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
-      const half = (v.spec.length || 4.4) * 0.5 + 0.15;
+      const half = (v.type === 'car' ? hullOf(carOf(v).sort).L : v.spec.length || 4.4) * 0.5 + 0.15;
       const H = HEADLAMP;
       this.beam(v.x + fx * half, v.y + 0.75, v.z + fz * half, fx, -0.10, fz, H.edge,
         H.colour[0], H.colour[1], H.colour[2], H.power * dark, H.reach, 0.06);
-      this.bulb(v.x - fx * (half + 0.2), v.y + 0.75, v.z - fz * (half + 0.2), 1.0, 0.06, 0.03, 1.6 * dark, 4, 0.5);
+      // The tail lamps light the road behind it and not the tail they are in.
+      this.beam(v.x - fx * (half - 0.05), v.y + 0.80, v.z - fz * (half - 0.05), -fx, -0.30, -fz, 0.08, 1.0, 0.06, 0.03, 1.9 * dark, 4.5, 0.3);
     }
   }
 
