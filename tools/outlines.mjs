@@ -29,13 +29,13 @@ const TELLS = ['name', 'building', 'building:part', 'height', 'min_height', 'bui
 export function around(osm, reach = 130, only = null) {
   const pos = new Map();
   for (const n of osm.nodes.values()) pos.set(n.id, project(n.lon, n.lat));
-  const ring = (refs) => refs.slice(0, -1).map((r) => pos.get(r)).filter(Boolean);
+  const ring = (refs) => refs.map((r) => pos.get(r)).filter(Boolean);
   const all = [];
   const add = (id, tags, outer, holes = []) => {
     if (outer.length < 3 || !Object.keys(tags || {}).some((k) => TELLS.includes(k))) return;
     all.push({ id, tags, outer, holes, area: Math.abs(ringArea(outer)), at: ringCentroid(outer) });
   };
-  for (const w of osm.ways.values()) if (w.refs.length > 3 && w.refs[0] === w.refs[w.refs.length - 1]) add(`w${w.id}`, w.tags, ring(w.refs));
+  for (const w of osm.ways.values()) if (w.refs.length > 3 && w.refs[0] === w.refs[w.refs.length - 1]) add(`w${w.id}`, w.tags, ring(w.refs.slice(0, -1)));
   for (const r of osm.relations.values()) {
     if (r.tags.type !== 'multipolygon') continue;
     const of = (inner) => joinRings(r.members.filter((m) => m.type === 'way' && (m.role === 'inner') === inner && osm.ways.has(m.ref)).map((m) => osm.ways.get(m.ref).refs)).map(ring);
