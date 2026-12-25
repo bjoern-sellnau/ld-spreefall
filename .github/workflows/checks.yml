@@ -80,6 +80,7 @@ jobs:
       - name: Build every district that has an extract
         run: node --max-old-space-size=6144 tools/build-world.mjs --all
       - name: Serve
+        id: serve
         run: node tools/serve.mjs & sleep 2
       - name: Render the fixed viewpoints and fail on any console error
         # Smaller and cheaper than the reference shots taken by hand: the live
@@ -92,28 +93,43 @@ jobs:
           SPREEFALL_QUALITY: low
         run: node tools/verify.mjs
       - name: Fight drones in it
+        # From here on every step runs whatever became of the one before it: a run
+        # takes an hour, and one that stops at its first failure takes as many
+        # hours as there are failures to say what a single one could have said.
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-combat.mjs
       - name: Fight soldiers in it, with everything you can carry
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-arsenal.mjs
       - name: Work the cheat menu, up to and including a warhead
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-cheats.mjs
       - name: Knock the city down and fly across it
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-city.mjs
       - name: Walk from one district into the next
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-districts.mjs
       - name: Burn it, and then let the machines have it
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-machines.mjs
       - name: Drive the interface
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-ui.mjs
       - name: Play Tactics and Slayer
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-ops.mjs
       - name: Play The Hunt, in the suit
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-hunt.mjs
       - name: Get into the city in .BACKDOOR
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-backdoor.mjs
       - name: Go out in every weather
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-weather.mjs
       - name: Play it on a phone
+        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
         run: node tools/test-mobile.mjs
       - name: Keep the screenshots
         if: always()

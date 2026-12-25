@@ -413,6 +413,11 @@ async function run() {
     let best = null;
     for (const [px, pz] of starts) {
       s.teleport(px, pz);
+      // From out in the open. Somebody inside a house sees its far wall forty
+      // metres off through rooms that are not there yet, and once the ball has
+      // torn that wall open he has the torn edges of the rooms in his way: in
+      // the city as it really is one of these places is in a house.
+      if (s.world.roofOver(px, s.player.y + 0.5, pz) !== null) continue;
       const ey = s.player.y + 1.7;
       for (let a = 0; a < 360; a += 4) {
         const r = a * Math.PI / 180;
@@ -464,15 +469,16 @@ async function run() {
     const fx = best.x + best.nx * 1.2, fz = best.z + best.nz * 1.2;
     const floor = s.drawnGround(fx, fz);
     return { before: before.size, after: after.size, span, health,
-      floor: floor !== null, dist: Math.round(best.t) };
+      floor: floor !== null, dist: Math.round(best.t), from: [best.px, best.pz].join() };
   }, { id: weaponId, starts });
   const rpgHole = await opening('rpg', [[120, -30], [300, 60]]);
-  const voidHole = await opening('void', [[-150, 90], [520, -80], [700, 40]]);
+  // Along Unter den Linden first, which is a street in any city of these two.
+  const voidHole = await opening('void', [[-150, 90], [560, -52], [520, -80], [700, 40], [430, -45], [700, -62]]);
   const gained = (h) => h.after - h.before;
   check('the void cannon opens a frontage, not a window',
     !voidHole.error && !rpgHole.error && gained(voidHole) > 45 && gained(voidHole) > 2.5 * gained(rpgHole),
     voidHole.error || rpgHole.error
-      || `${gained(rpgHole)} of 315 rays through after a rocket, ${gained(voidHole)} after the ball, ${voidHole.dist} m off`);
+      || `${gained(rpgHole)} of 315 rays through after a rocket, ${gained(voidHole)} after the ball, ${voidHole.dist} m off, from ${voidHole.from}`);
   // Measured along the wall it hit, which is where a corner or the end of
   // a frontage cuts it short: eighteen metres of sphere, of which the wall
   // in this test has eleven or so to give, less the teeth at either end.
@@ -933,7 +939,9 @@ async function run() {
     panel.shown && panel.left < 60 && panel.rows === 10 && panel.keys === '1234567890' && panel.cur === '1'
       && panel.open && panel.listed === 5 && panel.on === 'MARKSMAN' && !panel.idle,
     JSON.stringify(panel));
-  await page.waitForTimeout(3200);
+  // In the game's own seconds, which on a slow machine are longer than ours.
+  await page.waitForFunction(() => document.getElementById('arms').classList.contains('idle'), null,
+    { timeout: 30000, polling: 100 }).catch(() => {});
   const folded = await page.evaluate(() => {
     const root = document.getElementById('arms');
     const cur = root.querySelector('.row.cur');
