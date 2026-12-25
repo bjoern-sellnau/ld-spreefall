@@ -993,13 +993,19 @@ async function run() {
     const inIt = s.state.inMech === mine;
     // Walk it, the way the street is open longest: whichever way it was put
     // down facing can be a frontage ten metres off, depending on the extract.
+    // Felt for from the middle of the machine and at the height it feels its
+    // own way at. These rays used to start four metres out, and beside a
+    // column of the Gate that is past the column: from seven places in a
+    // thousand it was sent straight into one, from here from none of them.
+    const ahead = (a, far) => {
+      const hit = s.world.raycast(mine.x, mine.y + mine.spec.height * 0.5, mine.z,
+        -Math.sin(a), 0, -Math.cos(a), far);
+      return hit ? hit.t : far;
+    };
     let heading = mine.torso, clear = -1;
     for (let k = 0; k < 16; k++) {
       const a = mine.torso + k / 16 * Math.PI * 2;
-      const dx = -Math.sin(a), dz = -Math.cos(a);
-      const y = s.world.groundHeight(mine.x, mine.z) + 3;
-      const hit = s.world.raycast(mine.x + dx * 4, y, mine.z + dz * 4, dx, 0, dz, 60);
-      const t = hit ? hit.t : 60;
+      const t = ahead(a, 60);
       if (t > clear) { clear = t; heading = a; }
     }
     s.look(heading * 180 / Math.PI, 0);
@@ -1010,6 +1016,9 @@ async function run() {
     for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
     s.input.keys.delete('KeyW');
     const walked = Math.hypot(mine.x - was.x, mine.z - was.z);
+    const held = JSON.stringify({ inIt, from: [Math.round(was.x), Math.round(was.z)],
+      clear: Math.round(clear), ahead: Math.round(ahead(heading, 60)), off: Number((mine.torso - heading).toFixed(2)),
+      stun: Number(mine.stun.toFixed(1)), health: Math.round(mine.health), mode: s.state.mode, paused: !!s.state.paused });
     // Then put the chaingun on the other one, which is stood in the open at a
     // known place so that this measures the gun rather than the street. The
     // place is worked out once: taking it off the torso each step made the
@@ -1056,6 +1065,7 @@ async function run() {
       // other one happened to sidestep out of the line.
       theirs.x = spot.x;
       theirs.z = spot.z;
+      window.clearTheStreet([mine, theirs]);
       s.fixedForTest(1 / 60);
     }
     s.input.fire = false;
@@ -1109,7 +1119,7 @@ async function run() {
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
     s.input.secondary = false;
     s.mechs.onRockets = realRockets;
-    const out = { inIt, walked: Math.round(walked), hp0, hp1, rockets, torso: 0, shot };
+    const out = { inIt, walked: Math.round(walked), held, hp0, hp1, rockets, torso: 0, shot };
     // The torso goes where you look and the legs follow it rather than leading.
     s.look((yaw + 1.2) * 180 / Math.PI, 0);
     const legsWere = mine.yaw;
@@ -1122,7 +1132,7 @@ async function run() {
   });
   check('and you can climb into one of your own',
     !piloted.skip && piloted.inIt && piloted.walked > 10,
-    piloted.skip ? piloted.why : `${piloted.walked} m of walking`);
+    piloted.skip ? piloted.why : `${piloted.walked} m of walking${piloted.walked > 10 ? '' : ` ${piloted.held}`}`);
   // The detail carries the whole geometry when this fails, because the one
   // time it did, the answer was not the gun at all: the target was standing
   // in a crater thirteen metres down and the shot went over its head.
@@ -1388,7 +1398,11 @@ async function run() {
     window.clearTheStreet([mine, theirs]);
     const spot = window.firingSpot(mine, 34);
     if (spot.why) return { skip: true, why: spot.why };
+    // Nailed to the spot, and nobody else in the line, however long the gun
+    // charges: the mode goes on sending them, and in one run a slug worth
+    // fifteen hundred did sixty to this one.
     const park = () => {
+      window.clearTheStreet([mine, theirs]);
       theirs.x = spot.x; theirs.z = spot.z;
       theirs.y = s.world.groundHeight(spot.x, spot.z);
     };
@@ -2199,7 +2213,14 @@ async function run() {
           m = s.spawnMech(key, 34);
           if (!m) break;
           const ey = s.player.y + 1.5;
-          if (s.world.lineOfSight(m.x, m.y + m.spec.eye, m.z, s.player.x, ey, s.player.z)) break;
+          // Its gun as well as its eye. It fires when the end of the barrel
+          // sees you, which is two metres to the side of where it looks from,
+          // and beside a corner that is the difference: put down by its eye
+          // alone a heron had no shot at you in two rounds of twenty four,
+          // and by both in none of forty.
+          m.torso = Math.atan2(m.x - s.player.x, m.z - s.player.z);
+          if (s.world.lineOfSight(m.x, m.y + m.spec.eye, m.z, s.player.x, ey, s.player.z)
+            && s.mechs._lineOfSight(m, s.player)) break;
           s.mechs.reset();
           m = null;
         }

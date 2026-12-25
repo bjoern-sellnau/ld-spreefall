@@ -980,6 +980,11 @@ async function run() {
     const charge = s.soldiers.onCharge;
     s.soldiers.onCharge = (d) => { roars++; charge(d); };
     const brute = s.soldiers.active.find((x) => x.demon === 'brute');
+    // The game goes on between the last check and this one. A brute that saw
+    // you in those few pictures has roared already, with nobody counting, and
+    // by the time it would again it is too close to need to.
+    brute.charging = 0;
+    brute.chargeLeft = 0;
     const start = s.soldiers.active.filter((x) => x.demon).map((x) => Math.hypot(x.x - s.player.x, x.z - s.player.z));
     let px = brute.x, pz = brute.z;
     for (let i = 0; i < 60 * 6; i++) {

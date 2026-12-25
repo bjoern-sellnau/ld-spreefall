@@ -125,6 +125,10 @@ async function run() {
   const cover = await page.evaluate(() => {
     const s = window.spreefall;
     s.drones.reset(); s.weapon.reset();
+    // This is about the Gate and nobody else: soldiers come over the square
+    // while the checks above run, and how far they have got depends on how fast
+    // the machine draws. One of them in the line is a hit, and not on the drone.
+    s.soldiers.reset(); s.vehicles.reset(); s.mechs.reset(); s.jets.reset();
     // Behind a cross wall of the Gate, 81 m west of the spawn. The passages
     // either side of the walls are open, and where the walls are depends on
     // the extract the city was built from (the synthetic one here, the live
@@ -143,13 +147,16 @@ async function run() {
     const d = window.T.park(-140, 4, 0);
     window.T.aimAt(d);
     s.weapon.spread = 0;
-    const before = d.health;
+    const before = d.health, told = s.weapon.onFire;
+    let met = null;
+    s.weapon.onFire = (e) => { met = { what: e.surface, far: Math.round(Math.hypot(e.end.x - e.from.x, e.end.z - e.from.z)) }; if (told) told(e); };
     s.shoot();
+    s.weapon.onFire = told;
     s.teleport(was.x, was.z);
-    return { damage: before - d.health, hits: s.weapon.hits };
+    return { damage: before - d.health, hits: s.weapon.hits, met, line };
   });
   check('the Gate stops a shot at a drone behind it', cover.damage === 0 && cover.hits === 0,
-    `damage ${cover.damage}`);
+    `damage ${cover.damage}, hits ${cover.hits}, it met ${JSON.stringify(cover.met)} on the line ${cover.line}`);
 
   // --- reload --------------------------------------------------------------
   const reload = await page.evaluate(async () => {

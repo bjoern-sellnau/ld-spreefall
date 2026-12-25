@@ -35,7 +35,7 @@ import { NextSky } from './sky.js';
 import { signTexture } from './signs.js';
 import { Woods } from './woods.js';
 import { Lawn } from './lawn.js';
-import { toGBuffer, toNext } from '../../shaders/gbuffer.js';
+import { toGBuffer, toNext, HELD_LENS } from '../../shaders/gbuffer.js';
 import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
@@ -45,6 +45,7 @@ import {
 
 /** The weapon in your hands gets this much of the depth buffer to itself. */
 const HAND_DEPTH = 0.05;
+const HAND_TALL = Math.tan(HELD_LENS.fov * Math.PI / 360);
 const LEVELS = 6;
 
 /** The nth number of the sequence that fills an interval evenly from the start. */
@@ -179,6 +180,10 @@ export class NextPipeline {
     this.invRel = mat4.create();
     this.relPast = mat4.create();
     this.shakenProj = mat4.create();
+    this.heldName = null;
+    this.heldPast = mat4.create();
+    this.handPast = mat4.create();
+    this.handTurn = mat4.create();
     this.pastEye = [0, 0, 0];
 
     // The eye is one pixel, and is kept whatever the size of the screen.
@@ -284,6 +289,7 @@ export class NextPipeline {
   _space(prog) {
     return prog.mat4('uInvRel', this.invRel)
       .vec4('uLens', this.lens[0], this.lens[1], this.lens[2], this.lens[3])
+      .vec4('uHand', HAND_TALL * this.width / this.height, HAND_TALL, HAND_DEPTH, 0)
       .vec2('uFull', this.width, this.height);
   }
 
@@ -350,7 +356,17 @@ export class NextPipeline {
     gl.activeTexture(gl.TEXTURE8);
     gl.bindTexture(gl.TEXTURE_2D, this.signs.texture);
     r.drawOpaque(camera, visible, this.set);
-    r.drawHand(HAND_DEPTH);
+    r.drawHand(HAND_DEPTH, [sx, sy]);
+    // How what you hold has moved, which is not how the city has.
+    const held = r.actors.held;
+    if (held.name) {
+      if (held.name !== this.heldName) this.heldPast.set(held.at);
+      mat4.invert(this.handPast, held.at);
+      mat4.multiply(this.handTurn, this.heldPast, this.handPast);
+      mat4.multiply(this.handPast, held.lens, this.handTurn);
+      this.heldPast.set(held.at);
+    }
+    this.heldName = held.name;
 
     // --- over the screen ----------------------------------------------------
     gl.disable(gl.DEPTH_TEST);
@@ -477,6 +493,7 @@ export class NextPipeline {
       uDepth: this.depth, uNow: this.lit, uPast: this.past[from], uG1: this.g1,
     }))
       .mat4('uRelNow', this.rel).mat4('uRelPast', this.relPast)
+      .mat4('uHandPast', this.handPast)
       .vec3('uMoved', mx, my, mz)
       .vec2('uShake', this.shake[0], this.shake[1])
       .vec2('uOut', outW, outH)

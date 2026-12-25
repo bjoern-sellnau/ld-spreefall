@@ -7325,6 +7325,167 @@ any tier, hour and weather, for comparing two states of a shader.
   thirteen fixed viewpoints have been taken again at `ultra`,
   [Pariser Platz](screenshots/01-pariser-platz.png) for one.
 
+## 160. v2: what one holds, and the hands that hold it
+
+- What one holds is in every picture there is, half a metre from the eye, and
+  it was the plainest thing in the game: a rifle out of 184 triangles that
+  floated there with no hand on it, and to load it it went down out of the
+  picture and came up again. Now each of the 51 weapons has a shape, materials
+  and one or two hands of its own, 7,700 to 34,700 triangles each and 25,000
+  for the one in the middle, on all four tiers, and it is worked: what comes
+  out of a weapon comes out of it. The files are
+  `src/render/forge.js` (a workshop), `src/render/held.js` (what is made in
+  it), `src/shaders/held.js` (what it is made of), `src/render/handling.js`
+  (how it is worked), `src/render/inhands.js` (what of that is in this
+  picture) and `src/render/rack.js` (where it hangs). There is still no model
+  and no picture file in the project: all of it is made when it is wanted.
+- **Shapes.** The workshop has the four tools a workshop has: something is
+  milled, turned, cut out of a plate or moulded from one cross section to the
+  next. Each of them takes the edges off, with a strip a millimetre or two
+  wide that has the normal of the one side here and of the other there,
+  because it is the broken edge that catches the light and a sharp one that
+  looks like a box. The rifle is 785 mm long, between the 756 and 838 mm of an
+  [M4](https://en.wikipedia.com/wiki/M4A1) with its stock in and out, and its
+  barrel is that one's 368 mm
+  ([FN](https://fnamerica.com/?p=2687)); a hand in its glove is 84 mm across
+  where the median man's is 86 mm without one
+  ([a survey of 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC9225906/table/tab3)).
+  The rest is by eye, and what does not exist cannot be measured.
+- **The shade between the parts** is worked out once, corner by corner, from
+  the solids the thing is put together from: out along the normal, how much
+  nearer something is than it would be with nothing there
+  ([how](https://www.csh.rit.edu/~gman/PersonalWebpage/ao.html),
+  [the same in a shader](https://gamedev.net/shaderlab/32-soft-shadows-and-ambient-occlusion/)).
+  It costs nothing after that, on a telephone either. What comes out of a
+  weapon does not bring the dark in there with it.
+- **What it is made of**, some fifty things from phosphated steel to a banana,
+  is in one shader and by formula. Metal shows where it bends sharply, which
+  the card can say about its own neighbouring points, and only from near by,
+  because from further off that flickers. Dirt is where the shade is. The
+  relief of a glove or a sleeve comes from its height and how that changes
+  from point to point, after
+  [Mikkelsen](https://docs.unrealengine.com/4.27/Attachments/RenderingAndGraphics/Materials/BumpMappingWithoutTangentSpace/mm_sfgrad_bump.pdf),
+  which needs no texture coordinates. The sleeves are in five colours in
+  about the shares of
+  [Flecktarn](https://en.wikipedia.org/wiki/Flecktarn), washed out a little.
+  The dot in a sight lies in the direction the barrel points in, from wherever
+  one looks at it, as
+  [a collimated one](https://en.wikipedia.org/wiki/Red_dot_sight) does.
+- **Hands.** A finger is a tube along a line that goes round whatever is
+  there, so the same hand holds a grip, a fore end, a string and a duck. The
+  elbow does not go where the hand goes: the sleeve is sewn to the one and
+  hangs from the other, each corner of it moved by both in shares
+  ([what that is called and where it goes wrong](https://bura.brunel.ac.uk/bitstream/2438/21210/1/FullText.pdf)).
+  Bent too far the end of the cuff showed, so no wrist bends by more than 46
+  degrees and the elbow comes after it from there on. People get along with
+  [40 either way for most of what they do](https://mayoclinic.elsevierpure.com/en/publications/functional-ranges-of-motion-of-the-wrist-joint/)
+  and can do about 60 to 80.
+- **How it is worked** is sums over what the weapon is doing at the moment,
+  twelve ways of it, and none of them knows the page or the card, so a check
+  can ask for any moment of any weapon:
+  - A magazine is taken by the left hand and pulled down the way it went in,
+    as it is
+    [taught](https://www.trngcmd.marines.mil/Portals/207/Docs/FMTBE/Student%20Materials/FMST/108.pdf),
+    another comes up, and what had stayed open after the last round goes shut.
+    A tube takes shells one after the other and only as many as are missing.
+    Two barrels break in the middle and what is spent flies out behind. A
+    cylinder goes on by sixty degrees a shot, swings out, is tipped empty with
+    the muzzle up and shut with a flick. Rockets go in from the front, and a
+    drum, a belt or a tank is changed below the picture, where one hears it.
+  - Two pistols go down to the belt together, because nobody has a hand free.
+    What is thrown is gone from the hand and the next one comes up. The string
+    of a bow goes to the hand from both tips and those give. It is drawn by
+    15 cm and not by the
+    [25 to 30 inches](https://www.fieldandstream.com/compound-bows/new-compound-bows)
+    of a real one, because the rest of that way is behind one's eye.
+  - What is swung has its own way there and back, a knife and the lunge blade
+    two that take turns, the ball of a flail hangs down whichever way one
+    looks, and any weapon can still be turned round for a blow with the end of
+    it.
+  - How long all of this takes is what it took before: the times are the
+    game's and not a real weapon's, and the movements are set by eye.
+- **In the suit** of The Hunt the arms are the suit's: scales that lie close
+  with a glimmer in what is between them, amber while it takes the blows. And
+  its cover covers now. Above `medium` so many points of the arms are left
+  out, other ones in every picture, and what puts a picture together out of a
+  dozen makes something of it that one can see through
+  ([the idea](https://research.nvidia.com/publication/stochastic-transparency));
+  below that they are laid over what is behind them.
+- **One at a time and by somebody else.** One of these is 20 to 260 ms of
+  work, which is a frame nobody may lose. So a worker makes them, the one in
+  the hand first and the others one after the other with a rest between, and a
+  browser without such a worker makes each when it is wanted. All of them
+  together are 1.2 million triangles, of which three shapes at most are drawn
+  at a time, and 20 MB on the card.
+- What came up while building it:
+  - The flash of a shot is a lamp half a metre from the hand, and at night it
+    burnt the weapon white. A lamp that comes out of what one holds goes past
+    it more than onto it, so that one gives it a twelfth of its light.
+  - The hand hangs on the eye and not on the city. What puts a picture
+    together out of a dozen looked for it where the city had been and drew a
+    ghost at every turn of the head. Its points are marked, and it has a way
+    back of its own, for the lens it is drawn with and for how it has moved.
+  - After a tube had been filled the left hand stayed where it was, 33 cm from
+    the weapon, until the next shot. The check that asks for the end of every
+    reload found it, and no look at the pictures had.
+  - And two shells for the double barrel flew ahead of the hand that was
+    bringing them. That one the pictures for this page showed. There is a
+    check for it now, for every weapon that is loaded by hand: whatever is on
+    its way in has the hand within 10 cm of its middle.
+  - A light that is a glimmer by day is a lamp at night, because the eye
+    opens. The suit's goes down with the dark.
+- What it costs on this machine, which draws in software and has no graphics
+  card to ask: at `low`, 1280 by 720, a frame takes 86 ms with the rifle in it
+  and 75 without, where the old rifle was not to be measured, and 84 and 75
+  with the rotary cannon, the largest of them (77 and 75). At `high`, 960 by
+  540, it is 583 and 573. A processor that draws pays for every triangle it
+  touches; a graphics card gets a few ten thousand of them on top of the few
+  hundred thousand of the city.
+- What it does not do. Spent cases do not fly out of a rifle, only out of the
+  double barrel. Whoever else carries a weapon in this city, soldiers and
+  machines, still has the plain ones, which one sees from ten metres and not
+  from half a one.
+- Checks: tools/test/held.test.mjs, 26 of them, over every shape, every
+  moment of every reload, shot and blow, and tried against 26 versions of the
+  code with one thing taken out, each of which it noticed; one more in the hunt
+  suite, that one sees less of a hidden arm than of one that is not.
+  `npm test`: 380 of 380. The twelve browser suites, on one frozen copy: arsenal
+  92, backdoor 54, cheats 141, city 98, combat 18, districts 34, hunt 39,
+  machines 68, mobile 31, ops 94 of 95 and with the check mended as below 95,
+  ui 53, weather 35, all of them passed.
+- Checks that go wrong once in a while, and not because of anything built
+  here. One gets used to those, and then to the ones that mean it, so each was
+  taken apart instead of being asked again:
+  - The combat suite's shot at a drone behind the Gate, red on the first run of
+    this branch and never here. It clears the square first now and says what it
+    hit instead.
+  - The car that drives at the road blockers of .BACKDOOR ran over somebody
+    twenty metres short of them, which is a crash as well. The check had only
+    ever kept other cars away.
+  - A mech was sent the way that is open longest, felt for with rays that began
+    four metres out, and beside a column of the Gate that is past the column.
+    From seven places in a thousand it walked into one, and from none since the
+    rays begin where the machine's own do.
+  - A machine of theirs was put down where its eye sees you, and it fires when
+    the end of its barrel does, two metres to the side. In two rounds of twenty
+    four it had no shot at all; put down by both, in none of forty.
+  - A full charge of the railgun, worth 1,500, did 63 to what it was aimed at.
+    The mode goes on sending machines while the gun charges, and one of those
+    in the line is the likely reason, though no run has said so. Nobody comes
+    into it now.
+  - A brute of Slayer's roars when it charges, and in one run had done so in the
+    few pictures between two checks, before anybody was counting. Its charge
+    begins with the counting now.
+  - The hunt suite's picture of the cloak had been one of the pause menu since
+    long before this. The new check found that, because behind a menu nothing
+    one takes out of the picture makes a difference.
+- Screenshots: [the rifle on Pariser Platz](screenshots/v2-32-rifle.png),
+  [nine weapons](screenshots/v2-33-weapons.png),
+  [six of them being loaded](screenshots/v2-34-loading.png),
+  [what the rifle, the double barrel and the revolver were
+  before](screenshots/v2-35-before.png) and
+  [the suit, with its armour up and hidden](screenshots/v2-36-suit.png).
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

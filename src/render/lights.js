@@ -56,6 +56,8 @@ const PAD = {
   ultra: [0.25, 0.75, 1.0], overload: [1.0, 0.35, 0.75],
 };
 
+/** In place of an edge: this one comes out of what is held, which it goes past more than onto. */
+const OWN = -4;
 /** What is in your hands, for the weapons that do not burn powder. */
 const MUZZLE = {
   plasma: [0.30, 0.80, 1.0], rail: [0.40, 0.75, 1.0], tesla: [0.45, 0.60, 1.0], void: [0.65, 0.35, 1.0],
@@ -377,7 +379,7 @@ export class Lamps {
       const f = camera.forward;
       const p = 34 * Math.min(1.3, S.muzzle.amount);
       this.bulb(eye[0] + f[0] * 0.95, eye[1] + f[1] * 0.95 - 0.12, eye[2] + f[2] * 0.95,
-        c[0], c[1], c[2], p, reachOf(p, Math.max(least, 0.12)), 0.10);
+        c[0], c[1], c[2], p, reachOf(p, Math.max(least, 0.12)), 0.10).edge = OWN;
     }
     if (S.more) for (const m of S.more) this.bulb(m.x, m.y, m.z, m.r, m.g, m.b, m.power, reachOf(m.power, least), m.halo ?? 0.3);
     this._fromStreets(sky.level, eye);

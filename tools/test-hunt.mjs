@@ -446,7 +446,7 @@ async function run() {
   // is not how it is held.
   bows.pose = await page.evaluate(async () => {
     const s = window.spreefall;
-    const { hold, aimHold, flatHold, flatAim } = s.weapon.spec;
+    const { hip: hold, aim: aimHold } = s.heldAt('bowTactic', false), { hip: flatHold, aim: flatAim } = s.heldAt('bowTactic', true);
     const flatRoll = +s.renderer.viewmodel.roll.toFixed(2);
     const flatHeld = s.cheats.bowHold;
     s.cheatMenu(true);
@@ -801,7 +801,10 @@ async function run() {
     JSON.stringify(mechSlam));
   check('and you are thrown clear of it', mechSlam.vy > 3 && !mechSlam.slam, JSON.stringify(mechSlam));
 
-  // The picture: cloaked, a guard in front of you who has no idea.
+  // The picture: cloaked, a guard in front of you who has no idea. Somewhere on
+  // the way here the mouse was let go of, which is a pause, and for a long time
+  // that menu was what the picture showed.
+  await page.evaluate(() => window.spreefall.closePause(false));
   await guard();
   await page.keyboard.press('KeyE');
   await page.evaluate(() => {
@@ -814,6 +817,36 @@ async function run() {
   });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(SHOTS, 'hunt-01-cloak.png') });
+
+  // The arms are the suit's, and what hides you hides them and what they
+  // hold: how much the picture has of them, against the same one without.
+  const arms = await page.evaluate(async () => {
+    const s = window.spreefall, R = s.renderer, c = document.createElement('canvas');
+    c.width = 160; c.height = 90;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const look = async () => { await s.frames(2); g.drawImage(document.getElementById('view'), 0, 0, 160, 90); return g.getImageData(0, 0, 160, 90).data; };
+    const seen = async () => {
+      const here = await look();
+      R.drawHand = () => {};
+      const none = await look();
+      delete R.drawHand;
+      return +(here.reduce((sum, q, i) => sum + Math.abs(q - none[i]), 0) / here.length).toFixed(2);
+    };
+    s.weapon.select('m16');
+    s.suit.cloak = true;
+    await s.frames(30);
+    const hidden = { suit: R.viewmodel.suit.join(), seen: await seen() };
+    s.suit.cloak = false;
+    await s.frames(30);
+    const plain = { suit: R.viewmodel.suit.join(), seen: await seen() };
+    s.suit.armor = true;
+    await s.frames(30);
+    return { hidden, plain, hard: R.viewmodel.suit.join() };
+  });
+  check('the arms are the suit\'s, and cloaked one sees through them and through what they hold',
+    arms.hidden.suit === '1,0,1' && arms.plain.suit === '1,0,0' && arms.hard === '1,1,0'
+      && arms.hidden.seen > 0.1 && arms.hidden.seen < arms.plain.seen * 0.5,
+    JSON.stringify(arms));
 
   // On the title a hunt under way says so: the play button carries on with
   // it and a second one starts a new one from nothing.

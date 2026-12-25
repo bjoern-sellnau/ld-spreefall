@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 4.69 MB over the wire for the city built here, 8.89 MB for the heaviest district of the real one |
+| Payload | the code, the index and the district you are standing in: 5.54 MB over the wire for the city built here, 0.60 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -1554,6 +1554,16 @@ survives distance, since the card averages a mip chain down for free and a
 fractal noise run per pixel has to be faded out instead. Still nothing
 downloaded: 2.6 MB of bytes computed in a fifth of a second.
 
+**What you hold.** Every weapon has a shape of its own and hands on it, some
+25,000 triangles of both, and there is no model file either: a small workshop
+(`src/render/forge.js`) mills, turns, cuts and moulds each one when it is
+wanted, takes the edges off it and works out the shade between its parts. And
+it is worked. A magazine leaves with the hand that pulls it, shells go in one
+after the other and only as many as are missing, two barrels break in the
+middle, a cylinder swings out, a string is drawn and the limbs of the bow give.
+In the suit of The Hunt the arms are the suit's, and with its cloak on you see
+through them and through what they hold.
+
 **What stands on the street.** Lamp posts every forty five metres, alternating
 sides the way they do here, cars parked at the kerb down the quieter streets,
 and a bench or a bin at the odd corner. None of it is in the map: OpenStreetMap
@@ -1660,7 +1670,8 @@ src/
   engine/            maths, GL plumbing, tile streaming, controller, input, loop,
                      and the world raycast the shooting is built on
   render/            the first renderer, sun position, drones, sparks, smoke, the
-                     lamps, the tiers and what the graphics page sets
+                     lamps, the tiers, what the graphics page sets, and the
+                     weapons with the hands that hold and work them
   render/next/       the second renderer: its passes, the sky and its weather,
                      trees, grass and the signs over the shops
   shaders/           all GLSL, as JS template strings
@@ -1814,6 +1825,16 @@ builds without a network connection, not the real one the site serves.
 ![The stelae field](docs/screenshots/04-memorial.png)
 *Inside the field of 2711 stelae, on the undulating floor, under the force
 field that keeps the fighting out.*
+
+![Nine weapons](docs/screenshots/v2-33-weapons.png)
+*Nine of the fifty one. Every one is made when it is wanted, hands and all.*
+
+![Six of them being loaded](docs/screenshots/v2-34-loading.png)
+*Two shells for two barrels, six chambers tipped empty, one more for the tube, a
+magazine, a rocket from the front, a bolt for the crossbow.*
+
+![The suit](docs/screenshots/v2-36-suit.png)
+*The Hunt at night: in the suit, with its armour up, and hidden by it.*
 
 ![A car on fire at dusk](docs/screenshots/v2-22-car.png)
 *A car on fire at dusk. The street is lit by the fire and by nothing else.*

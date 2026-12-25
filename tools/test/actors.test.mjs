@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  buildDroneMesh, buildWeaponMesh, buildSoldierMesh, MACHINE_MUZZLE, buildChassisMesh,
+  buildDroneMesh, buildSoldierMesh, MACHINE_MUZZLE, buildChassisMesh,
 } from '../../src/render/actors.js';
 import { CHASSIS } from '../../src/game/chassis.js';
 
@@ -31,10 +31,6 @@ function audit(build) {
     const nz = (n[0][2] + n[1][2] + n[2][2]) / 3;
     const nlen = Math.hypot(nx, ny, nz);
     if (nlen < 1e-6) continue;
-    // The muzzle flash, parts 7 and 8, is drawn from both sides and carries
-    // where on the flash a vertex is in its normal slot, not a normal.
-    const part = v[idx[t] * 8 + 6];
-    if (part > 6.5 && part < 8.5) continue;
     checked++;
     if ((gx * nx + gy * ny + gz * nz) / (glen * nlen) < 0) bad++;
   }
@@ -58,27 +54,12 @@ test('the drone mesh is wound to face outwards', () => {
   assert.equal(r.bad, 0, `${r.bad} of ${r.checked} drone triangles face inwards`);
 });
 
-test('the weapon mesh is wound to face outwards', () => {
-  const r = audit(buildWeaponMesh());
-  assert.ok(r.tris > 60, `the weapon has geometry, got ${r.tris} triangles`);
-  assert.equal(r.bad, 0, `${r.bad} of ${r.checked} weapon triangles face inwards`);
-});
-
 test('the drone is about the size of a drone', () => {
   const b = bounds(buildDroneMesh());
   const w = b.maxX - b.minX, h = b.maxY - b.minY, d = b.maxZ - b.minZ;
   assert.ok(w > 1.4 && w < 2.6, `span ${w.toFixed(2)} m across`);
   assert.ok(d > 1.4 && d < 2.6, `span ${d.toFixed(2)} m deep`);
   assert.ok(h > 0.2 && h < 1.0, `${h.toFixed(2)} m tall`);
-});
-
-test('the weapon sits in front of the eye and points down negative z', () => {
-  const b = bounds(buildWeaponMesh());
-  // The eye is the origin, so nothing may be behind it or it clips the near plane.
-  assert.ok(b.maxZ < -0.05, `nearest part at z ${b.maxZ.toFixed(3)}, it must be in front of the eye`);
-  assert.ok(b.minZ > -1.3, `muzzle at z ${b.minZ.toFixed(3)}, that is too far away`);
-  const length = b.maxZ - b.minZ;
-  assert.ok(length > 0.6 && length < 1.2, `${length.toFixed(2)} m long, which is not a rifle`);
 });
 
 /** Every distinct part id in a mesh, and the box each one spans. */

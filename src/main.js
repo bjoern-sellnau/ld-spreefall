@@ -63,7 +63,7 @@ import { Campaign, OPS, SITE } from './game/campaign.js';
 import { Tactics, TACTICS, campSpot } from './game/tactics.js';
 import { CONVOY, planRoute, follow, onRoad, headingTo, wrap } from './game/convoy.js';
 import { Grab, GRAB } from './game/grab.js';
-import { fromBehind, punchCombo, batonCount, moveCurve } from './game/melee.js';
+import { fromBehind, punchCombo, batonCount } from './game/melee.js';
 import { Grime, GRIME } from './ui/grime.js';
 import { Nanosuit, SUIT } from './game/nanosuit.js';
 import { BACKDOOR, Phone, profileFor, pickTarget } from './game/backdoor.js';
@@ -80,6 +80,8 @@ import { Slayer, SLAYER } from './game/slayer.js';
 import { PLAYER, SPAWN, SURFACE, VERTEX_STRIDE, POS_SCALE, FACADE_FLAG } from './shared/constants.js';
 import { TOUCH, lookGain } from './game/touch.js';
 import { TouchPad, touchMap } from './ui/touchpad.js';
+import { heldAt } from './render/held.js';
+import { InHands } from './render/inhands.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -189,14 +191,6 @@ const FUSION = {
   fuse: 2.6, fuseOwn: 5.0,
   splash: { radius: 46, damage: 1100, burst: 7, fusion: true },
 };
-
-// Where the weapon sits relative to the eye, in metres and radians. Hip fire
-// holds it down and to the right, far enough forward that the receiver is not
-// pressed into your face. Aiming slides the sight onto the centre line, which
-// is what the narrowed field of view is actually for: the post at local y
-// 0.088 has to come down to zero, so the aim pose carries that offset.
-const VM_HIP = { x: 0.225, y: -0.150, z: -0.460, pitch: -0.015, yaw: 0.135, roll: 0.050 };
-const VM_AIM = { x: 0.000, y: -0.089, z: -0.330, pitch: 0.000, yaw: 0.000, roll: 0.000 };
 
 const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
 
@@ -704,19 +698,16 @@ async function main() {
     el.hitmarker.classList.add('on');
   }
 
+  const inHands = new InHands(renderer.actors.rack);
+
   /** Where the muzzle is in the world, for tracers and for the flash. */
   function muzzlePoint(from, side = 1) {
-    // Hip fire holds the barrel down and right; the aim blend brings it back
-    // onto the centre line, so the tracer agrees with what you can see.
+    // Where it is in the picture. What has no muzzle, or is not drawn yet,
+    // shoots from down and right of the eye, or from the middle, aiming.
     const off = 1 - weapon.aimBlend;
-    return {
-      x: from.x + camera.right[0] * 0.09 * off * side + camera.up[0] * (-0.13 - 0.03 * off)
-        + camera.forward[0] * 0.55,
-      y: from.y + camera.right[1] * 0.09 * off * side + camera.up[1] * (-0.13 - 0.03 * off)
-        + camera.forward[1] * 0.55,
-      z: from.z + camera.right[2] * 0.09 * off * side + camera.up[2] * (-0.13 - 0.03 * off)
-        + camera.forward[2] * 0.55,
-    };
+    const [x, y, z] = inHands.muzzle(side, camera.fov) || [0.09 * off * side, -0.13 - 0.03 * off, -0.55];
+    const at = (k) => camera.right[k] * x + camera.up[k] * y - camera.forward[k] * z;
+    return { x: from.x + at(0), y: from.y + at(1), z: from.z + at(2) };
   }
 
   weapon.onFire = (shot) => {
@@ -729,6 +720,7 @@ async function main() {
       state.akimboLeft = !state.akimboLeft;
       state.akimboShots = (state.akimboShots || 0) + 1;
       if (state.akimboLeft) state.akimboLefts = (state.akimboLefts || 0) + 1;
+      inHands.shot(state.akimboLeft, state.time);
     }
     if (first) {
       audio.gunshot(spec.sound);
@@ -10214,54 +10206,6 @@ async function main() {
     }
   }
 
-  // How a swing, a punch, a kick or a blow with the butt moves what is in
-  // view: out and back over the move's own time, in the shape of what is
-  // being swung. side mirrors a shape for the left hand.
-  const SWING_SHAPES = {
-    knife: { x: -0.07, y: 0.03, z: -0.18, pitch: -0.25, yaw: 0.05, roll: 0 },
-    baton: { x: -0.10, y: 0.02, z: -0.10, pitch: -0.85, yaw: 0.15, roll: 0 },
-    bat: { x: -0.30, y: 0.10, z: -0.10, pitch: -1.00, yaw: 1.80, roll: -0.30 },
-    jab: { x: -0.06, y: 0.06, z: -0.20, pitch: -0.40, yaw: 0, roll: 0 },
-    wire: { x: 0, y: 0.08, z: 0.10, pitch: 0.25, yaw: 0, roll: 0 },
-    hook: { x: -0.16, y: 0.06, z: -0.10, pitch: -0.30, yaw: -0.80, roll: -0.60 },
-    bash: { x: -0.10, y: 0.03, z: -0.14, pitch: 0.15, yaw: 0.50, roll: -0.60 },
-  };
-  function shaped(pose, shape, f, side = 1) {
-    pose.x += shape.x * f * side; pose.y += shape.y * f; pose.z += shape.z * f;
-    pose.pitch += shape.pitch * f; pose.yaw += shape.yaw * f * side; pose.roll += shape.roll * f * side;
-  }
-  /** The moves on top of the pose of the weapon in your hands, and the left fist and the boot. */
-  function meleePose(pose) {
-    const extras = [];
-    const swing = state.swingId === weapon.id ? moveCurve(state.swingT, state.swingDur) : 0;
-    if (weapon.id === 'fists') {
-      const left = { ...pose, weapon: 'fistL', x: -pose.x, yaw: -pose.yaw, roll: -pose.roll, muzzle: 0 };
-      const shape = state.punchHook ? SWING_SHAPES.hook : SWING_SHAPES.jab;
-      if (state.punchHand) shaped(pose, shape, swing);
-      else shaped(left, shape, swing, -1);
-      extras.push(left);
-    } else if (SWING_SHAPES[weapon.id]) {
-      shaped(pose, SWING_SHAPES[weapon.id], swing);
-    }
-    if (weapon.spec.akimbo) {
-      const flash = pose.muzzle;
-      extras.push({ ...pose, x: -pose.x, yaw: -pose.yaw, roll: -pose.roll,
-        muzzle: state.akimboLeft ? flash : 0 });
-      pose.muzzle = state.akimboLeft ? 0 : flash;
-    }
-    const b = moveCurve(state.bashT, MOVES.bash.seconds);
-    if (b > 0) shaped(pose, SWING_SHAPES.bash, b);
-    const k = moveCurve(state.kickT, MOVES.kick.seconds);
-    if (k > 0) {
-      // The weapon goes down and out of the way of the leg coming up.
-      pose.y -= 0.10 * k;
-      pose.x += 0.06 * k;
-      extras.push({ weapon: 'boot', x: -0.03, y: -0.50 + 0.30 * k, z: -0.25 - 0.40 * k,
-        pitch: -0.25 + 0.40 * k, yaw: 0.10, roll: 0, muzzle: 0 });
-    }
-    pose.extras = extras;
-  }
-
   // A bolt or a cling charge has taken hold. The bolt does some harm going
   // in; either way you hear it catch.
   projectiles.onCling = (b, hit) => {
@@ -11852,53 +11796,26 @@ async function main() {
       let dYaw = lookX - (state.lastYaw ?? lookX);
       if (dYaw > Math.PI) dYaw -= Math.PI * 2;
       if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const dPitch = lookY - (state.lastPitch ?? lookY);
       state.sway.x += dYaw;
-      state.sway.y += lookY - (state.lastPitch ?? lookY);
+      state.sway.y += dPitch;
       state.lastYaw = lookX;
       state.lastPitch = lookY;
       state.sway.x *= Math.max(0, 1 - 7 * elapsed);
       state.sway.y *= Math.max(0, 1 - 7 * elapsed);
 
       const aim = weapon.aimBlend;
-      const hol = weapon.holsterBlend;
       const bobX = Math.sin(state.bob) * 0.009 * (1 - aim) * Math.min(1, speed / 2.6);
       const bobY = Math.abs(Math.cos(state.bob)) * -0.007 * (1 - aim) * Math.min(1, speed / 2.6);
-      const kick = weapon.kick;
-      // Hip fire holds the weapon down and to the right. Aiming brings the
-      // sight onto the centre line, which is what the narrowed field of view
-      // is actually for.
-      // Each weapon may sit differently in the hand; the aim pose is shared,
-      // because aiming means putting the sight on the centre line whatever you
-      // are holding. Except a bow, which is not aimed down a sight but along
-      // the arrow, and has an aim pose of its own.
-      // A bow held flat has a pair of its own.
-      const flat = weapon.spec.flatHold && cheats.bowHold === 'flat';
-      const hipHold = flat ? weapon.spec.flatHold : weapon.spec.hold;
-      const aimHold = flat ? weapon.spec.flatAim : weapon.spec.aimHold;
-      const hip = hipHold ? { ...VM_HIP, ...hipHold } : VM_HIP;
-      const aimed = aimHold ? { ...VM_AIM, ...aimHold } : VM_AIM;
-      const mix = (a, b) => a + (b - a) * aim;
-      // A weight left behind by the turn keeps its own orientation, so in view
-      // space it rotates against the look: the translation follows the sway and
-      // the rotation opposes it. Recoil lifts the muzzle and pushes the weapon
-      // back towards the eye. Holstering drops it and turns the muzzle down and
-      // away, so it leaves the frame at the bottom rather than across it.
+      // The bow is drawn as whichever of the two is in your hands, and held
+      // flat it is held in another way altogether.
+      const bow = cheats.bowFor(campaign.mode) === 'tech' ? 'bowTech' : 'bowTactic', level = cheats.bowHold === 'flat';
+      const name = weapon.id === 'bow' ? bow : weapon.id, flat = weapon.id === 'bow' && level;
       // A new shape for every shot: the flash going up again is a new shot.
       if (state.muzzle > (state.muzzleWas || 0) + 0.25) state.muzzleSeed = Math.random();
       state.muzzleWas = state.muzzle;
-      renderer.viewmodel = {
-        x: mix(hip.x, aimed.x) + bobX + state.sway.x * 0.30,
-        y: mix(hip.y, aimed.y) + bobY - state.sway.y * 0.26 - hol * 0.34,
-        z: mix(hip.z, aimed.z) + kick * 0.030,
-        pitch: mix(hip.pitch, aimed.pitch) + kick * 0.075 - state.sway.y * 0.5 - hol * 0.95,
-        yaw: mix(hip.yaw, aimed.yaw) - state.sway.x * 0.8,
-        roll: mix(hip.roll, aimed.roll) + state.sway.x * 0.45 + hol * 0.5,
-        muzzle: state.muzzle * (1 - hol),
-        seed: state.muzzleSeed || 0,
-        // The bow is drawn as whichever of the two is in your hands.
-        weapon: weapon.id === 'bow' ? (cheats.bowFor(campaign.mode) === 'tech' ? 'bowTech' : 'bowTactic') : weapon.id,
-      };
-      meleePose(renderer.viewmodel);
+      renderer.viewmodel = inHands.pose({ weapon, name, flat, bow: level ? bow + 'Flat' : bow, state, time: state.time, dt: elapsed, pitch: lookY,
+        turned: [dYaw, dPitch], bob: [bobX, bobY], away: weapon.id === 'shieldsaw' && sawOut(), suit: suited() ? suit : null });
       renderer.actors.updateDrones(drones.active);
       renderer.actors.updateSoldiers(soldiers.active);
       renderer.actors.updateJets(jets.active);
@@ -12435,7 +12352,7 @@ async function main() {
     setTime(t) { renderer.timeOfDay = t; el.tod.value = String(t); },
     debugMode(n) { renderer.debugMode = n | 0; },
     setQuality(name) { setQuality(name); },
-    viewmodelPose: { hip: VM_HIP, aim: VM_AIM },
+    heldAt,
     applyRecoil() { applyRecoil(); },
     loadout: LOADOUT,
     weapons: WEAPONS,

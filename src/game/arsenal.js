@@ -156,21 +156,6 @@ export const WEAPONS = {
     // How hard it is drawn, changed with X: light is quick and weak, strong
     // is slow and hits hard enough to carry a man with it.
     draws: ['medium', 'strong', 'light'],
-    // Held the way an archer holds one, not the way a rifle is: upright in
-    // the left hand, left of the crosshair, the string drawn back towards
-    // the face and the arrow lying straight along the line of sight. An
-    // arrow parallel to the view meets the middle of the screen however far
-    // off to the side it lies, so it points at the crosshair from the hip
-    // and from the aim alike, and the upper limb leans a little to the left
-    // so it never stands over what you are aiming at.
-    hold: { x: -0.095, y: -0.085, z: -0.140, pitch: 0, yaw: 0, roll: 0.14 },
-    aimHold: { x: -0.064, y: -0.056, z: -0.100, pitch: 0, yaw: 0, roll: 0.08 },
-    // Or on its side, turned a quarter to the left so the side the arrow
-    // lies on is the top: the bow across the bottom of the view, the arrow
-    // on top of the grip running up to the crosshair. Along the line of
-    // sight as before, so it still points at what the shot hits.
-    flatHold: { x: 0.010, y: -0.125, z: -0.100, pitch: 0, yaw: 0, roll: 1.47 },
-    flatAim: { x: 0.004, y: -0.092, z: -0.070, pitch: 0, yaw: 0, roll: 1.54 },
   },
   marksman: {
     name: 'Marksman rifle', short: 'MARKSMAN', kind: KIND.HITSCAN, slot: null,
@@ -697,81 +682,6 @@ export const WEAPONS = {
   },
 };
 
-/**
- * Where each one sits in your hands, as an offset over the default rifle pose
- * in main.js. A rifle is held out at arm's length and a grenade is not, and a
- * banana held like a rifle is a dark speck in the middle of the screen, which
- * is what the first version of this looked like.
- */
-WEAPONS.rpg.hold = { x: 0.205, y: -0.132, z: -0.430, pitch: -0.012, yaw: 0.115, roll: 0.04 };
-WEAPONS.grenade.hold = { x: 0.185, y: -0.118, z: -0.175, pitch: 0.06, yaw: 0.22, roll: 0.10 };
-WEAPONS.c4.hold = { x: 0.180, y: -0.128, z: -0.150, pitch: 0.05, yaw: 0.26, roll: 0.08 };
-WEAPONS.banana.hold = { x: 0.175, y: -0.105, z: -0.120, pitch: 0.09, yaw: 0.30, roll: 0.16 };
-WEAPONS.emp.hold = { x: 0.208, y: -0.134, z: -0.440, pitch: -0.012, yaw: 0.116, roll: 0.04 };
-WEAPONS.incendiary.hold = { x: 0.182, y: -0.120, z: -0.168, pitch: 0.055, yaw: 0.235, roll: 0.09 };
-WEAPONS.mechkiller.hold = { x: 0.210, y: -0.138, z: -0.470, pitch: -0.014, yaw: 0.112, roll: 0.04 };
-WEAPONS.flamer.hold = { x: 0.200, y: -0.126, z: -0.330, pitch: -0.008, yaw: 0.120, roll: 0.03 };
-WEAPONS.railgun.hold = { x: 0.215, y: -0.142, z: -0.500, pitch: -0.018, yaw: 0.118, roll: 0.04 };
-WEAPONS.plasma.hold = { x: 0.220, y: -0.146, z: -0.430, pitch: -0.014, yaw: 0.130, roll: 0.05 };
-WEAPONS.flak.hold = { x: 0.225, y: -0.150, z: -0.440, pitch: -0.010, yaw: 0.128, roll: 0.05 };
-WEAPONS.void.hold = { x: 0.220, y: -0.150, z: -0.430, pitch: -0.014, yaw: 0.126, roll: 0.05 };
-WEAPONS.splinter.hold = { x: 0.215, y: -0.140, z: -0.420, pitch: -0.012, yaw: 0.135, roll: 0.06 };
-WEAPONS.sdpistol.hold = { x: 0.180, y: -0.125, z: -0.300, pitch: -0.010, yaw: 0.150, roll: 0.05 };
-WEAPONS.marksman.hold = { x: 0.220, y: -0.150, z: -0.480, pitch: -0.016, yaw: 0.120, roll: 0.04 };
-WEAPONS.doublebarrel.hold = { x: 0.205, y: -0.150, z: -0.420, pitch: -0.012, yaw: 0.120, roll: 0.04 };
-WEAPONS.chainsaw.hold = { x: 0.200, y: -0.170, z: -0.360, pitch: 0.020, yaw: 0.140, roll: 0.06 };
-// The shield is on the left arm and stays there, as in the Doom it comes from:
-// at the hip a quarter of it in the corner, held up the left third of the
-// screen with its face turned in, and the middle clear either way. Its own
-// aim pose, because the shared one puts the sight on the centre line and a
-// shield there is a wall in front of your eyes.
-WEAPONS.shieldsaw.hold = { x: -0.640, y: -0.270, z: -0.250, pitch: 0.040, yaw: -0.450, roll: -0.180 };
-WEAPONS.shieldsaw.aimHold = { x: -0.440, y: -0.100, z: -0.190, pitch: 0.020, yaw: -0.350, roll: -0.120 };
-WEAPONS.magnum.hold = { x: 0.175, y: -0.122, z: -0.310, pitch: -0.012, yaw: 0.150, roll: 0.05 };
-WEAPONS.autoshotgun.hold = { x: 0.210, y: -0.150, z: -0.420, pitch: -0.012, yaw: 0.122, roll: 0.04 };
-WEAPONS.minigun.hold = { x: 0.215, y: -0.175, z: -0.440, pitch: -0.010, yaw: 0.105, roll: 0.03 };
-WEAPONS.launcher.hold = { x: 0.215, y: -0.145, z: -0.420, pitch: -0.012, yaw: 0.122, roll: 0.04 };
-WEAPONS.swarm.hold = { x: 0.205, y: -0.135, z: -0.440, pitch: -0.012, yaw: 0.115, roll: 0.04 };
-WEAPONS.flail.hold = { x: 0.190, y: -0.120, z: -0.320, pitch: 0.100, yaw: 0.180, roll: 0.10 };
-WEAPONS.hailstorm.hold = { x: 0.215, y: -0.165, z: -0.430, pitch: -0.010, yaw: 0.115, roll: 0.03 };
-WEAPONS.volt.hold = { x: 0.200, y: -0.135, z: -0.380, pitch: -0.012, yaw: 0.130, roll: 0.05 };
-WEAPONS.arbalest.hold = { x: 0.210, y: -0.140, z: -0.470, pitch: -0.014, yaw: 0.118, roll: 0.04 };
-WEAPONS.ripper.hold = { x: 0.215, y: -0.150, z: -0.420, pitch: -0.012, yaw: 0.125, roll: 0.05 };
-WEAPONS.cling.hold = { x: 0.185, y: -0.118, z: -0.175, pitch: 0.06, yaw: 0.22, roll: 0.10 };
-WEAPONS.flare.hold = { x: 0.180, y: -0.125, z: -0.300, pitch: -0.010, yaw: 0.150, roll: 0.05 };
-// The two you swing are held up and out to the side, and the second trigger
-// does not bring them onto the centre line: there is no sight on a sword.
-WEAPONS.blade.hold = { x: 0.200, y: -0.150, z: -0.220, pitch: 0.120, yaw: 0.200, roll: 0.25 };
-WEAPONS.blade.aimHold = { x: 0.150, y: -0.140, z: -0.220, pitch: 0.100, yaw: 0.150, roll: 0.15 };
-WEAPONS.hammer.hold = { x: 0.270, y: -0.250, z: -0.320, pitch: 0.000, yaw: 0.220, roll: 0.30 };
-WEAPONS.hammer.aimHold = { x: 0.230, y: -0.230, z: -0.320, pitch: 0.000, yaw: 0.180, roll: 0.22 };
-// The knife point up and forward, the baton raised, the bat up over the
-// right shoulder, and the right fist up with the forearm going down out of
-// the picture: the left one is drawn as its mirror. A positive pitch lifts
-// the far end, a positive yaw turns it to the left.
-WEAPONS.knife.hold = { x: 0.190, y: -0.150, z: -0.300, pitch: 0.250, yaw: 0.200, roll: 0.25 };
-WEAPONS.knife.aimHold = { x: 0.150, y: -0.140, z: -0.300, pitch: 0.200, yaw: 0.150, roll: 0.15 };
-WEAPONS.baton.hold = { x: 0.200, y: -0.200, z: -0.300, pitch: 0.550, yaw: 0.180, roll: 0.10 };
-WEAPONS.baton.aimHold = { x: 0.170, y: -0.190, z: -0.300, pitch: 0.500, yaw: 0.140, roll: 0.08 };
-WEAPONS.bat.hold = { x: 0.220, y: -0.300, z: -0.350, pitch: 1.100, yaw: -0.600, roll: 0.00 };
-WEAPONS.bat.aimHold = { x: 0.200, y: -0.290, z: -0.350, pitch: 1.050, yaw: -0.550, roll: 0.00 };
-WEAPONS.fists.hold = { x: 0.170, y: -0.190, z: -0.430, pitch: 0.500, yaw: 0.250, roll: -0.30 };
-WEAPONS.fists.aimHold = { x: 0.140, y: -0.170, z: -0.410, pitch: 0.450, yaw: 0.200, roll: -0.25 };
-WEAPONS.combo.hold = { x: 0.215, y: -0.145, z: -0.440, pitch: -0.012, yaw: 0.125, roll: 0.04 };
-WEAPONS.storm.hold = { x: 0.210, y: -0.150, z: -0.400, pitch: -0.010, yaw: 0.125, roll: 0.04 };
-WEAPONS.sludge.hold = { x: 0.215, y: -0.150, z: -0.400, pitch: -0.010, yaw: 0.125, roll: 0.05 };
-WEAPONS.translocator.hold = { x: 0.190, y: -0.130, z: -0.320, pitch: 0.000, yaw: 0.140, roll: 0.05 };
-WEAPONS.warhead.hold = { x: 0.215, y: -0.140, z: -0.460, pitch: -0.012, yaw: 0.112, roll: 0.04 };
-// Two pistols do not come onto the centre line: they stay one each side.
-WEAPONS.twins.hold = { x: 0.165, y: -0.130, z: -0.310, pitch: -0.010, yaw: 0.120, roll: 0.05 };
-WEAPONS.twins.aimHold = { x: 0.120, y: -0.110, z: -0.300, pitch: -0.005, yaw: 0.060, roll: 0.02 };
-WEAPONS.dartphone.hold = { x: 0.150, y: -0.130, z: -0.280, pitch: 0.200, yaw: 0.150, roll: 0.05 };
-WEAPONS.tknives.hold = { x: 0.190, y: -0.150, z: -0.300, pitch: 0.250, yaw: 0.200, roll: 0.25 };
-WEAPONS.duck.hold = { x: 0.170, y: -0.120, z: -0.320, pitch: 0.050, yaw: 0.250, roll: 0.05 };
-WEAPONS.wire.hold = { x: 0.000, y: -0.110, z: -0.300, pitch: 0.150, yaw: 0.000, roll: 0.00 };
-WEAPONS.wire.aimHold = WEAPONS.wire.hold;
-WEAPONS.furioso.hold = { x: 0.180, y: -0.140, z: -0.260, pitch: 0.050, yaw: 0.200, roll: 0.05 };
-WEAPONS.particle.hold = { x: 0.220, y: -0.150, z: -0.480, pitch: -0.016, yaw: 0.118, roll: 0.04 };
 // DOOM Eternal's super shotgun has a meat hook under its barrels: fired into
 // a demon, it pulls you to him for the blast at arm's length, and holds a
 // small one where he is. The double barrel has one now, on the second

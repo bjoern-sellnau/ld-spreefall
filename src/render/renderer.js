@@ -1159,11 +1159,11 @@ export class Renderer {
    * The weapon in your hands, in its own projection: on a cleared depth
    * buffer, or in the nearest share of the one there is.
    */
-  drawHand(near = 0) {
-    if (!this.viewmodel) return;
+  drawHand(near = 0, shake = null) {
+    if (!this.viewmodel) { this.actors.held.name = null; return; }
     this.stats.drawCalls += this.actors.drawViewmodel(
-      this.width / Math.max(1, this.height), this.viewmodel, this.viewmodel.muzzle, near);
-    this.stats.triangles += ((this.actors.weapons[this.viewmodel.weapon] || this.actors.weapons.m16).count) / 3;
+      this.width / Math.max(1, this.height), this.viewmodel, this.viewmodel.muzzle, near, shake);
+    this.stats.triangles += this.actors.held.triangles;
   }
 
   post(targetWidth, targetHeight) {

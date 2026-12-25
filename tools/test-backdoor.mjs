@@ -1190,6 +1190,9 @@ async function run() {
         v.speed = 11;
         s.fixedForTest(1 / 60);
         window.keepClear([v]);
+        // Nor anybody on foot: running somebody over twenty metres short of
+        // the blockers is a crash as well, and that is how one run ended.
+        s.soldiers.reset();
         if (v.traffic && v.traffic.crashed) break;
       }
       for (let i = 0; i < 30; i++) { s.fixedForTest(1 / 60); window.keepClear([v]); }

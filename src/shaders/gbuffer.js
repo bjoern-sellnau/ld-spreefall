@@ -65,6 +65,24 @@ float roughOf(vec4 g) {
 bool movesOf(vec4 g) { return g.b * 1023.0 > 511.5; }
 `;
 
+/** The lens what you hold is seen through, which is not the city's: degrees up and down, and metres. */
+export const HELD_LENS = { fov: 55, near: 0.004, far: 6 };
+
+// What you hold is drawn through that lens and has the nearest share of the
+// depth to itself. This is the way back to where it is, as the eye has it.
+// It needs none of the street's maps to know how much of the sky it sees, so
+// that number says two things of it: how much light gets there, and in its
+// upper half that it is a metal.
+export const HELD_IN = `
+uniform vec4 uHand;        // the half angles of its lens as tangents, and its share of the depth
+vec3 heldAt(vec2 uv, float d) {
+  float z = ${(2 * HELD_LENS.far * HELD_LENS.near).toFixed(6)} / (${(HELD_LENS.far + HELD_LENS.near).toFixed(6)} - (min(d / uHand.z, 1.0) * 2.0 - 1.0) * ${(HELD_LENS.far - HELD_LENS.near).toFixed(6)});
+  return vec3((uv * 2.0 - 1.0) * uHand.xy * z, -z);
+}
+bool heldMetal(vec4 g0) { return g0.a > 0.5; }
+float heldShade(vec4 g0) { return clamp((g0.a > 0.5 ? g0.a - 0.506 : g0.a) / 0.494, 0.0, 1.0); }
+`;
+
 /** The same source, built to write the surface down instead of lighting it. */
 export const toGBuffer = (src) => src.replace('#version 300 es\n', '#version 300 es\n#define GBUFFER 1\n');
 

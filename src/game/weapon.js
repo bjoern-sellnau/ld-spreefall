@@ -55,6 +55,8 @@ export class Weapon {
 
     this.state = STATE.READY;
     this.cooldown = 0;
+    this.sinceShot = Infinity;   // of the one in hand, for whoever draws it
+    this.every = 0;              // and how long until the next one could follow
     this.reloadLeft = 0;
     this.quickCooldown = 0;
     this.spread = WEAPONS.m16.spreadHip;
@@ -146,6 +148,8 @@ export class Weapon {
     this.id = 'm16';
     this.state = STATE.READY;
     this.cooldown = 0;
+    this.sinceShot = Infinity;
+    this.every = 0;
     this.reloadLeft = 0;
     this.quickCooldown = 0;
     this.spread = this.spec.spreadHip;
@@ -187,6 +191,8 @@ export class Weapon {
     this.reloadLeft = 0;
     this.cooldown = Math.max(this.cooldown, 0.35);   // the time it takes to bring up
     this.spread = this.spec.spreadHip;
+    this.sinceShot = Infinity;
+    this.every = 0;
     this.swapBlend = 1;
     // A charge belongs to the gun it was built up in.
     this.blastHeld = 0;
@@ -310,6 +316,7 @@ export class Weapon {
     this._updateLock(dt, spec, eye, dir);
 
     if (this.cooldown > 0) this.cooldown -= dt;
+    this.sinceShot += dt;
     if (this.quickCooldown > 0) this.quickCooldown -= dt;
 
     if (this.state === STATE.RELOADING) {
@@ -553,6 +560,8 @@ export class Weapon {
     // was in reach, and a saw's fuel is spent there, on what it cut.
     if (spec.kind === KIND.MELEE) {
       this.cooldown = spec.fireInterval * this.rateScale;
+      this.sinceShot = 0;
+      this.every = this.cooldown;
       this.kick = 1;
       this.shotsFired++;
       if (this.onMelee) this.onMelee(spec, eye, dir);
@@ -565,6 +574,8 @@ export class Weapon {
     if (!this.infiniteAmmo) this.ammo = Math.max(0, this.ammo - 1);
     const drawn = this.draw ? ARROW_DRAWS[this.draw] : null;
     this.cooldown = spec.fireInterval * this.rateScale * (drawn ? drawn.interval : 1);
+    this.sinceShot = 0;
+    this.every = this.cooldown;
     this.shotsFired++;
 
     if (spec.kind === KIND.HITSCAN) this._fireHitscan(eye, dir, spec);

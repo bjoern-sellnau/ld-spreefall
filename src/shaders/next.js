@@ -9,7 +9,7 @@
 // Where the formulas are from is written down in docs/PLAN.md, phase 151 on.
 
 import { VERSION, CAMERA_BLOCK, NOISE, FULLSCREEN_VS } from './common.js';
-import { GBUFFER_IN } from './gbuffer.js';
+import { GBUFFER_IN, HELD_IN } from './gbuffer.js';
 import { SKY_PARTS, SKY_NEXT } from './clouds.js';
 import { VEIL_IN } from './smoke.js';
 
@@ -383,6 +383,7 @@ ${SKY_NEXT}
 ${DEPTH}
 ${DITHER}
 ${GBUFFER_IN}
+${HELD_IN}
 ${BRDF}
 ${AMBIENT}
 ${SHADOW_NEXT}
@@ -440,6 +441,25 @@ float contactShadow(vec3 rel, vec3 n, float z, float turn) {
   return 1.0 - hit * (1.0 - smoothstep(35.0, 60.0, z));
 }
 
+// What a sight throws on the rail behind it and a sleeve on the stock: the same
+// walk, in the terms of what you hold and a hand's breadth long.
+float heldShadow(vec3 v, vec3 n, float turn) {
+  vec3 l = mat3(uView) * uSunDir.xyz;
+  v += mat3(uView) * n * 0.0012;
+  for (int i = 0; i < 12; i++) {
+    float t = (float(i) + turn) / 12.0;
+    vec3 q = v + l * (0.0015 + 0.17 * t * t);
+    if (q.z > -0.02) break;
+    vec2 uv = q.xy / (uHand.xy * -q.z) * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+    float dq = textureLod(uDepth, uv, 0.0).r;
+    if (dq >= uHand.z) continue;
+    float gap = heldAt(uv, dq).z - q.z;
+    if (gap > 0.0014 + t * 0.002 && gap < 0.045) return 0.0;
+  }
+  return 1.0;
+}
+
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float d = texelFetch(uDepth, px, 0).r;
@@ -455,9 +475,9 @@ void main() {
   vec3 albedo = g0.rgb;
   vec3 n = octDecode(g1.xy);
   float rough = max(roughOf(g1), 0.03);
-  // What you hold is drawn through a lens of its own, so its depth says
-  // nothing about where it is. It is where you are.
-  if (kind == 3) rel = -vec3(uView[0][2], uView[1][2], uView[2][2]) * 0.6;
+  bool held = kind == 3, metal = kind == 1 || held && heldMetal(g0);
+  vec3 own = held ? heldAt(vUv, d) : vec3(0.0);
+  if (held) rel = transpose(mat3(uView)) * own;
   float dist = length(rel);
   vec3 V = -rel / max(dist, 1e-4);
   vec3 world = uCamPos.xyz + rel;
@@ -469,14 +489,15 @@ void main() {
   float shadow = 1.0;
   if (ndl > 0.0 || kind == 2) {
     shadow = sunShadow(world, n, dist, turn);
-    if (shadow > 0.01 && kind != 3 && (kind != 2 || n.y > 0.7)) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
+    if (shadow > 0.01 && held) shadow *= heldShadow(own, n, turn);
+    else if (shadow > 0.01 && (kind != 2 || n.y > 0.7)) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
     shadow *= cloudShade(world) * veil(rel);
   }
-  vec4 near = kind == 3 || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
-  float seen = g0.a * near.a;
+  vec4 near = held || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
+  float seen = held ? heldShade(g0) : g0.a * near.a;
 
-  vec3 f0 = kind == 1 ? max(albedo, vec3(0.04)) : vec3(0.04);
-  vec3 body = kind == 1 ? vec3(0.0) : albedo;
+  vec3 f0 = metal ? max(albedo, vec3(0.04)) : vec3(0.04);
+  vec3 body = metal ? vec3(0.0) : albedo;
   vec3 sun = uSunColour.rgb * shadow;
   float nl = max(ndl, 0.0);
   vec3 H = normalize(L + V);
@@ -505,8 +526,10 @@ void main() {
   if (kind == 2) sky = mix(sky, skyLight(vec3(0.0, 1.0, 0.0)), 0.45);
   // Where the light that bounces has been worked out it need not be guessed.
   if (uHaveAo > 1.5) many = mix(many, vec3(seen), 0.6);
-  colour += (kind == 1 ? albedo * 0.35 : albedo) * (sky * many + near.rgb);
-  if (kind == 3) colour += albedo * (0.10 + 0.25 * lum(sky));
+  colour += (metal ? albedo * 0.35 : albedo) * (sky * many + near.rgb);
+  // Some light always gets to your own hands, or they are a hole in the
+  // picture whenever the sun is behind you.
+  if (held) colour += albedo * (metal ? 0.6 : 1.0) * (0.10 + 0.25 * lum(sky)) * seen;
   colour += glow;
   outColour = vec4(min(colour, vec3(6.0e4)), 1.0);
 }
@@ -544,6 +567,7 @@ export const LAMP_FS = `${HEAD}
 ${DEPTH}
 ${DITHER}
 ${GBUFFER_IN}
+${HELD_IN}
 ${BRDF}
 flat in vec4 vPlace;
 flat in vec4 vColour;
@@ -584,7 +608,7 @@ void main() {
   float dist = length(rel);
   vec3 ray = rel / max(dist, 1e-4);
   bool hand = d < 1.0 && kind == 3;
-  if (hand) { rel = -vec3(uView[0][2], uView[1][2], uView[2][2]) * 0.6; }
+  if (hand) rel = transpose(mat3(uView)) * heldAt(uv, d);
   float r = vPlace.w;
   vec3 add = vec3(0.0);
 
@@ -619,15 +643,17 @@ void main() {
       vec3 L = to / sqrt(max(d2, 1e-4));
       float nl = dot(n, L);
       if (kind == 2) nl = nl * 0.6 + 0.4;
-      if (kind == 3) nl = nl * 0.75 + 0.25;
+      if (hand) nl = nl * 0.85 + 0.15;
       float fall = clamp(1.0 - (d2 * d2) / (r * r * r * r), 0.0, 1.0);
       float power = fall * fall / (d2 + 0.30);
       if (vAim.w > -1.5) power *= smoothstep(vAim.w, mix(vAim.w, 1.0, 0.45), dot(-L, vAim.xyz));
+      if (hand && vAim.w < -3.0) power *= 0.08;
       if (nl > 0.0 && power > 0.0) {
         vec4 g0 = texelFetch(uG0, px, 0);
         vec3 V = -normalize(rel);
-        vec3 f0 = kind == 1 ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
-        vec3 body = kind == 1 ? g0.rgb * 0.15 : g0.rgb;
+        bool metal = kind == 1 || hand && heldMetal(g0);
+        vec3 f0 = metal ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
+        vec3 body = metal ? g0.rgb * 0.15 : g0.rgb;
         // A lamp is not a point, and a point in a puddle is one white pixel.
         float own = roughOf(g1);
         own = max(own * own, 0.01);
@@ -636,7 +662,7 @@ void main() {
         vec3 H = normalize(L + V);
         vec3 F = fresnel(f0, dot(V, H));
         vec3 spec = F * ggxD(max(dot(n, H), 0.0), a) * ggxV(max(dot(n, V), 1e-3), nl, a) * PI * narrow;
-        float open_ = kind == 3 ? 1.0 : walked(rel, n, to, dither(gl_FragCoord.xy, 5.0));
+        float open_ = hand ? 0.25 + 0.75 * heldShade(g0) : walked(rel, n, to, dither(gl_FragCoord.xy, 5.0));
         add += (body * (1.0 - F) + min(spec, vec3(30.0))) * vColour.rgb * nl * power * open_;
       }
     }
@@ -903,6 +929,7 @@ ${NOISE}
 ${SKY_NEXT}
 ${DEPTH}
 ${GBUFFER_IN}
+${HELD_IN}
 ${BRDF}
 ${AMBIENT}
 in vec2 vUv;
@@ -983,21 +1010,22 @@ void main() {
   int kind = kindOf(g1);
   vec3 n = octDecode(g1.xy);
   float rough = max(roughOf(g1), 0.02);
-  if (kind == 3) { dist = 0.6; }
+  bool held = kind == 3;
   vec3 V = -dir;
+  if (held) { dist = 0.6; V = -normalize(transpose(mat3(uView)) * heldAt(vUv, d)); }
   // A crown is lit as a ball, but no leaf at the edge of it is held edge on
   // because the ball is.
   float nv = max(dot(n, V), kind == 2 ? 0.55 : 1e-3);
-  vec3 f0 = kind == 1 ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
+  vec3 f0 = kind == 1 || held && heldMetal(g0) ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
   vec2 share = envShare(rough, nv);
   vec3 R = reflect(-V, n);
-  if (n.y > 0.7) R.y = abs(R.y);
+  if (n.y > 0.7 && !held) R.y = abs(R.y);
   vec3 seenThere = skyBehind(R, rough);
   if (uHave.x > 0.5 && rough < 0.45 && kind != 3) {
     vec4 hit = mirrorAt(z, n, rough);
     seenThere = seenThere * (1.0 - hit.a) + hit.rgb;
   }
-  float occ = kind == 3 ? 1.0 : (uHave.w > 0.5 ? texture(uAo, vUv).a : 1.0) * g0.a;
+  float occ = held ? heldShade(g0) : (uHave.w > 0.5 ? texture(uAo, vUv).a : 1.0) * g0.a;
   // A smooth surface sees one direction only, so what shades the hemisphere
   // shades it less.
   float open_ = clamp(pow(nv + occ, exp2(-16.0 * rough - 1.0)) - 1.0 + occ, 0.0, 1.0);
@@ -1025,12 +1053,14 @@ void main() {
 export const TAA_FS = `${HEAD}
 ${DEPTH}
 ${GBUFFER_IN}
+${HELD_IN}
 in vec2 vUv;
 uniform sampler2D uNow;
 uniform sampler2D uPast;
 uniform sampler2D uG1;
 uniform mat4 uRelNow;      // metres from the eye to clip space, unshaken
 uniform mat4 uRelPast;     // the same, a frame ago
+uniform mat4 uHandPast;    // where what you hold is now, as the eye has it, to where it was on the screen
 uniform vec3 uMoved;       // how far the eye has come since
 uniform vec2 uShake;       // this frame's offset, in pixels of the small picture
 uniform vec2 uFull;        // the small picture
@@ -1107,6 +1137,10 @@ void main() {
     vec4 a = uRelNow * vec4(rel, 1.0);
     vec4 b = uRelPast * vec4(rel + uMoved, 1.0);
     if (b.w > 0.01) uvPast = vUv - (a.xy / a.w - b.xy / b.w) * 0.5;
+  } else if (!moves) {
+    vec3 v = heldAt((vec2(where) + 0.5) / uFull, nearest);
+    vec4 b = uHandPast * vec4(v, 1.0);
+    if (b.w > 0.001) uvPast = vUv - (v.xy / (uHand.xy * -v.z) - b.xy / b.w) * 0.5;
   }
   if (uFresh > 0.5 || uvPast.x < 0.0 || uvPast.y < 0.0 || uvPast.x > 1.0 || uvPast.y > 1.0) {
     outPast = vec4(unsquash(max(fromY(now), vec3(0.0))), 1.0);
@@ -1126,7 +1160,9 @@ void main() {
   if (out_ > 1.0) old = mid + (old - mid) / out_;
   // A pixel of the screen no sample fell near this frame learns less from it.
   float share = mix(0.055, 0.16, clamp(speed / 30.0, 0.0, 1.0)) * mix(0.35, 1.0, smoothstep(0.1, 0.8, best));
-  if (hand || moves) share = 0.22;
+  // A flash is there for a frame or two and has to be seen in them.
+  if (moves) share = hand ? 0.6 : 0.22;
+  else if (hand) share = max(share, 0.11);
   // And a flicker between two values is left where it is.
   float d_ = abs(now.x - old.x) / max(max(now.x, old.x), 0.12);
   share *= mix(1.0, 0.75, d_);
