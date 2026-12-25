@@ -7,7 +7,8 @@
 // with the same shaders built to write their surface down, and works the
 // light out afterwards in passes over the screen:
 //
-//   surfaces      three targets and the depth, src/shaders/gbuffer.js
+//   surfaces      three targets and the depth, src/shaders/gbuffer.js, and a
+//                 fourth for those with bones: how far they have come
 //   occlusion     how much of the sky each point sees, and what light comes
 //                 back to it off the rest, at half the size
 //   light         the sun with its shadows, the sky, what glows
@@ -35,7 +36,7 @@ import { NextSky } from './sky.js';
 import { signTexture } from './signs.js';
 import { Woods } from './woods.js';
 import { Lawn } from './lawn.js';
-import { toGBuffer, toNext, HELD_LENS } from '../../shaders/gbuffer.js';
+import { toGBuffer, toNext, HELD_LENS, MOTION_UNKNOWN } from '../../shaders/gbuffer.js';
 import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
@@ -222,6 +223,9 @@ export class NextPipeline {
       this.g1 = tex(gl.RGB10_A2, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, w, h, gl.NEAREST);
       this.g2 = tex(gl.R11F_G11F_B10F, gl.RGB, half, w, h, gl.NEAREST);
       this.surfaces = keep(new Target(gl, w, h, [this.g0, this.g1, this.g2], this.depth));
+      // The same again with one more, for those who know how they have moved.
+      this.motion = tex(gl.RG16F, gl.RG, half, w, h, gl.NEAREST);
+      this.tracked = keep(new Target(gl, w, h, [this.g0, this.g1, this.g2, this.motion], this.depth));
       this.lit = tex(gl.RGBA16F, gl.RGBA, half, w, h, gl.LINEAR);
       this.light = keep(new Target(gl, w, h, [this.lit]));
       const hw = (w + 1) >> 1, hh = (h + 1) >> 1;
@@ -258,7 +262,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + (this.smoke ? this.smoke.width * this.smoke.height * 8 : 0) + this.sky.bytes + this.signs.bytes + this.woods.bytes + this.lawn.bytes;
+    return px * (4 + 4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + (this.smoke ? this.smoke.width * this.smoke.height * 8 : 0) + this.sky.bytes + this.signs.bytes + this.woods.bytes + this.lawn.bytes;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -344,6 +348,16 @@ export class NextPipeline {
     this.lawn.chart(eye, q);
     const visible = r.tiles.cull(camera.frustum, eye[0], eye[2]);
 
+    const told = r.drawActors && r.actors.crowd.inSight;
+    if (told) {
+      this.tracked.bind();
+      gl.colorMask(true, true, true, true);
+      gl.disable(gl.BLEND);
+      gl.clearBufferfv(gl.COLOR, 3, [MOTION_UNKNOWN, 0, 0, 0]);
+      this.set.actors.people.use().mat4('uRelNow', this.rel).mat4('uRelPast', this.fresh ? this.rel : this.relPast)
+        .vec3('uEyePast', eye[0] - (this.fresh ? 0 : mx), eye[1] - (this.fresh ? 0 : my), eye[2] - (this.fresh ? 0 : mz));
+    }
+    r.actors.told = told ? (on) => (on ? this.tracked : this.surfaces).bind() : null;
     this.surfaces.bind();
     gl.colorMask(true, true, true, true);
     gl.depthMask(true);
@@ -356,6 +370,7 @@ export class NextPipeline {
     gl.activeTexture(gl.TEXTURE8);
     gl.bindTexture(gl.TEXTURE_2D, this.signs.texture);
     r.drawOpaque(camera, visible, this.set);
+    r.actors.told = null;
     r.drawHand(HAND_DEPTH, [sx, sy]);
     // How what you hold has moved, which is not how the city has.
     const held = r.actors.held;
@@ -490,8 +505,9 @@ export class NextPipeline {
     const to = this.turn, from = 1 - to;
     this.look[to].bind();
     this._space(this._give(this.progTaa.use(), {
-      uDepth: this.depth, uNow: this.lit, uPast: this.past[from], uG1: this.g1,
+      uDepth: this.depth, uNow: this.lit, uPast: this.past[from], uG1: this.g1, uMotion: this.motion,
     }))
+      .float('uTold', told ? 1 : 0)
       .mat4('uRelNow', this.rel).mat4('uRelPast', this.relPast)
       .mat4('uHandPast', this.handPast)
       .vec3('uMoved', mx, my, mz)

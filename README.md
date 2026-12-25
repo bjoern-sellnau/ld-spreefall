@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 5.54 MB over the wire for the city built here, 0.60 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
+| Payload | the code, the index and the district you are standing in: 5.61 MB over the wire for the city built here, 0.67 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -527,12 +527,11 @@ What the seven gore switches actually are:
   against the ground height field once they are not, which is a deliberate
   trade: a raycast per chunk per frame with forty in the air is half a
   millisecond nobody here has.
-- **Ragdoll** is a rigid body, not a jointed one, and the README says so rather
-  than implying a solver that is not there. The whole figure takes the angular
-  momentum of the shot, tumbles about its feet, leaves the ground, lands and
-  slides to a stop. Which way it turns comes from where the hit landed relative
-  to the way they were facing. It settles onto its back or its face, because
-  those are the two stable ways to lie.
+- **Ragdoll** throws the whole figure with the momentum of the shot: it leaves
+  the ground, lands and slides to a stop. For the game that is one rigid body.
+  What you see of it has joints: a man who is let go of is fifteen points with
+  weight on sticks of a fixed length, his knees and elbows bend one way only,
+  and he lies the way he fell. That much is so with the switch off as well.
 - **Blood** is dark and heavy and gone in half a second, with a mist that hangs
   for a moment. It is nearly black rather than bright red, because blood on a
   grey street at four in the afternoon is, and the bright version looks like
@@ -664,11 +663,10 @@ seconds of charge. Each one reaches out at everybody it passes on the way
 down and lands the way the cannon's own shot does, a green flash the width
 of a street and a tendril to everybody in reach that a wall does not hide.
 
-The skeleton is real geometry rather than a texture. The soldier mesh carries
-a ribcage, a spine, a pelvis, a skull and limb bones inside the body, and the
-vertex shader collapses one set of parts or the other to nothing depending on
-how burnt they are, so a person and a skeleton are the same mesh and the same
-draw call.
+The skeleton is real geometry rather than a texture: a skull, a spine, ribs, a
+pelvis and every long bone, of whoever it is, the demons too. It moves with the
+bones that move the body, so it is in the same pose, and it is drawn as soon as
+the fire has eaten a hole to see it through.
 
 ## Spree Fall Tactics
 
@@ -962,10 +960,12 @@ visits, because it is a choice about what you came for rather than a setting.
 ## The people who live here
 
 In Just a Walk the streets have somebody on them. They are soldiers in the one
-sense that matters to the engine, which is the walking, the ground under them,
-the capsule you can hit and the single draw call; everything else about them is
-about fifteen lines. They carry nothing, wear no helmet, have a coat in one of
-four colours picked per person, and walk from somewhere to somewhere else. A
+sense that matters to the game, which is the walking, the ground under them and
+the capsule you can hit; everything else about them is about fifteen lines.
+There are four sorts of them, in a jacket, in a coat with a bag, in a hooded one
+with a rucksack and somebody older with a cap and a beard, no two in quite the
+same colours or of the same height, and they walk from somewhere to somewhere
+else. A
 shot inside seventy metres, a blast, or anything arriving in a sphere of light
 sends every one of them running straight away from it for seven seconds, and
 then they go back about their business. They are not in the fight, nothing
@@ -1283,7 +1283,8 @@ A second way to play the same city, picked on the title screen along with the
 time of day. The sky goes the colour of a dead screen, warheads come down
 every two or three seconds somewhere on the skyline, and the things on the
 street are steel skeletons with one red eye each, which hum while they look
-for you and fire a beam when they find you. Nothing in it is a new enemy
+for you and fire a beam from the end of their rifle when they find you. Nothing
+in it is a new enemy
 type: a machine is a soldier with a different body, a different gun and no
 skin, because the soldier already knows how to take cover behind a real wall
 and how to lose you when you break line of sight, and that behaviour is the
@@ -1564,6 +1565,16 @@ middle, a cylinder swings out, a string is drawn and the limbs of the bow give.
 In the suit of The Hunt the arms are the suit's, and with its cloak on you see
 through them and through what they hold.
 
+**Who is out there.** Soldiers, machines, passers by, demons and what comes down
+in The Hunt have a body each, up to 78,000 triangles of it, and there is no
+model and no recorded movement behind them either. They are put together out of
+simple solids that run into each other where they touch (`src/render/sculpt.js`),
+on 23 bones, and how they walk is worked out while they do it: a foot that is
+down stays where it is, steps are as long and as many as have been measured of
+people, the hips turn to where one goes and the chest to what one looks at. A
+rifle is held with both hands and points at you before it goes off, and the shot
+leaves the end of it.
+
 **What stands on the street.** Lamp posts every forty five metres, alternating
 sides the way they do here, cars parked at the kerb down the quieter streets,
 and a bench or a bin at the odd corner. None of it is in the map: OpenStreetMap
@@ -1670,8 +1681,9 @@ src/
   engine/            maths, GL plumbing, tile streaming, controller, input, loop,
                      and the world raycast the shooting is built on
   render/            the first renderer, sun position, drones, sparks, smoke, the
-                     lamps, the tiers, what the graphics page sets, and the
-                     weapons with the hands that hold and work them
+                     lamps, the tiers, what the graphics page sets, the
+                     weapons with the hands that hold and work them, and
+                     everybody else with a body and what moves it
   render/next/       the second renderer: its passes, the sky and its weather,
                      trees, grass and the signs over the shops
   shaders/           all GLSL, as JS template strings
@@ -1781,7 +1793,7 @@ has no GPU and no device to test on, so the 60 fps on integrated graphics and
 30 fps on a mid range phone that the brief asks for are unverified, and so is
 how fast the upper tiers are on a card of their own. What the project does
 instead is keep to a budget and let the machine have the last word: one draw
-call per tile, no per object uniform updates beyond a tile origin, 16 bytes a
+call per tile, no per object uniform updates beyond a tile origin, 20 bytes a
 point for everything the second renderer writes down, a picture that is drawn
 smaller while it stutters, and a tier that is picked by the median frame time
 of the first three seconds. What there is of smoke is counted in layers over the
@@ -1835,6 +1847,19 @@ magazine, a rocket from the front, a bolt for the crossbow.*
 
 ![The suit](docs/screenshots/v2-36-suit.png)
 *The Hunt at night: in the suit, with its armour up, and hidden by it.*
+
+![Six of those one meets](docs/screenshots/v2-38-everybody.png)
+*Six of the eleven one can meet: a soldier, a machine, two passers by, a ghoul
+and a brute.*
+
+![Four passers by](docs/screenshots/v2-39-passers-by.png)
+*The four passers by there are. Coat, skin and hair go by who it is.*
+
+![Demons in the evening](docs/screenshots/v2-40-demons.png)
+*Demons in the evening. The one behind is six metres tall.*
+
+![A fight at night](docs/screenshots/v2-42-night-fight.png)
+*A shot leaves the end of the weapon one sees, and lights up the street.*
 
 ![A car on fire at dusk](docs/screenshots/v2-22-car.png)
 *A car on fire at dusk. The street is lit by the fire and by nothing else.*

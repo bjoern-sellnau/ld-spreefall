@@ -9,6 +9,7 @@
 
 import { VERSION, CAMERA_BLOCK, NOISE } from './common.js';
 import { GBUFFER_OUT } from './gbuffer.js';
+import { RELIEF } from './relief.js';
 import { HELD_REACH } from '../render/held.js';
 
 /** How many parts of a weapon can move on their own, the still ones being the first. */
@@ -66,33 +67,7 @@ uniform vec3 uFlashAt;     // where the flash is, in the weapon's own terms
 uniform vec3 uSuit;        // whether whoever holds it wears the suit, how hard that is, how far it hides them
 ${GBUFFER_OUT}
 
-float grit(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-float lumps(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(grit(i), grit(i + vec3(1.0, 0.0, 0.0)), f.x), mix(grit(i + vec3(0.0, 1.0, 0.0)), grit(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-    mix(mix(grit(i + vec3(0.0, 0.0, 1.0)), grit(i + vec3(1.0, 0.0, 1.0)), f.x), mix(grit(i + vec3(0.0, 1.0, 1.0)), grit(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
-}
-/** Something grown in cells: how far it is to the edge of the one here. */
-float cells(vec3 p) {
-  vec3 i = floor(p - 0.5);
-  float a = 9.0, b = 9.0;
-  for (int k = 0; k < 8; k++) {
-    vec3 g = i + vec3(k & 1, (k >> 1) & 1, k >> 2);
-    vec3 q = g + 0.5 + (vec3(grit(g), grit(g + 17.3), grit(g + 41.7)) - 0.5) * 0.62 - p;
-    float d = dot(q, q);
-    if (d < a) { b = a; a = d; } else b = min(b, d);
-  }
-  return sqrt(b) - sqrt(a);
-}
-/** A crease: a sharp line where the lumps pass through the middle. */
-float crease(vec3 p) { return 1.0 - abs(lumps(p) * 2.0 - 1.0); }
-
+${RELIEF}
 /** The flash of a shot. */
 void flash() {
   // It is geometry that exists all the time, so it takes itself out of the
@@ -354,13 +329,7 @@ void main() {
   albedo *= 1.0 - 0.55 * dirt;
   rough = clamp(rough + dirt * 0.25, 0.03, 1.0);
 
-  // The relief, out of the height and how it changes from pixel to pixel.
-  float hx = dFdx(h), hy = dFdy(h);
-  vec3 r1 = cross(py, n), r2 = cross(n, px);
-  float det = dot(px, r1);
-  vec3 lean = (hx * r1 + hy * r2) * (det < 0.0 ? -1.0 : 1.0) / max(abs(det), 1e-14);
-  float steep = length(lean);
-  n = normalize(n - lean * min(1.0, 0.85 / max(steep, 1e-5)));
+  n = raised(n, h, px, py, 0.85);
 
   // The flash lights the hands and the front of the gun while it lasts.
   vec3 to = uFlashAt - vModel;

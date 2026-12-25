@@ -14,12 +14,19 @@
 //                    with a bit for what moves of its own accord, and in the
 //                    last two bits what kind of surface it is
 //   2  R11G11B10F    the light it gives off itself
+//   3  RG16F         how far over the screen it has come since the last frame,
+//                    from those who know: everybody with bones. It is only
+//                    there while they are drawn, and says MOTION_UNKNOWN where
+//                    nobody has written it.
 //
 // The sources are shared with the forward tiers: the same shader is built a
 // second time with GBUFFER defined, so a brick is the same brick in both.
 
 /** The kinds, two bits of them, and four on top for a thing that moves. */
 export const SURFACE_KIND = { PLAIN: 0, METAL: 1, LEAF: 2, HAND: 3, MOVES: 4 };
+
+/** More than the whole screen in a frame, which nothing moves. */
+export const MOTION_UNKNOWN = 9;
 
 export const GBUFFER_OUT = `
 #ifdef GBUFFER

@@ -9,7 +9,7 @@
 // Where the formulas are from is written down in docs/PLAN.md, phase 151 on.
 
 import { VERSION, CAMERA_BLOCK, NOISE, FULLSCREEN_VS } from './common.js';
-import { GBUFFER_IN, HELD_IN } from './gbuffer.js';
+import { GBUFFER_IN, HELD_IN, MOTION_UNKNOWN } from './gbuffer.js';
 import { SKY_PARTS, SKY_NEXT } from './clouds.js';
 import { VEIL_IN } from './smoke.js';
 
@@ -1058,6 +1058,8 @@ in vec2 vUv;
 uniform sampler2D uNow;
 uniform sampler2D uPast;
 uniform sampler2D uG1;
+uniform sampler2D uMotion; // how far those with bones have come over the screen
+uniform float uTold;       // 1 when there is anybody in that
 uniform mat4 uRelNow;      // metres from the eye to clip space, unshaken
 uniform mat4 uRelPast;     // the same, a frame ago
 uniform mat4 uHandPast;    // where what you hold is now, as the eye has it, to where it was on the screen
@@ -1132,7 +1134,13 @@ void main() {
   bool hand = kindOf(what) == 3 && nearest < 1.0;
   bool moves = movesOf(what) && nearest < 1.0;
   vec2 uvPast = vUv;
-  if (!hand) {
+  // Who moves of his own accord and says how is looked for where he was, and
+  // is as good to look back at as a wall.
+  vec2 come = moves && !hand && uTold > 0.5 ? texelFetch(uMotion, where, 0).rg : vec2(${MOTION_UNKNOWN}.0);
+  bool told = come.x < ${MOTION_UNKNOWN - 1}.0;
+  if (told) {
+    uvPast = vUv - come;
+  } else if (!hand) {
     vec3 rel = placeAt((vec2(where) + 0.5) / uFull, nearest);
     vec4 a = uRelNow * vec4(rel, 1.0);
     vec4 b = uRelPast * vec4(rel + uMoved, 1.0);
@@ -1143,8 +1151,8 @@ void main() {
     if (b.w > 0.001) uvPast = vUv - (v.xy / (uHand.xy * -v.z) - b.xy / b.w) * 0.5;
   }
   if (uFresh > 0.5 || uvPast.x < 0.0 || uvPast.y < 0.0 || uvPast.x > 1.0 || uvPast.y > 1.0) {
-    outPast = vec4(unsquash(max(fromY(now), vec3(0.0))), 1.0);
-    outColour = outPast;
+    outPast = vec4(unsquash(max(fromY(now), vec3(0.0))), 0.0);
+    outColour = vec4(outPast.rgb, 1.0);
     return;
   }
   vec3 old = toY(squash(past(uvPast)));
@@ -1160,14 +1168,19 @@ void main() {
   if (out_ > 1.0) old = mid + (old - mid) / out_;
   // A pixel of the screen no sample fell near this frame learns less from it.
   float share = mix(0.055, 0.16, clamp(speed / 30.0, 0.0, 1.0)) * mix(0.35, 1.0, smoothstep(0.1, 0.8, best));
+  // Light runs over a sleeve faster than it does over a house.
+  if (told) share = max(share, 0.075);
   // A flash is there for a frame or two and has to be seen in them.
-  if (moves) share = hand ? 0.6 : 0.22;
+  else if (moves) share = hand ? 0.6 : 0.22;
   else if (hand) share = max(share, 0.11);
   // And a flicker between two values is left where it is.
   float d_ = abs(now.x - old.x) / max(max(now.x, old.x), 0.12);
   share *= mix(1.0, 0.75, d_);
-  outPast = vec4(unsquash(max(fromY(mix(old, now, share)), vec3(0.0))), 1.0);
-  outColour = outPast;
+  // Where somebody stood in the way a frame ago there is nothing to remember
+  // but him. How fast he was going is kept beside the colour for that.
+  if (!moves) share = mix(share, 0.92, textureLod(uPast, uvPast, 0.0).a);
+  outPast = vec4(unsquash(max(fromY(mix(old, now, share)), vec3(0.0))), told ? clamp(length(come * uOut) * 0.5, 0.0, 1.0) : 0.0);
+  outColour = vec4(outPast.rgb, 1.0);
 }
 `;
 

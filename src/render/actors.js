@@ -14,9 +14,11 @@ import {
   PICKUP_VS, GIB_VS, MECH_VS, BODY_SHADOW_VS,
 } from '../shaders/actors.js';
 import { HELD_VS, HELD_FS, HELD_MOVES } from '../shaders/held.js';
+import { PEOPLE_VS, PEOPLE_FS, PEOPLE_SHADOW_VS, PEOPLE_SHADOW_FS } from '../shaders/people.js';
 import { HELD_LENS } from '../shaders/gbuffer.js';
 import { MeshBuild } from './meshbuild.js';
 import { Rack } from './rack.js';
+import { Crowd, BONE_UNIT, PAST_UNIT } from './crowd.js';
 
 const MAX_DRONES = 48;
 const MAX_SPARKS = 3072;
@@ -1059,6 +1061,13 @@ export class Actors {
     this.progSoldier = createProgram(gl, SOLDIER_VS, SOLDIER_FS, 'soldier');
     this.progSoldierShadow = createProgram(gl, SOLDIER_SHADOW_VS, DRONE_SHADOW_FS, 'soldierShadow');
     this.progSoldier.first(onShadows);
+    // The same people with bodies: src/render/crowd.js.
+    const onBones = (p) => p.int('uBones', BONE_UNIT);
+    this.progPeople = createProgram(gl, PEOPLE_VS, PEOPLE_FS, 'people');
+    this.progPeople.first((p) => onBones(onShadows(p)));
+    this.progPeopleShadow = createProgram(gl, PEOPLE_SHADOW_VS, PEOPLE_SHADOW_FS, 'peopleShadow');
+    this.progPeopleShadow.first(onBones);
+    this.crowd = new Crowd(gl);
     // A mech rides the shared body shader with a transform of its own.
     this.progMech = createProgram(gl, MECH_VS, BODY_FS, 'mech');
     this.progMech.first(onShadows);
@@ -1071,7 +1080,7 @@ export class Actors {
     // what they draw, or the ones useSet is given, which write it down for
     // the second renderer to light (src/render/next/pipeline.js).
     this.lit = {
-      drone: this.progDrone, soldier: this.progSoldier, mech: this.progMech,
+      drone: this.progDrone, soldier: this.progSoldier, people: this.progPeople, mech: this.progMech,
       pickup: this.progPickup, gib: this.progGib, viewmodel: this.progViewmodel,
       spark: this.progSpark,
     };
@@ -1324,14 +1333,24 @@ export class Actors {
     }
   }
 
-  updateSoldiers(list) {
+  /**
+   * Everybody on foot. Who has a body by now goes to the crowd, and the rest
+   * are drawn as they were before there were any, as men of boxes.
+   *
+   * @param {object[]} list
+   * @param {{position, frustum}} [camera] nobody has a body without one
+   * @param {number} [time] seconds of the world
+   */
+  updateSoldiers(list, camera, time) {
     const gl = this.gl;
     const data = this.soldier.instData;
     let n = 0;
-    for (const s of list) {
+    const boxes = camera ? this.crowd.update(list, camera, time) : list;
+    for (const s of boxes) {
       if (!s.alive || n >= MAX_SOLDIERS) continue;
       const o = n * 12;
-      data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = s.yaw;
+      // Negated for the same reason as the vehicles: see updateVehicles.
+      data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = -s.yaw;
       // x carries the fall, which is both death and a banana, y the roll a
       // ragdoll picks up from the hit, w the walk phase.
       data[o + 4] = s.lean; data[o + 5] = s.roll || 0;
@@ -1369,6 +1388,7 @@ export class Actors {
     return {
       drone: createProgram(gl, DRONE_VS, surface(DRONE_FS), 'drone.g'),
       soldier: createProgram(gl, SOLDIER_VS, surface(SOLDIER_FS), 'soldier.g'),
+      people: createProgram(gl, surface(PEOPLE_VS), surface(PEOPLE_FS), 'people.g').first((p) => p.int('uBones', BONE_UNIT).int('uBonesPast', PAST_UNIT)),
       mech: createProgram(gl, MECH_VS, surface(BODY_FS), 'mech.g'),
       pickup: createProgram(gl, PICKUP_VS, surface(BODY_FS), 'pickup.g'),
       gib: createProgram(gl, GIB_VS, surface(BODY_FS), 'gib.g'),
@@ -1382,6 +1402,7 @@ export class Actors {
     const s = set || this.lit;
     this.progDrone = s.drone;
     this.progSoldier = s.soldier;
+    this.progPeople = s.people;
     this.progMech = s.mech;
     this.progPickup = s.pickup;
     this.progGib = s.gib;
@@ -1390,14 +1411,18 @@ export class Actors {
   }
 
   drawSoldiers() {
-    if (!this.soldier.instanceCount) return 0;
+    // Those with bones say how far they have come, where somebody wants to know.
+    if (this.told) this.told(true);
+    const people = this.crowd.draw(this.progPeople);
+    if (this.told) this.told(false);
+    if (!this.soldier.instanceCount) return people;
     const gl = this.gl;
     this.progSoldier.use();
     gl.bindVertexArray(this.soldier.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, this.soldier.count, this.soldier.indexType, 0,
       this.soldier.instanceCount);
     gl.bindVertexArray(null);
-    return 1;
+    return people + 1;
   }
 
   updateJets(list) {
@@ -1850,15 +1875,16 @@ export class Actors {
     return draws;
   }
 
-  drawSoldierShadows(lightViewProj) {
-    if (!this.soldier.instanceCount) return 0;
+  drawSoldierShadows(lightViewProj, near) {
+    const people = this.crowd.shade(this.progPeopleShadow, lightViewProj, near);
+    if (!this.soldier.instanceCount) return people;
     const gl = this.gl;
     this.progSoldierShadow.use().mat4('uLightViewProj', lightViewProj);
     gl.bindVertexArray(this.soldier.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, this.soldier.count, this.soldier.indexType, 0,
       this.soldier.instanceCount);
     gl.bindVertexArray(null);
-    return 1;
+    return people + 1;
   }
 
   /**

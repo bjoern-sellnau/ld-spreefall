@@ -3,6 +3,7 @@
 import { createContext } from './engine/gl.js';
 import { World, tileMesh } from './engine/world.js';
 import { TileManager } from './engine/tiles.js';
+import { Pavement } from './engine/pavement.js';
 import { Camera } from './engine/camera.js';
 import { Input } from './engine/input.js';
 import { CharacterController } from './engine/controller.js';
@@ -54,6 +55,7 @@ import { Vehicles, VEHICLE } from './game/vehicles.js';
 import { BROKE, DENTS, engineState } from './game/dents.js';
 import { Mechs, MECH, ARMS, MECH_PITCH, TITANFALL } from './game/mechs.js';
 import { MACHINE_MUZZLE } from './render/actors.js';
+import { CAST } from './render/rigs.js';
 import { HealthBars } from './ui/healthbars.js';
 import { CompassBar, bearing, distanceLabel } from './ui/compassbar.js';
 import { loadBuildLine } from './ui/version.js';
@@ -330,6 +332,11 @@ async function main() {
   const reflex = new Reflex();
   reflex.drainScale = combat.rules.reflexDrain;
   soldiers = new Soldiers(world);
+  // Feet go on the street one sees, which is not quite where the game has it.
+  const pavement = new Pavement(world);
+  renderer.actors.crowd.over = (x, z) => pavement.over(x, z);
+  renderer.actors.crowd.ground = (x, z) => world.groundHeight(x, z) + pavement.over(x, z);
+  soldiers.headOf = (s, into) => renderer.actors.crowd.headOf(s, into);
   const jets = new Jets(world);
   jets.accuracyScale = combat.rules.enemyAccuracy;
   const pickups = new Pickups(world);
@@ -1602,6 +1609,10 @@ async function main() {
    * rather than the middle of its chest.
    */
   function machineMuzzle(s) {
+    // Whoever draws it knows how it holds the thing. This is for the one that
+    // is a machine of boxes yet, with the rifle where that has it.
+    const m = renderer.actors.crowd.muzzleOf(s, theirMuzzle);
+    if (m) return { x: m[0], y: m[1], z: m[2] };
     const [mx, my, mz] = MACHINE_MUZZLE;
     const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
     // The body's own axes in the world. A model's negative z is the way the
@@ -1619,9 +1630,8 @@ async function main() {
   // A machine's beam: one bright red line that arrives all at once, a crack
   // rather than a bang, and a scorch where it lands.
   soldiers.onBeam = (s, damage) => {
-    const from = machineMuzzle(s);
-    const to = { x: camera.position[0], y: camera.position[1], z: camera.position[2] };
-    effects.lance(from.x, from.y, from.z, to.x, to.y, to.z, 1.0, 0.1, 0.08);
+    const from = machineMuzzle(s), to = pastYou(from.x, from.y, from.z, damage > 0);
+    effects.lance(from.x, from.y, from.z, to[0], to[1], to[2], 1.0, 0.1, 0.08);
     audio.laser(Math.hypot(player.x - s.x, player.z - s.z));
     effects.flash(from.x, from.y, from.z, 2.4, 1.0, 0.15, 0.1, 0.07);
     if (damage > 0 && combat.health > 0) combat.hurt(damage, s.x, s.z, player.x, player.z);
@@ -2354,10 +2364,28 @@ async function main() {
       s.z + (Math.random() - 0.5), 0.5, 0.75, 1.0);
   };
 
+  const theirMuzzle = [0, 0, 0];
+
+  /**
+   * Where a round goes that was meant for you and left from there. What hits
+   * you ends in you, below the eye; what does not goes past your head on one
+   * side or the other and on into whatever is behind you.
+   */
+  function pastYou(x, y, z, hit) {
+    const [ex, ey, ez] = camera.position, dx = ex - x, dz = ez - z, l = Math.hypot(dx, dz) || 1;
+    if (hit) return [ex, ey - 0.35, ez];
+    const off = (0.45 + Math.random() * 0.9) * (Math.random() < 0.5 ? -1 : 1), on = 1 + 12 / l;
+    return [x + (dx - dz / l * off) * on, y + (ey + Math.random() * 0.9 - 0.35 - y) * on, z + (dz + dx / l * off) * on];
+  }
+  const incoming = (x, y, z, hit) => effects.tracer(x, y, z, ...pastYou(x, y, z, hit), false);
+
   soldiers.onShot = (s, damage) => {
     audio.gunshot('rifle');
-    effects.tracer(s.x, s.y + 1.45, s.z,
-      camera.position[0], camera.position[1], camera.position[2], false);
+    // Out of the end of what he holds, if there is somebody drawing him who
+    // knows where that is.
+    const m = renderer.actors.crowd.muzzleOf(s, theirMuzzle), x = m ? m[0] : s.x, y = m ? m[1] : s.y + 1.45, z = m ? m[2] : s.z;
+    incoming(x, y, z, damage > 0);
+    if (m) effects.flash(x, y, z, 0.34, ...(s.look === 5 ? [0.30, 0.95, 1.4] : [1.0, 0.70, 0.32]), 0.05);
     if (damage > 0 && combat.health > 0) combat.hurt(damage, s.x, s.z, player.x, player.z);
   };
   // --- what comes down --------------------------------------------------------
@@ -4669,7 +4697,7 @@ async function main() {
     if (combat.health <= 0) return;
     // A gazer does not shoot: it spits fire, which you can see coming.
     if (d.demon) { demonFire(d.x, d.y - 0.2, d.z, GAZER.fire, 1, 1.5); return; }
-    effects.tracer(d.x, d.y - 0.2, d.z, camera.position[0], camera.position[1], camera.position[2], false);
+    incoming(d.x, d.y - 0.2, d.z, damage > 0);
     combat.hurt(damage, d.x, d.z, player.x, player.z);
   };
 
@@ -10613,6 +10641,7 @@ async function main() {
         ? 'Nothing is hunting you. The whole of Berlin to walk about in, and the cheat menu to bring anything out by hand if you change your mind.'
         : 'The real city to walk and to photograph: twelve landmarks to find, P for the camera and a link to the view, and the real fight in it.';
     el.modeName.textContent = modeLabel(now);
+    renderer.actors.crowd.expected = CAST[now] || CAST.play;
     // Nobody is shooting at you in these two, so there is nothing to set.
     el.diffBlock.classList.toggle('hidden', now === 'walk' || now === 'backdoor');
     // The hour it starts at, for every game; the city behind the title shows it.
@@ -11785,6 +11814,7 @@ async function main() {
 
     camera.update(w / Math.max(1, h));
 
+    pavement.work();
     // --- the weapon in your hands ---
     if (state.mode === 'walk' && !photo.active && !state.inVehicle && !state.inMech && !state.death) {
       const speed = Math.hypot(player.vx || 0, player.vz || 0);
@@ -11817,7 +11847,7 @@ async function main() {
       renderer.viewmodel = inHands.pose({ weapon, name, flat, bow: level ? bow + 'Flat' : bow, state, time: state.time, dt: elapsed, pitch: lookY,
         turned: [dYaw, dPitch], bob: [bobX, bobY], away: weapon.id === 'shieldsaw' && sawOut(), suit: suited() ? suit : null });
       renderer.actors.updateDrones(drones.active);
-      renderer.actors.updateSoldiers(soldiers.active);
+      renderer.actors.updateSoldiers(soldiers.active, camera, state.time);
       renderer.actors.updateJets(jets.active);
       renderer.actors.updateProjectiles(projectiles.active);
       renderer.actors.updateSparks(effects.list);
@@ -11843,7 +11873,7 @@ async function main() {
       const live = state.mode === 'walk' || state.mode === 'travel'
         || state.mode === 'cinema';
       renderer.actors.updateDrones(live ? drones.active : []);
-      renderer.actors.updateSoldiers(live ? soldiers.active : []);
+      renderer.actors.updateSoldiers(live ? soldiers.active : [], camera, state.time);
       renderer.actors.updateJets(live ? jets.active : []);
       renderer.actors.updateProjectiles(live ? projectiles.active : []);
       renderer.actors.updateSparks(live ? effects.list : []);

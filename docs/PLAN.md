@@ -7486,6 +7486,184 @@ any tier, hour and weather, for comparing two states of a shader.
   before](screenshots/v2-35-before.png) and
   [the suit, with its armour up and hidden](screenshots/v2-36-suit.png).
 
+## 161. v2: everybody has a body
+
+- Whoever walks through this city, shoots in it or comes up out of its ground
+  was a handful of boxes on two legs that swung like a pair of scissors, and
+  since the last phase the weapon in one's own hand had a hundred times as many
+  sides as the man it was pointed at. Now the eleven sorts there are have a body
+  each: the soldier, the machine, four passers by, the ghoul, the brute, the
+  tyrant and the two kinds of The Hunt, and eight of them the skeleton that is
+  left when they have burnt. They have 23 bones, a walk that is worked out and
+  not played back, and when they fall, their joints do. The files are
+  `src/render/sculpt.js` (the clay), `src/render/rigs.js` (who has which
+  bones), `src/render/tailor.js` (what one wears), `src/render/bodies.js`,
+  `passers.js`, `steel.js` and `monsters.js` (who they are),
+  `src/render/motion.js` (how they move), `src/render/crowd.js` (who of them is
+  in this picture) and `src/shaders/people.js` (what they are made of). There is
+  still no model, no picture and no recorded movement in the project.
+- **Shapes.** A body has no edges to mill, so the workshop of the last phase
+  does not do. It is put together out of balls, eggs, links and slabs, each of
+  which only knows how far a point is from it
+  ([distance functions](https://iquilezles.org/articles/distfunctions)), and
+  where two of them touch they run into each other
+  ([a smooth minimum](https://iquilezles.org/articles/smin)). Over the place
+  where the distance is nought a net is laid
+  ([surface nets](https://www.merl.com/publications/docs/TR99-24.pdf),
+  [in more words](https://0fps.net/2012/07/12/smooth-voxel-terrain-part-2/)),
+  every mesh of it cut along
+  [the shorter diagonal](https://www2.imm.dtu.dk/~jab/gallery/polygonization.html).
+  Every piece brings its bones, so the skin over an elbow belongs to two of
+  them in shares. What is hard, a rifle, a helmet's rail, a machine, comes from
+  the workshop as before.
+- **Measures.** A man is 1.76 m tall and stands in boots. The shares his limbs
+  have of that are the ones usually given after Drillis and Contini
+  ([where they are from](https://us.humankinetics.com/blogs/excerpt/anthropometry-measurements-lab-activity);
+  [how far they can be off](https://pure.psu.edu/en/publications/predicting-5th-and-95th-percentile-anthropometric-segment-lengths/)).
+  I had them from memory and found no page that prints them, so they were held
+  against [a table of measured people](https://www.ergocenter.ncsu.edu/wp-content/uploads/sites/18/2017/09/Anthropometric-Summary-Data-Tables.pdf):
+  there an elbow is at 0.617 and a hip at 0.512 of the height, here at 0.614 and
+  0.509. The demons are by eye.
+- **Three nets** for each, with meshes of 24, 38 and 76 mm and a third of that
+  where a face or a finger is: 32,500, 12,100 and 4,300 triangles for the
+  soldier, 78,400 at the most for the tyrant, who is six metres tall. Which one
+  is drawn goes by how far off he is for his size and by the tier: the finest up
+  to 13 m at `ultra`, 8 at `high` and 4 at `medium`, never at `low`, and the
+  coarsest from 34, 22, 14 and 8 m on. Side by side in a picture of 1600 x 900
+  one has to look for the difference at these distances: what goes is the strap
+  of a bag. A shadow is thrown by the next coarser one, by the coarsest in the map
+  that has eight centimetres to a texel, and only into a map one stands in.
+- **What they are made of** is one shader and formulas again: cloth with folds
+  and a zip, denim that is worn where one sits, coats in nine colours, skin in
+  five and hair in six, hide with veins under it, brushed steel. The relief
+  comes from heights, as it did for the gloves, and those are left out where a
+  pixel is wider than they are.
+- **How they move** knows neither the page nor the card, only what the game
+  says of somebody: where he is, which way he looks, what he is at.
+  - A foot comes down where the hips will be over it half way through its time
+    on the ground and stays there until it leaves, so nobody skates, at any pace
+    and in any direction. Both legs then reach for their feet
+    ([two joints](https://www.gamedeveloper.com/programming/inverse-kinematics-two-joints-for-foot-placement),
+    [the hips come down to the lower one](https://guillaumeblanc.github.io/ozz-animation/samples/foot_ik)),
+    over kerbs and up stairs.
+  - Steps are as long and as many as have been measured. Walking, the length of
+    a step over how many there are in a minute
+    [is the same at every pace](https://www.bisp-surf.de/Record/PU199608109578),
+    [0.58 to 0.63 cm](https://www.frontiersin.org/articles/10.3389/fphys.2022.857963/full);
+    here it is 0.62, and a foot is down for
+    [three fifths](https://www.wikipedia.com/wiki/Lower-limb_walking_pattern)
+    of the time. Running it touches the ground for
+    [220 ms at 3.5 m/s and for 183 at 5](https://pmc.ncbi.nlm.nih.gov/articles/PMC3761913/table/table004);
+    here for 218 and 183.
+  - The hips turn towards where he goes and the chest towards what he looks at.
+    He leans into a start and a turn, breathes, shifts his weight while he
+    waits, flinches when he is hit. A rifle is at the hip, at the ready or at the
+    shoulder, points at you when it is pointed at you, and both hands stay on it.
+    Passers by swing their arms or hold a phone to the ear, demons go stooped
+    with their claws open, and whoever comes up out of the ground climbs out of
+    it.
+  - Whoever is killed or knocked off his feet is let go of: fifteen points with
+    weight on sticks of a fixed length
+    ([Jakobsen's way](https://gamedeveloper.com/programming/advanced-character-physics)),
+    knees and elbows that bend one way only, and the push of what hit him. The
+    legs hold for a moment yet, some longer than others, so no two fall alike.
+    What he held falls beside him.
+- **What the game got out of it.** A shot of theirs leaves the end of the
+  weapon one sees and lights it up. A head is hit where the head is drawn: it is
+  up to 30 cm from where the game used to have it when somebody runs, times his
+  size. What misses you goes past your head.
+- **In the picture** all of one shape are one draw, and their bones are a small
+  picture of numbers that the card looks them up in. The
+  renderer that puts a picture together out of several has to know where every
+  point of a body was the last time, or a leg in its stride is gone from one
+  frame to the next. So the bones of the last picture are kept
+  ([as others do](https://docs.unity3d.com/ScriptReference/SkinnedMeshRenderer-skinnedMotionVectors.html),
+  [and have for long](https://docs.unrealengine.com/udk/Three/MotionBlurSkinning.html)),
+  and where somebody was and is no longer, what is remembered of it counts for
+  next to nothing. That is four bytes more for a point of the picture, twenty in
+  all, and nothing at `low` and `medium`.
+- **One at a time and by somebody else**, as with the weapons: a worker makes
+  the coarse one of whoever is there first, then the one that is wanted, then
+  those of everybody who may still turn up in this mode. Until then the men of
+  boxes are there, and they stay in a browser without such a worker.
+- What came up while building it:
+  - Every figure had been drawn with its heading mirrored since there have been
+    any. Whoever looked north or south was right and whoever came at you from
+    the east or west had his back to you while he shot. On boxes nobody had
+    noticed.
+  - Their tracers ended exactly in the eye, where a line is seen from its end
+    and is a white wedge over the whole picture. What hits you ends in your
+    chest now, and a line that is nearer than four metres is no wider than one
+    at four.
+  - Whoever stepped off a kerb fell 14 cm in one frame, because the hips waited
+    for the foot to be down before they followed it. They go down with it now.
+  - A machine held its rifle with one hand and the other one lay in the air 24
+    cm beside it. No picture had shown it, the test that asks for both hands did.
+  - Everybody stood nine centimetres over the pavement, or in it up to the
+    ankle, since there have been any, and their shadows began beside their
+    shoes. The game goes by a field of heights with a point every three metres;
+    what is drawn there lies a little over that or under it, a pavement 12 cm
+    over, a square 5, and 9 under it what fills the gaps between them. For
+    wheels and bullets that will do. A foot is now put where the triangles are:
+    they are read out of the tile a hundred metres at a time, a millisecond a
+    picture, and the hips go along (`src/engine/pavement.js`).
+  - Skeletons stuck out of thin people by a finger here and a rib there. They
+    are only drawn once there is a hole to see them through.
+  - One to four in a hundred who fell came to rest on their knees with the seat
+    in the air, or propped up on their arms. They are pushed over now. One to
+    six of 400 still lie there with a knee up, as people do.
+- **What it costs**, with twelve of them 6 to 21 m away, on a machine whose
+  processor has to draw everything (medians):
+
+  | tier | picture | nobody there | twelve, before | twelve, now | triangles of theirs |
+  | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | 90 ms | 93 ms | 117 ms | 85,000 |
+  | `medium` | 1280 x 720 | 159 ms | not measured | 198 ms | 114,000 |
+  | `high` | 960 x 540 | 627 ms | 628 ms | 684 ms | 226,000 |
+
+  Of the 27 ms at `low` 18 are drawing, 8 their shadows and less than one is
+  working out how they stand: moving 24 people takes 0.2 to 0.3 ms a picture.
+  What that is on a graphics card could not be measured here. The tier still
+  comes down by itself when the pictures take too long.
+- What it does not do. Faces do not move and neither do fingers. A foot does not
+  look for the tread of a stair, so a toe goes into the next one. Cars, mechs,
+  drones and the floating eye are as plain as before.
+- Checked with 33 more unit tests, 413 in all: `bodies.test.mjs` and
+  `coarse.test.mjs` (nobody has a hole from any side or a corner inside out, and
+  everybody stands on the street with his head where one aims), `motion.test.mjs`
+  (feet that stay, steps as measured, kerbs, the street one sees, coming up,
+  falling, looking, aiming, heads that are hit, and no number that is none),
+  `crowd.test.mjs` (who is in which row, where he was a picture ago, who is in
+  which shadow map) and `pavement.test.mjs`. Then 43 faults went into copies of
+  the code, one at a time, a foot that slides along or a shadow map with
+  everybody in it. 39 were noticed at once and the other four after a check had
+  been added or drawn tighter.
+- The twelve browser suites pass here: combat 18, arsenal 92, cheats 141, city 98,
+  districts 34, machines 70, ops 95, hunt 39, backdoor 54, weather 35, ui 53 and
+  mobile 31, which is 760. One of them did not at first: a machine an EMP has just
+  stopped lets its rifle hang, and the check had taken just that one to see where
+  its shot begins.
+- Four of them had been red once more in the city as it is, on a machine without a
+  graphics card (run 51793593109), and each time it was the check:
+  - The void cannon was aimed at the wall of a yard, seen through a gateway.
+    Four rays in 315 ever got to that wall, so no hole in it could have let
+    through more. It takes a wall now that one sees all of.
+  - The rocket of the fighter was looked for half a second after it had been
+    fired, when it had already met a roof. How far ahead it got until then is
+    what counts.
+  - Two waited for so many milliseconds for something that comes with a
+    picture: the other bow in one's hands, and the last stroke of a flash of
+    lightning. They wait for the picture now.
+  - And in the hunt suite's look at the cloak a guard shot whoever had just
+    taken it off, and the dead have no hands.
+- Screenshots: [six of them as they were](screenshots/v2-37-boxes.png) and
+  [as they are](screenshots/v2-38-everybody.png),
+  [the four passers by](screenshots/v2-39-passers-by.png),
+  [demons in the evening](screenshots/v2-40-demons.png),
+  [a walk, a run and a fall](screenshots/v2-41-walk-run-fall.png), drawn without
+  the game, a picture every 0.09, 0.055 and 0.15 seconds, and
+  [a fight at night](screenshots/v2-42-night-fight.png).
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

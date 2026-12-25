@@ -166,9 +166,14 @@ export class Forge extends MeshBuild {
     this.bevel = 0.0016;
     /** Faces are cut into pieces of this size, so that shade has corners to lie on. */
     this.cell = 0.017;
+    /** How many of the corners round something are made, for what is far away: 1 is all of them. */
+    this.grain = 1;
     this.r = [1, 0, 0, 0, 1, 0, 0, 0, 1];
     this.t = [0, 0, 0];
   }
+
+  /** So many corners round something, or fewer if it is meant for far away. */
+  _round(n, least) { return this.grain === 1 ? n : Math.min(n, Math.max(least, Math.round(n * this.grain))); }
 
   /** Whatever is made in here is made at a place and with a turn of its own. */
   at(place, turn, make) {
@@ -251,7 +256,7 @@ export class Forge extends MeshBuild {
           return [p, n];
         }, part);
         // The edges between this face and the next, which run along the third axis.
-        for (const q of [1, -1]) {
+        if (b > 0) for (const q of [1, -1]) {
           const m = [0, 0, 0]; m[u] = q;
           this.sheet(cells[v], 1, (i, j) => {
             const p = [0, 0, 0];
@@ -261,7 +266,7 @@ export class Forge extends MeshBuild {
         }
       }
     }
-    for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) {
+    if (b > 0) for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) {
       const at = [c[0] + x * H[0], c[1] + y * H[1], c[2] + z * H[2]];
       const p = [[at[0], at[1] - y * b, at[2] - z * b], [at[0] - x * b, at[1], at[2] - z * b], [at[0] - x * b, at[1] - y * b, at[2]]];
       const n = [[x, 0, 0], [0, y, 0], [0, 0, z]], base = this.n;
@@ -310,7 +315,7 @@ export class Forge extends MeshBuild {
       if (then) rings.push(then);
     }
     const widest = Math.max(...line.map((p) => p[1]));
-    const round = seg || Math.min(40, Math.max(10, Math.round(TAU * widest / 0.0048)));
+    const round = this._round(seg || Math.min(40, Math.max(10, Math.round(TAU * widest / 0.0048))), 6);
     this.sheet(round, rings.length - 1, (i, j) => {
       const g = rings[j], a = i / round * TAU, c = Math.cos(a), s = Math.sin(a);
       return [[x + c * g.r, y + s * g.r, g.z], [c * g.n[1], s * g.n[1], g.n[0]]];
@@ -408,11 +413,12 @@ export class Forge extends MeshBuild {
    * @param {{p: number[], u: number[], v: number[], a: number, b: number, e?: number}[]} rings
    * @param {{seg?: number, ends?: 'round'|'flat'|'open', solid?: boolean}} [o]
    */
-  loft(rings, part, { seg = 14, ends = 'round', solid = true } = {}) {
+  loft(rings, part, { seg: most = 14, ends = 'round', solid = true } = {}) {
     let all = rings;
+    const seg = this._round(most, 5);
     const cap = (g, way) => {
       const deep = Math.min(g.a, g.b), out = [];
-      if (ends === 'round') for (const d of [28, 54, 76]) out.push({ ...g, p: add(g.p, way, deep * Math.sin(d * RAD)), a: g.a * Math.cos(d * RAD), b: g.b * Math.cos(d * RAD) });
+      if (ends === 'round') for (const d of this.grain < 0.7 ? [45] : [28, 54, 76]) out.push({ ...g, p: add(g.p, way, deep * Math.sin(d * RAD)), a: g.a * Math.cos(d * RAD), b: g.b * Math.cos(d * RAD) });
       else for (const [k, on] of [[0.35, 0.8], [1, 1]]) out.push({ ...g, p: add(g.p, way, this.bevel * on), a: g.a - this.bevel * k * 1.4, b: g.b - this.bevel * k * 1.4 });
       out.push({ ...g, p: add(g.p, way, ends === 'round' ? deep : this.bevel), a: 1e-5, b: 1e-5 });
       return out;
@@ -461,11 +467,11 @@ export class Forge extends MeshBuild {
   limb(path, wide, part, { side = [1, 0, 0], e = 2, fine = 3, ...rest } = {}) {
     const at = (i) => path[Math.max(0, Math.min(path.length - 1, i))];
     const size = (i) => { const s = wide[Math.max(0, Math.min(wide.length - 1, i))]; return typeof s === 'number' ? [s, s] : s; };
-    const P = [], S = [];
+    const P = [], S = [], rings = this._round(fine, 1);
     for (let i = 0; i + 1 < path.length; i++) {
       const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)], s0 = size(i), s1 = size(i + 1);
-      for (let k = 0; k < fine; k++) {
-        const t = k / fine, t2 = t * t, t3 = t2 * t;
+      for (let k = 0; k < rings; k++) {
+        const t = k / rings, t2 = t * t, t3 = t2 * t;
         P.push([0, 1, 2].map((q) => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t2 + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t3)));
         S.push([mix(s0[0], s1[0], t), mix(s0[1], s1[1], t)]);
       }
@@ -480,7 +486,7 @@ export class Forge extends MeshBuild {
 
   /** A ball, or an egg. */
   icosphere(cx, cy, cz, r, seg, rings, part) {
-    const [a, b, c] = typeof r === 'number' ? [r, r, r] : r, u = Math.max(12, seg), w = Math.max(8, rings);
+    const [a, b, c] = typeof r === 'number' ? [r, r, r] : r, u = this._round(Math.max(12, seg), 6), w = this._round(Math.max(8, rings), 4);
     this.sheet(u, w, (i, j) => {
       const f = (j / w - 0.5) * Math.PI, t = i / u * TAU, n = [Math.cos(f) * Math.cos(t), Math.sin(f), Math.cos(f) * Math.sin(t)];
       return [[cx + n[0] * a, cy + n[1] * b, cz + n[2] * c], unit([n[0] / a, n[1] / b, n[2] / c])];

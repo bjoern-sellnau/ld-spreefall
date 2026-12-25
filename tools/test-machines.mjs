@@ -756,18 +756,34 @@ async function run() {
   // --- the gun, and where its shot comes from ------------------------------
   const gun = await page.evaluate(async () => {
     const s = window.spreefall;
-    const m = s.soldiers.active.find((x) => x.machine) || s.makeMachine(
+    // One that is on its feet. Those the pulse has just stopped hang there with
+    // their rifles down, and would not shoot.
+    const m = s.soldiers.active.find((x) => x.machine && !(x.stunLeft > 0) && !(x.rise > 0)) || s.makeMachine(
       s.soldiers.spawnNear(s.player.x + 14, s.player.z, 0.5, 1.5));
     if (!m) return { skip: true };
+    m.rise = 0; m.stunLeft = 0;
+    await s.frames(8);
     m.yaw = 1.1;
+    // Once at you and once past you.
     s.effects.clear();
     s.soldiers.onBeam(m, 0);
+    const past = s.effects.pool.find((p) => p.alive && p.kind === 0);
+    const [cx, cy, cz] = s.camera.position;
+    let missedBy = -1;
+    if (past) {
+      const d = [past.bx - past.ax, past.by - past.ay, past.bz - past.az], n = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1;
+      const t = Math.max(0, Math.min(1, ((cx - past.ax) * d[0] + (cy - past.ay) * d[1] + (cz - past.az) * d[2]) / n));
+      missedBy = Math.round(Math.hypot(past.ax + d[0] * t - cx, past.ay + d[1] * t - cy, past.az + d[2] * t - cz) * 100) / 100;
+    }
+    s.effects.clear();
+    s.soldiers.onBeam(m, 1);
     const live = s.effects.pool.filter((p) => p.alive);
     const lines = live.filter((p) => p.kind === 0);
     const columns = live.filter((p) => p.kind === 5);
     const l = lines[0];
     const muzzle = s.machineMuzzle(m);
     return {
+      missedBy,
       lines: lines.length,
       columns: columns.length,
       fromGun: l ? Math.round(Math.hypot(l.ax - muzzle.x, l.ay - muzzle.y, l.az - muzzle.z) * 100) / 100 : -1,
@@ -789,8 +805,39 @@ async function run() {
     `${gun.lines} line, ${gun.columns} columns, ${gun.fromGun} m from the muzzle`);
   check('and the shot starts at the end of the barrel',
     !gun.skip && gun.ahead > 0.6 && gun.startHeight > 0.9 && gun.startHeight < 1.5
-      && gun.endsAtCamera < 0.01,
-    `${gun.ahead} m in front of it, ${gun.startHeight} m up, ending at the eye`);
+      // In your chest: a line that ends in the eye is seen from its end, as a dot.
+      && gun.endsAtCamera > 0.2 && gun.endsAtCamera < 0.5,
+    `${gun.ahead} m in front of it, ${gun.startHeight} m up, ending ${gun.endsAtCamera} m below the eye`);
+  check('one that misses goes past your head',
+    !gun.skip && gun.missedBy > 0.3 && gun.missedBy < 2, `by ${gun.missedBy} m`);
+
+  // The street that is drawn is a hand's breadth off the one the game goes by,
+  // and feet belong on the one that one sees.
+  const feet = await page.evaluate(async () => {
+    const s = window.spreefall, S = s.soldiers, was = S.enabled, all = [];
+    S.reset(); S.enabled = false;
+    for (let i = 0; i < 6; i++) {
+      const g = S.spawnNear(s.player.x + 14, s.player.z, 0.5, 1.5);
+      if (!g) continue;
+      const a = i / 6 * Math.PI * 2, r = 4 + i;
+      g.x = s.player.x + Math.sin(a) * r; g.z = s.player.z + Math.cos(a) * r; g.y = s.world.groundHeight(g.x, g.z); g.rise = 0; g.vx = g.vz = 0;
+      all.push(g);
+    }
+    let worst = 9, apart = 0, frames = 0;
+    for (; frames < 60 && worst > 0.025; frames++) {
+      await s.frames(1);
+      worst = 0; apart = 0;
+      for (const g of all) {
+        const m = s.renderer.actors.crowd.movers.get(g);
+        if (!m || !m.feet) { worst = 9; continue; }
+        for (const f of m.feet) { const y = s.drawnGround(f.x, f.z); worst = Math.max(worst, f.down ? Math.abs(f.y - y) : 1); apart = Math.max(apart, Math.abs(s.world.groundHeight(f.x, f.z) - y)); }
+      }
+    }
+    S.reset(); S.enabled = was;
+    return { stood: all.length, worst: +worst.toFixed(3), apart: +apart.toFixed(3), frames };
+  });
+  check('they stand on the street that is drawn, which is not quite the one the game goes by',
+    feet.stood >= 4 && feet.worst <= 0.025 && feet.apart > 0.04, JSON.stringify(feet));
 
   check('an EMP stops the machines inside it',
     emp.stunned >= Math.min(3, emp.put), `${emp.stunned} of ${emp.put} caught`);

@@ -31,6 +31,9 @@ const SPEC = {
 };
 export const SOLDIER_SPEC = SPEC;
 
+/** Where the head of the one that is being looked at is. */
+const HEAD = [0, 0, 0];
+
 /**
  * Somebody who lives here. They are soldiers in the one sense that matters to
  * the engine: the same walking, the same ground under them, the same capsule
@@ -655,7 +658,11 @@ export class Soldiers {
       // A demon is drawn bigger than a man, and is hit bigger too.
       const sc = s.scale || 1;
       const headR = SPEC.headRadius * sc;
-      const hx = s.x - ox, hy = s.y + SPEC.headY * sc - oy, hz = s.z - oz;
+      // It is where he is seen to carry it, if somebody draws him who knows.
+      // One that runs has his lower than one that stands, and a demon's hangs
+      // in front of it.
+      const seen = this.headOf ? this.headOf(s, HEAD) : null;
+      const hx = (seen ? seen[0] : s.x) - ox, hy = (seen ? seen[1] : s.y + SPEC.headY * sc) - oy, hz = (seen ? seen[2] : s.z) - oz;
       const hproj = hx * dx + hy * dy + hz * dz;
       if (hproj > 0 && hproj < best) {
         const perp2 = (hx * hx + hy * hy + hz * hz) - hproj * hproj;
@@ -678,7 +685,8 @@ export class Soldiers {
             const y = oy + dy * t;
             // The body stops at the neck. It ran to the top of the head and,
             // being the nearer surface, took every level shot at a head.
-            if (y >= s.y && y <= s.y + (SPEC.headY - SPEC.headRadius) * sc) {
+            const top = seen ? Math.max(seen[1] - s.y, 1.2 * sc) : SPEC.headY * sc;
+            if (y >= s.y && y <= s.y + top - headR) {
               best = t;
               hit = { soldier: s, t, core: false };
             }

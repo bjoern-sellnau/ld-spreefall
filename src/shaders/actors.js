@@ -1312,7 +1312,11 @@ void main() {
     vec3 mid = (a + b) * 0.5;
     vec3 toEye = normalize(uCamPos.xyz - mid);
     vec3 side = normalize(cross(normalize(axis), toEye)) * iC.w;
-    pos = a + axis * c.x + side * (c.y - 0.5) * 2.0;
+    pos = a + axis * c.x;
+    // One that comes at you ends in your face, where a ribbon as wide as it is
+    // elsewhere is a wedge across half the picture. Nearer than four metres it
+    // is no wider to the eye than it is there.
+    pos += side * (c.y - 0.5) * 2.0 * min(1.0, distance(uCamPos.xyz, pos) / 4.0);
   } else if (iA.w > 4.5) {
     // A column standing on the ground, turned to face the eye. iB.x is how
     // tall it is and iC.w how wide.
