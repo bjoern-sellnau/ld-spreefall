@@ -378,6 +378,35 @@ async function run() {
   await page.waitForTimeout(1400);
   check('F3 returns to high',
     await page.evaluate(() => window.spreefall.renderer.quality) === 'high');
+  // High and ultra are the second renderer. It has to be there, and it has
+  // to have put a city on the screen rather than nothing.
+  await page.keyboard.press('F8');
+  await page.waitForTimeout(2600);
+  const upper = await page.evaluate(() => {
+    const { renderer: r } = window.spreefall;
+    const c = document.createElement('canvas');
+    c.width = 48; c.height = 27;
+    const g = c.getContext('2d');
+    g.drawImage(document.getElementById('view'), 0, 0, 48, 27);
+    const d = g.getImageData(0, 0, 48, 27).data;
+    let lo = 255, hi = 0;
+    for (let i = 0; i < d.length; i += 4) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); }
+    return {
+      quality: r.quality, second: !!r.next && !r.nextFailed && !r.sceneFbo, passes: r.next && r.next.stats.passes,
+      error: r.gl.getError(), lo, hi,
+    };
+  });
+  check('F8 goes to ultra, which draws the city through the second renderer without an error',
+    upper.quality === 'ultra' && upper.second && upper.passes > 12 && upper.error === 0 && upper.hi - upper.lo > 60,
+    JSON.stringify(upper));
+  // Back down: the rest of this is about the page.
+  await page.keyboard.press('F1');
+  await page.waitForTimeout(600);
+  check('and back at the bottom the second renderer has let go of its targets',
+    await page.evaluate(() => {
+      const { renderer: r } = window.spreefall;
+      return r.quality === 'low' && r.next.width === 0 && !!r.sceneFbo;
+    }));
 
   await page.keyboard.press('Digit2');
   await page.waitForTimeout(500);

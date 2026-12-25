@@ -127,7 +127,7 @@ with no title and no flight in) and **Hauptmenü**. Esc again carries on.
 | ^ (left of 1), or B on a pad | a kick; in the air, a flying kick |
 
 | `spreefall.debugMode(n)` in the console | 1 material, 2 normals, 3 uv, 4 world position, 5 material id, 6 detail fade, 7 view distance |
-| F1 F2 F3 | quality tier: low, medium, high |
+| F1 F2 F3 F8 | quality tier: low, medium, high, ultra |
 
 ### On a phone
 

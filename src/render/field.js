@@ -11,6 +11,7 @@
 
 import { createProgram } from '../engine/gl.js';
 import { VERSION, CAMERA_BLOCK } from '../shaders/common.js';
+import { SOFT_DEPTH, toNext } from '../shaders/gbuffer.js';
 
 const SEG = 64;      // round the dome
 const RINGS = 20;    // up it
@@ -54,6 +55,7 @@ in vec3 vWorld;
 in vec3 vNormal;
 in vec2 vUv;
 out vec4 outColor;
+${SOFT_DEPTH}
 
 // Distance to the nearest edge of a hexagonal cell, small on the lines.
 float hexEdge(vec2 p) {
@@ -83,6 +85,9 @@ void main() {
   // Gone into the ground at the foot, so it does not cut a hard line on it.
   a *= smoothstep(0.0, 2.5, vWorld.y - uField.y);
   vec3 colour = mix(vec3(0.25, 0.65, 1.0), vec3(0.75, 0.95, 1.0), clamp(ring + near, 0.0, 1.0));
+#ifdef NEXT
+  a *= inFront(0.4);
+#endif
   outColor = vec4(colour * a * 2.2, 1.0);
 }
 `;
@@ -91,6 +96,7 @@ export class ForceField {
   constructor(gl) {
     this.gl = gl;
     this.prog = createProgram(gl, VS, FS, 'forceField');
+    this.progNext = null;
     this.vao = gl.createVertexArray();
     /** @type {{x:number,y:number,z:number,radius:number}[]} */
     this.domes = [];
@@ -104,8 +110,18 @@ export class ForceField {
     this.glow = Math.min(1, this.glow + 0.35 * strength);
   }
 
-  /** Additive, over everything opaque, with the depth test on and no writes. */
-  draw(time, dt = 1 / 60) {
+  /** The build that looks the depth up for itself, made when it is wanted. */
+  buildNext() {
+    if (!this.progNext) this.progNext = createProgram(this.gl, VS, toNext(FS), 'forceField.next');
+    return this.progNext;
+  }
+
+  /**
+   * Additive, over everything opaque, with the depth test on and no writes.
+   * @param {Function} [soft] hands the program the depth to look up, in the
+   *   tiers that have no depth buffer to test against here
+   */
+  draw(time, dt = 1 / 60, soft = null) {
     if (!this.domes.length) return 0;
     const gl = this.gl;
     this.glow = Math.max(0, this.glow - dt * 0.8);
@@ -113,7 +129,8 @@ export class ForceField {
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
-    const p = this.prog.use();
+    const p = (soft ? this.buildNext() : this.prog).use();
+    if (soft) soft(p);
     gl.bindVertexArray(this.vao);
     for (const d of this.domes) {
       p.vec4('uField', d.x, d.y, d.z, d.radius);

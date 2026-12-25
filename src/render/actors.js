@@ -6,11 +6,12 @@ import { createProgram } from '../engine/gl.js';
 import { CHASSIS, WARLORD } from '../game/chassis.js';
 import { MECH_BUILDERS } from './mechmeshes.js';
 import { HULLS, packHoles } from '../game/dents.js';
+import { isDust } from './lights.js';
 import { mat4 } from '../engine/math.js';
 import {
   DRONE_VS, DRONE_FS, BODY_FS, DRONE_SHADOW_VS, DRONE_SHADOW_FS,
   SPARK_VS, SPARK_FS, VIEWMODEL_VS, VIEWMODEL_FS, SOLDIER_VS, SOLDIER_FS, SOLDIER_SHADOW_VS,
-  PICKUP_VS, GIB_VS, MECH_VS,
+  PICKUP_VS, GIB_VS, MECH_VS, BODY_SHADOW_VS,
 } from '../shaders/actors.js';
 
 const MAX_DRONES = 48;
@@ -1971,6 +1972,15 @@ export class Actors {
     this.progGib = createProgram(gl, GIB_VS, BODY_FS, 'gib');
     this.progGib.use().int('uShadow0', 4).int('uShadow1', 5);
 
+    // The bodies are drawn by one of two sets of programs: these, which light
+    // what they draw, or the ones useSet is given, which write it down for
+    // the second renderer to light (src/render/next/pipeline.js).
+    this.lit = {
+      drone: this.progDrone, soldier: this.progSoldier, mech: this.progMech,
+      pickup: this.progPickup, gib: this.progGib, viewmodel: this.progViewmodel,
+      spark: this.progSpark,
+    };
+
     this.drone = this._uploadMesh(buildDroneMesh(), MAX_DRONES, 2);
     this.gazer = this._uploadMesh(buildGazerMesh(), MAX_DRONES, 2);
     // Three vec4s rather than two: the third carries how burnt they are,
@@ -2302,6 +2312,38 @@ export class Actors {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 12);
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
+  }
+
+  /**
+   * The same shaders built another way, for the second renderer.
+   * @param {(src: string) => string} surface makes a body's shader write its
+   *   surface down instead of lighting it
+   * @param {(src: string) => string} over makes a see through one look the
+   *   depth up for itself
+   */
+  buildSet(surface, over) {
+    const gl = this.gl;
+    return {
+      drone: createProgram(gl, DRONE_VS, surface(DRONE_FS), 'drone.g'),
+      soldier: createProgram(gl, SOLDIER_VS, surface(SOLDIER_FS), 'soldier.g'),
+      mech: createProgram(gl, MECH_VS, surface(BODY_FS), 'mech.g'),
+      pickup: createProgram(gl, PICKUP_VS, surface(BODY_FS), 'pickup.g'),
+      gib: createProgram(gl, GIB_VS, surface(BODY_FS), 'gib.g'),
+      viewmodel: createProgram(gl, VIEWMODEL_VS, surface(VIEWMODEL_FS), 'viewmodel.g'),
+      spark: createProgram(gl, SPARK_VS, over(SPARK_FS), 'spark.next'),
+    };
+  }
+
+  /** Which set the draw calls below use from here on. */
+  useSet(set) {
+    const s = set || this.lit;
+    this.progDrone = s.drone;
+    this.progSoldier = s.soldier;
+    this.progMech = s.mech;
+    this.progPickup = s.pickup;
+    this.progGib = s.gib;
+    this.progViewmodel = s.viewmodel;
+    this.progSpark = s.spark;
   }
 
   drawSoldiers() {
@@ -2741,6 +2783,30 @@ export class Actors {
     return draws;
   }
 
+  /** The cars, the aircraft, what lies about and what is flying. */
+  drawOtherShadows(lightViewProj) {
+    const gl = this.gl;
+    let draws = 0;
+    const draw = (mesh) => {
+      if (!mesh.instanceCount) return;
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
+      draws++;
+    };
+    if (!this.progBodyShadow) {
+      this.progBodyShadow = createProgram(gl, BODY_SHADOW_VS, DRONE_SHADOW_FS, 'bodyShadow');
+    }
+    this.progBodyShadow.use().mat4('uLightViewProj', lightViewProj).float('uGib', 0);
+    for (const type in this.vehicles) draw(this.vehicles[type]);
+    draw(this.jet);
+    for (const kind in this.props) draw(this.props[kind]);
+    this.progBodyShadow.float('uGib', 1);
+    draw(this.gib);
+    draw(this.rubble);
+    gl.bindVertexArray(null);
+    return draws;
+  }
+
   drawSoldierShadows(lightViewProj) {
     if (!this.soldier.instanceCount) return 0;
     const gl = this.gl;
@@ -2752,11 +2818,18 @@ export class Actors {
     return 1;
   }
 
-  /** @param {Array} sparks entries from the effects pool */
+  /**
+   * What glows is drawn in its own colour. Smoke, dust and blood do not glow,
+   * and have no shader that could light them, so they are given the light
+   * there is where they are, here, one answer for a whole puff.
+   *
+   * @param {Array} sparks entries from the effects pool
+   */
   updateSparks(sparks) {
     const gl = this.gl;
     this.sparks.count = 0;
     this.blood.count = 0;
+    const lit = this._lit || (this._lit = new Float32Array(3));
     for (const s of sparks) {
       if (!s.alive) continue;
       // Kinds three and four are blood and go in the other buffer.
@@ -2768,6 +2841,14 @@ export class Actors {
       data[o + 4] = s.bx; data[o + 5] = s.by; data[o + 6] = s.bz;
       data[o + 7] = Math.max(0, s.life / s.maxLife);
       data[o + 8] = s.r; data[o + 9] = s.g; data[o + 10] = s.b; data[o + 11] = s.size;
+      const dull = s.kind === 3 || s.kind === 4 || s.kind === 6;
+      if (this.lightAt && (dull || (s.kind === 1 && isDust(s)))) {
+        this.lightAt(s.ax, s.ay, s.az, lit);
+        // Dust is added to what is behind it, so by day it may not be more
+        // than it was drawn as.
+        const most = dull ? 4 : 1;
+        for (let k = 0; k < 3; k++) data[o + 8 + k] *= Math.min(most, lit[k]);
+      }
       into.count++;
     }
     for (const buf of [this.sparks, this.blood]) {
@@ -2781,13 +2862,15 @@ export class Actors {
   /** How many sparks of either sort are being drawn. */
   get sparkCount() { return this.sparks.count + this.blood.count; }
 
-  drawSparks() {
+  /** @param {Function} [soft] hands the program the depth to look up */
+  drawSparks(soft = null) {
     const gl = this.gl;
     if (!this.sparks.count && !this.blood.count) return 0;
     let draws = 0;
     gl.enable(gl.BLEND);
     gl.depthMask(false);
     this.progSpark.use();
+    if (soft) soft(this.progSpark);
     if (this.sparks.count) {
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.bindVertexArray(this.sparks.vao);
@@ -2811,10 +2894,14 @@ export class Actors {
    * The viewmodel, in its own narrow projection with a cleared depth buffer so
    * it can never poke through a wall.
    */
-  drawViewmodel(aspect, pose, muzzle) {
+  drawViewmodel(aspect, pose, muzzle, near = 0) {
     const gl = this.gl;
     const mesh = (pose.weapon && this.weapons[pose.weapon]) || this.weapons.m16;
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    // Either the depth buffer is done with, and is cleared for it, or the
+    // weapon gets the nearest few hundredths of it to itself, in front of
+    // anything the world could have put there.
+    if (near > 0) gl.depthRange(0, near);
+    else gl.clear(gl.DEPTH_BUFFER_BIT);
     mat4.perspective(this.viewProj, 55 * Math.PI / 180, aspect, 0.004, 6);
 
     // Build the weapon transform: aim blend, sway, recoil kick and holster.
@@ -2852,6 +2939,7 @@ export class Actors {
       draws++;
     }
     gl.bindVertexArray(null);
+    if (near > 0) gl.depthRange(0, 1);
     return draws;
   }
 

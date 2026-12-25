@@ -96,9 +96,12 @@ export const DEMO = {
   maxPieces: 10,
 
   // The shader carries this many at once. A new site that overlaps an old one
-  // grows it instead of taking a slot, and when they are all taken the
-  // nearest one grows, so nothing ever springs back up.
+  // grows it instead of taking a slot, but never past so many times the
+  // widest single blast in it: the circle round two warheads is mostly
+  // houses that neither of them touched. When all the slots are taken one of
+  // them is finished off and written into the city.
   maxSites: 16,
+  maxGrowth: 1.6,
 };
 
 /** How far into a site a point is: one at the middle, zero at the rim. */
@@ -300,16 +303,21 @@ export class Demolition {
       const d = Math.hypot(site.x - x, site.z - z);
       if (d > Math.max(site.radius, radius) * 0.8) continue;
       const grown = Math.max(site.radius, d + radius);
+      if (grown > Math.max(site.widest, radius) * DEMO.maxGrowth) continue;
       const raised = Math.max(site.level, level);
       if (grown <= site.radius + 0.5 && raised <= site.level && crater <= site.craterRadius) {
         return null;
       }
       site.radius = grown;
+      site.widest = Math.max(site.widest, radius);
       return this._raise(site, raised, crater, opts);
     }
 
     const site = {
       x, y, z, radius,
+      // The widest single blast that went into it, which is what says how far
+      // it may still grow.
+      widest: radius,
       // Whether this one takes the walls with it. Read by the shader, by the
       // collision and by the baker, so all three agree about a site opened
       // while the buildings switch was off.
@@ -350,21 +358,25 @@ export class Demolition {
       const d = Math.hypot(s.x - x, s.z - z);
       if (d > worstD) { worstD = d; worst = s; }
     }
-    if (worst) {
-      this.bake(worst);
-      this.sites.push(site);
-      return this._raise(site, level, crater);
+    // Sixteen sites all still falling at once, which a street of cars going
+    // up in a chain is enough for. The one with the least left to fall is
+    // finished on the spot. The nearest used to grow until it covered the new
+    // blast as well, and with warheads coming down across the city that was
+    // the same strip flattened between here and there after all: measured in
+    // Rise of the Machines, a site of 146 m went to 839 m and then to 1523,
+    // half a minute in, and cutting that many houses into columns took the
+    // frame rate and a gigabyte of memory with it.
+    if (!worst) {
+      let least = Infinity;
+      for (const s of this.sites) {
+        const left = (s.level - s.shown) * s.radius;
+        if (left < least) { least = left; worst = s; }
+      }
+      worst.shown = worst.level;
     }
-    // Sixteen sites all still falling at once, which takes a warhead on top
-    // of a firefight. The nearest one takes it rather than losing the blast.
-    let near = this.sites[0];
-    let nearD = Infinity;
-    for (const s of this.sites) {
-      const d = Math.hypot(s.x - x, s.z - z);
-      if (d < nearD) { nearD = d; near = s; }
-    }
-    near.radius = Math.max(near.radius, nearD + radius);
-    return this._raise(near, Math.max(near.level, level), crater, opts);
+    this.bake(worst);
+    this.sites.push(site);
+    return this._raise(site, level, crater, opts);
   }
 
   /** Puts a site up to a new level and starts that stage playing. */

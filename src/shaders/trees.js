@@ -1,4 +1,5 @@
-import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW } from './common.js';
+import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
+import { GBUFFER_OUT } from './gbuffer.js';
 
 const HASH11 = `
 float hash11(float p) {
@@ -171,6 +172,7 @@ ${CAMERA_BLOCK}
 ${NOISE}
 ${SHADOW}
 ${FOG}
+${LAMPS}
 in vec3 vWorld;
 in vec2 vUv;
 in vec3 vNormal;
@@ -179,7 +181,7 @@ flat in float vSeed;
 flat in float vPart;
 flat in vec3 vFire;
 float vViewDist;
-layout(location = 0) out vec4 fragColour;
+${GBUFFER_OUT}
 
 void main() {
   vViewDist = length(vWorld - uCamPos.xyz);
@@ -234,6 +236,24 @@ void main() {
     n = normalize(n + vec3(p.x, p.y, 0.0) * 1.1);
   }
 
+#ifdef GBUFFER
+  vec3 glow = vec3(0.0);
+  if (vFire.x > 0.001) {
+    float char = vFire.x;
+    vec3 burnt = vec3(0.030, 0.024, 0.020);
+    vec3 scorched = mix(vec3(0.170, 0.075, 0.022), burnt, smoothstep(0.45, 1.0, char));
+    albedo = mix(albedo, albedo * 0.25 + scorched, smoothstep(0.0, 0.8, char));
+    if (vPart > 0.5) {
+      float rim = smoothstep(0.26, 0.5, length(vUv - 0.5));
+      float flicker = 0.55 + 0.45 * sin(uCamPos.w * 11.0 + s * 3.0 + vUv.x * 9.0);
+      glow = vec3(1.0, 0.36, 0.06) * rim * flicker * char * (1.0 - smoothstep(0.55, 1.0, char)) * 2.6;
+    } else {
+      float ember = smoothstep(0.55, 1.0, fbm(vec2(vUv.x * 7.0, vUv.y * 18.0) + s * 2.0));
+      glow = vec3(1.0, 0.28, 0.05) * ember * char * (1.0 - smoothstep(0.6, 1.0, char)) * 1.4;
+    }
+  }
+  writeSurface(albedo, 1.0, n, vPart > 0.5 ? 0.62 : 0.9, vPart > 0.5 ? 2.0 : 0.0, glow);
+#else
   vec3 L = uSunDir.xyz;
   float ndl = max(dot(n, L), 0.0);
   float shadow = shadowFactor(vWorld, ndl, vViewDist);
@@ -243,7 +263,8 @@ void main() {
   vec3 dome = mix(uSkyHorizon.rgb, uSkyZenith.rgb, upness);
   float domeLum = dot(dome, vec3(0.2126, 0.7152, 0.0722));
   vec3 ambient = mix(dome, vec3(domeLum), 0.42) * 2.00 * (0.34 + 0.66 * upness);
-  vec3 colour = albedo * (uSunColour.rgb * (ndl * shadow + back * shadow) + ambient);
+  vec3 colour = albedo * (uSunColour.rgb * (ndl * shadow + back * shadow) + ambient
+    + lampLight(vWorld - uCamPos.xyz, n));
 
   // On fire. The leaves go from green to brown to black, and while they are
   // going the edges of the crown glow: a burning canopy is lit from inside,
@@ -270,6 +291,7 @@ void main() {
   colour = applyFog(colour, vWorld, uCamPos.xyz, uSunDir.xyz,
                     uSkyHorizon.rgb, uSkyZenith.rgb, uFog, uSkyZenith.w);
   fragColour = vec4(colour, 1.0);
+#endif
 }
 `;
 

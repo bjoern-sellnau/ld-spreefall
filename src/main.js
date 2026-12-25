@@ -9,6 +9,7 @@ import { CharacterController } from './engine/controller.js';
 import { Loop } from './engine/loop.js';
 import { clamp } from './engine/math.js';
 import { Renderer, QUALITY } from './render/renderer.js';
+import { startTier, afterFrames, medianMs, JUDGE } from './render/tiers.js';
 import { Landmarks } from './game/landmarks.js';
 import { Minimap } from './game/minimap.js';
 import { Audio } from './game/audio.js';
@@ -262,7 +263,10 @@ async function main() {
   const tiles = new TileManager(gl, world);
   let renderer;
   try {
-    renderer = new Renderer(gl, caps, world, tiles);
+    // A phone starts a tier or two down, a strong card at the top; the first
+    // seconds of frames take it lower if they are slow, anywhere.
+    renderer = new Renderer(gl, caps, world, tiles,
+      startTier({ card: caps.renderer, touch: isTouch, phone: TOUCH.phone.quality }));
   } catch (err) {
     fatal('A shader failed to build.', err.message);
     return;
@@ -273,9 +277,6 @@ async function main() {
   const input = new Input(el.canvas);
   // A drag turns you less the further the sight is zoomed in.
   input.touchGain = () => lookGain(camera.fov);
-  // A phone starts a tier down; the first seconds of frames take it lower
-  // still if they are slow, as they do anywhere.
-  if (isTouch) renderer.setQuality(TOUCH.phone.quality);
   const landmarks = new Landmarks(m, el.cards, showCompletion);
   const minimap = new Minimap(el.minimap, world, landmarks);
   const audio = new Audio(world);
@@ -589,6 +590,7 @@ async function main() {
     flashTint: null,
     autoQualityDone: false,
     frameSamples: [],
+    frameWatch: 0,
     lastGround: true,
     // What you are sitting in, if anything. A vehicle drives and a mech
     // walks, and they are different enough to be two fields rather than one
@@ -11170,6 +11172,8 @@ async function main() {
       case 'F5': combat.setDifficulty('easy'); break;
       case 'F6': combat.setDifficulty('normal'); break;
       case 'F7': combat.setDifficulty('hard'); break;
+      // F4 was taken long before there was a fourth tier.
+      case 'F8': setQuality('ultra'); break;
       default: break;
     }
   };
@@ -11191,7 +11195,9 @@ async function main() {
     state.recoilApplied.yaw = weapon.recoilYaw;
   }
 
-  function setQuality(name) {
+  /** @param {boolean} [byHand] picked, so nothing takes it back. */
+  function setQuality(name, byHand = true) {
+    if (byHand) state.autoQualityDone = true;
     renderer.setQuality(name);
     resize();
     toast(`quality: ${name}`);
@@ -11208,6 +11214,8 @@ async function main() {
 
   // --- simulation ----------------------------------------------------------
   const basis = new Float32Array(4);
+  // The flash of what is in your hands, for the lamps.
+  const flashLight = { amount: 0, weapon: '' };
   let urlTimer = 0;
 
   function fixed(dt) {
@@ -12003,6 +12011,16 @@ async function main() {
     // interface never change.
     renderer.setCollapses(demolition.sites);
     renderer.setFires(fires.sites);
+    // And whatever of all that shines lights the street round it.
+    const shines = renderer.lamps.sources;
+    const there = renderer.drawActors;
+    shines.effects = there ? effects.list : null;
+    shines.shots = there ? projectiles.active : null;
+    shines.vehicles = there ? vehicles.active : null;
+    shines.pads = there ? pickups.live : null;
+    flashLight.amount = there && state.mode === 'walk' ? state.muzzle * (1 - weapon.holsterBlend) : 0;
+    flashLight.weapon = weapon.id;
+    shines.muzzle = flashLight;
     if (renderer.updateDynamicScale(loop.stats.intervalMs)) resize();
     // Through a scope there is no rifle in the way of the picture.
     if (renderer.viewmodel && weapon.spec.scope && weapon.aimBlend > 0.85) renderer.viewmodel = null;
@@ -12126,15 +12144,18 @@ async function main() {
       document.body.classList.toggle('ingame', state.mode === 'walk' || state.mode === 'cinema');
     }
 
-    // Automatic quality tier from the first three seconds of real frames.
+    // The quality tier, from the first seconds of real frames: down a tier
+    // or two if they are slow, and looked at again after that, until one of
+    // them holds or there is none left.
     if (!state.autoQualityDone && state.mode !== 'title') {
       state.frameSamples.push(elapsed);
-      if (state.frameSamples.length > 20 && state.time > 3.2) {
-        const sorted = state.frameSamples.slice(-90).sort((a, b) => a - b);
-        const median = sorted[Math.floor(sorted.length / 2)] * 1000;
-        state.autoQualityDone = true;
-        if (median > 26) { setQuality('low'); }
-        else if (median > 17) { setQuality('medium'); }
+      state.frameWatch += elapsed;
+      if (state.frameSamples.length > JUDGE.frames && state.frameWatch > JUDGE.seconds) {
+        const to = afterFrames(renderer.quality, medianMs(state.frameSamples));
+        state.frameSamples.length = 0;
+        state.frameWatch = 0;
+        if (to === renderer.quality) state.autoQualityDone = true;
+        else setQuality(to, false);
       }
     }
 

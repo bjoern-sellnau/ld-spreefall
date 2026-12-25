@@ -1,4 +1,5 @@
-import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW } from './common.js';
+import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
+import { GBUFFER_OUT } from './gbuffer.js';
 import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG } from '../shared/constants.js';
 import { SURFACE_LAYER as SL, SURFACE_SCALE as SS } from '../engine/surfaces.js';
 
@@ -282,6 +283,7 @@ ${CAMERA_BLOCK}
 ${NOISE}
 ${SHADOW}
 ${FOG}
+${LAMPS}
 
 in vec3 vWorld;
 in vec3 vNormal;
@@ -324,7 +326,7 @@ uniform float uInside;
 // and how buried the point is in its own relief in the fourth.
 uniform mediump sampler2DArray uSurf;
 
-layout(location = 0) out vec4 fragColour;
+${GBUFFER_OUT}
 
 // Bit 1 is the shop window storey at the bottom of a building. Bit 16 is the
 // ground itself, the street you walk on. They are not the same thing and the
@@ -750,32 +752,76 @@ Surface gravel() {
   return s;
 }
 
+// The river's surface, in metres above where it lies flat: four trains of
+// waves running into each other, each shorter and lower than the last.
+float swell(vec2 p, float t) {
+  float h = vnoise(p * 0.33 + vec2(t * 0.24, t * 0.09)) * 0.085;
+  h += vnoise(p * 0.87 - vec2(t * 0.22, t * 0.31)) * 0.036;
+  h += vnoise(p * 2.10 + vec2(-t * 0.47, t * 0.40)) * 0.0125;
+  h += vnoise(p * 4.90 + vec2(t * 0.70, -t * 0.62)) * 0.0042;
+  return h;
+}
+
+// Rings where the drops land, as a lean of the surface. Every cell of two
+// grids has a drop of its own on its own clock, and lands the next one
+// somewhere else in the cell.
+vec2 rainRings(vec2 p, float t) {
+  vec2 lean = vec2(0.0);
+  for (int k = 0; k < 2; k++) {
+    vec2 q = p * (k == 0 ? 2.6 : 4.3) + float(k) * 17.3;
+    vec2 cell = floor(q);
+    float own = hash12(cell + 3.7);
+    float clock = t * (1.1 + 0.7 * own) + own * 9.0;
+    float age = fract(clock);
+    vec2 at = 0.5 + (hash22(cell + floor(clock) * 7.13) - 0.5) * 0.5;
+    vec2 d = fract(q) - at;
+    float r = max(length(d), 1e-3);
+    float front = age * 0.46;
+    lean += d / r * sin((r - front) * 75.0) * smoothstep(0.075, 0.0, abs(r - front)) * (1.0 - age);
+  }
+  return lean;
+}
+
 Surface water() {
   Surface s;
   s.metallic = 0.0;
   s.emissive = vec3(0.0);
   float t = uCamPos.w;
   vec2 p = vWorld.xz;
-  // Two scrolling wave trains at different scales give a believable ripple
-  // without a normal map.
-  float h1 = fbm(p * 0.22 + vec2(t * 0.055, t * 0.021));
-  float h2 = fbm(p * 0.65 - vec2(t * 0.033, t * 0.078));
-  float h = h1 * 0.7 + h2 * 0.3;
-  vec2 grad = vec2(dFdx(h), dFdy(h)) * 60.0;
-  vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
+  // The slope is taken off the waves themselves, over a step no shorter than
+  // the pixel. It used to come from the screen derivatives of a noise, which
+  // the card works out for two by two pixels at a time: the river was white
+  // and black stripes from one bank to the other.
+  float foot = groundFootprint();
+  float e = max(0.07, foot * 1.5);
+  float h = swell(p, t);
+  vec2 slope = vec2(swell(p + vec2(e, 0.0), t) - h, swell(p + vec2(0.0, e), t) - h) / e;
+  // Waves too small for the pixel cannot be drawn as a slope any more. What
+  // is left of them is that the surface is rougher.
+  float gone = smoothstep(0.05, 1.6, foot);
+  slope *= 1.0 - gone * 0.86;
+  if (uNext.x > 0.01) {
+    slope += rainRings(p, t) * 0.20 * min(uNext.x, 1.0) * (1.0 - smoothstep(0.02, 0.12, foot));
+  }
+  vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
   s.normal = n;
+  vec3 deep = vec3(0.022, 0.040, 0.040);
+#ifdef GBUFFER
+  s.albedo = deep;
+  s.roughness = mix(0.035, 0.22, gone);
+#else
   vec3 view = normalize(uCamPos.xyz - vWorld);
   vec3 refl = reflect(-view, n);
   // Sky approximation: the horizon colour near the horizon, zenith above.
   vec3 sky = mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(refl.y * 1.6, 0.0, 1.0));
   float fres = pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 4.0);
   fres = mix(0.035, 1.0, fres);
-  vec3 deep = vec3(0.030, 0.055, 0.062);
-  s.albedo = mix(deep, sky * 0.9, fres);
+  s.albedo = mix(deep, sky * 0.62, fres * 0.86);
   // A specular glint off the sun, which is what sells moving water.
   float spec = pow(max(dot(refl, uSunDir.xyz), 0.0), 220.0);
   s.emissive = uSunColour.rgb * spec * 3.4;
   s.roughness = 0.06;
+#endif
   return s;
 }
 
@@ -907,7 +953,11 @@ Surface glassPanel() {
   vec3 refl = reflect(-view, vNormal);
   vec3 sky = mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(refl.y * 1.5, 0.0, 1.0));
   float fres = pow(1.0 - clamp(dot(view, vNormal), 0.0, 1.0), 3.0);
+#ifdef GBUFFER
+  vec3 col = vec3(0.030, 0.044, 0.054);
+#else
   vec3 col = mix(vec3(0.035, 0.052, 0.068), sky * 0.55, mix(0.16, 0.92, fres));
+#endif
   col = mix(vec3(0.20, 0.21, 0.22), col, mull);
   float lit = step(0.6, hash12(floor(p)));
   s.emissive = vec3(1.0, 0.86, 0.64) * 1.6 * lit * uMisc.y * mull;
@@ -965,6 +1015,7 @@ void main() {
   else if (m == ${MAT.METAL}u) s = metalPanel();
   else s = pavement();
 
+#ifndef GBUFFER
   if (uDebugMode != 0) {
     vec3 d;
     if (uDebugMode == 1) {
@@ -987,6 +1038,7 @@ void main() {
     fragColour = vec4(d, 1.0);
     return;
   }
+#endif
 
   // Safe for a normal interpolated across a face folded back on itself.
   vec3 n = dot(s.normal, s.normal) > 1e-8 ? normalize(s.normal) : vec3(0.0, 1.0, 0.0);
@@ -998,6 +1050,7 @@ void main() {
   // bite reads as damage where a bright one reads as a bug.
   float inside = (gl_FrontFacing && uInside < 0.5) ? 1.0 : 0.0;
   if (!gl_FrontFacing) n = -n;
+#ifndef GBUFFER
   vec3 L = uSunDir.xyz;
   vec3 V = normalize(uCamPos.xyz - vWorld);
   float ndl = max(dot(n, L), 0.0);
@@ -1019,6 +1072,7 @@ void main() {
   ambient *= mix(0.62, 1.0, vAo);
   // Contact darkening near the ground so buildings sit on the street.
   ambient *= mix(0.80, 1.0, clamp(vWorld.y * 0.28, 0.0, 1.0));
+#endif
 
   // --- what came down ------------------------------------------------------
   // A fragment that has been moved by a collapse is no longer a facade. The
@@ -1159,6 +1213,17 @@ void main() {
         pool *= smoothstep(0.35, 0.95, uWeather.y);
         s.albedo = mix(s.albedo, s.albedo * 0.35, pool);
         s.roughness = mix(s.roughness, 0.02, pool);
+#ifdef GBUFFER
+        // Standing water is flat, whatever the stones under it do, and it
+        // rings where the rain lands in it.
+        vec3 flat_ = vec3(0.0, 1.0, 0.0);
+        if (uNext.x > 0.01) {
+          vec2 ring = rainRings(vWorld.xz, uCamPos.w) * 0.22 * min(uNext.x, 1.0)
+            * (1.0 - smoothstep(0.012, 0.07, groundFootprint()));
+          flat_ = normalize(vec3(-ring.x, 1.0, -ring.y));
+        }
+        n = normalize(mix(n, flat_, pool));
+#endif
       }
     }
     if (uWeather.w > 0.001) {
@@ -1171,7 +1236,15 @@ void main() {
     }
   }
 
-  vec3 diffuse = s.albedo * (direct + ambient);
+#ifdef GBUFFER
+  // The back of the world is as good as black here too, except in a heap.
+  float seen = max(inside, smoothstep(0.3, 0.8, vFall));
+  s.albedo *= mix(0.09, 1.0, seen);
+  s.emissive *= mix(0.09, 1.0, seen);
+  writeSurface(s.albedo, mix(0.55, 1.0, vAo), n, s.roughness,
+    s.metallic > 0.5 ? 1.0 : 0.0, s.emissive);
+#else
+  vec3 diffuse = s.albedo * (direct + ambient + lampLight(vWorld - uCamPos.xyz, n));
 
   // A single Blinn Phong lobe stands in for the specular. Cheap, and enough.
   vec3 H = normalize(L + V);
@@ -1194,6 +1267,7 @@ void main() {
   colour = applyFog(colour, vWorld, uCamPos.xyz, uSunDir.xyz,
                     uSkyHorizon.rgb, uSkyZenith.rgb, uFog, uSkyZenith.w);
   fragColour = vec4(colour, 1.0);
+#endif
 }
 `;
 

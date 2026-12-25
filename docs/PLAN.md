@@ -6601,6 +6601,132 @@ Asked for: "WARHEAD wenn ich schiesse sehe ich die rakete/projektil nicht".
   [after](screenshots/warhead-01-in-flight.png), the warhead seven metres
   out. Locally: the arsenal 92 of 92, units 216 of 216.
 
+## 151. v2: a second renderer
+
+Asked for: "erstelle ein nextgen update und das in einem neuen branch v2".
+
+No scope was given, so this is the one chosen: the picture first, because
+that is what a next generation is recognised by, then destruction that
+follows the structure (stage A and C of the plan above). It lives on the
+branch `v2`, made from the head of the first one. Nothing on it is deployed:
+`pages.yml` does not know the branch, so the live site stays as it is.
+
+What stays: raw WebGL2, no library, static files, the same bundles. A card
+or a phone that cannot run it keeps the first renderer, which is not touched
+in what it draws.
+
+- **Four tiers.** `low` and `medium` go on drawing as before, lit as they
+  draw. `high` and the new `ultra` (F8) go through src/render/next/pipeline.js:
+  every surface is written down first, in 16 bytes a pixel (src/shaders/gbuffer.js:
+  colour and how much sky it sees, normal and roughness and kind, what glows
+  of itself), and lit afterwards, once a pixel, in passes over the screen
+  (src/shaders/next.js).
+- **More detail than is drawn.** The inside picture is 0.7 of the screen at
+  `high` and 1.0 at `ultra`. Each frame is moved by a part of a pixel (Halton
+  2, 3) and the last pass puts the frames together at the size of the screen,
+  looking each point up where it was a frame ago. That is also what makes a
+  smooth picture out of passes that ask one noisy question a pixel.
+- **An eye.** The brightness of the picture is measured and followed over a
+  second or so, so noon and midnight each get the exposure they need, and the
+  sun could be made as bright against the shade as it is: five or six times.
+- **The film.** AgX in place of the old curve, a bloom of six sizes, a
+  sharpening that leaves edges alone, a little grain.
+- **Night is night.** The first renderer leaves a little sun on all night. In
+  the new one it sets, and a full moon stands across the sky from it and
+  throws the shadows instead.
+- **Picked by the card.** src/render/tiers.js reads the name the browser gives
+  the card, starts a strong one in `ultra`, an unknown one in `high`, a phone
+  in `low` or `medium`, and steps down once if the frames of the first
+  seconds are too slow.
+
+Where the formulas are from, each read before it was used:
+
+- AgX in few instructions:
+  [iolite](https://iolite-engine.com/blog_posts/minimal_agx_implementation).
+- Occlusion from horizons, and the fit for light that goes on bouncing off a
+  pale wall: Jimenez et al. 2016,
+  [Practical Real Time Strategies for Accurate Indirect Occlusion](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf);
+  the depth bias as in [XeGTAO](https://github.com/GameTechDev/XeGTAO).
+- Bloom down and up, and interleaved gradient noise: Jimenez 2014,
+  [Next Generation Post Processing](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/),
+  and [Wolfe on the noise](https://blog.demofox.org/2022/01/01/interleaved-gradient-noise-a-different-kind-of-low-discrepancy-sequence/).
+- The sky's share of a reflection: Karis,
+  [Physically Based Shading on Mobile](https://www.unrealengine.com/blog/physically-based-shading-on-mobile);
+  occlusion of it: Lagarde and de Rousiers,
+  [Moving Frostbite to PBR](https://seblagarde.files.wordpress.com/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf).
+- Reading the frame before in five taps:
+  [Pettineo](https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1)
+  after Jimenez, [Filmic SMAA](https://research.activision.com/publications/archives/filmic-smaasharp-morphological-and-temporal-antialiasing);
+  putting a larger picture together:
+  [Dynamic Temporal Antialiasing and Upsampling](https://www.activision.com/cdn/research/Dynamic_Temporal_Antialiasing_and_Upsampling_in_Call_of_Duty_v4.pdf).
+- Sharpening: [CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS), a
+  weight of one over eight to one over five by the least and the most of the
+  neighbourhood.
+- Sun and shade: [100,000 lux and more in the sun, about 20,000 in open
+  shade](https://en.wikipedia.org/wiki/Daylight). The sun is half a degree
+  across, so an edge blurs by about a hundredth of the way it is thrown
+  (0.00925, [worked through here](https://www.sidefx.com/forum/topic/54927/)).
+
+No measurement on a real card: this machine has none and draws in software,
+where a frame of 960 by 540 takes 0.4 to 0.6 s at `ultra`. The budget was
+kept by what each pass reads, and the automatic step down is the safety net.
+
+Checks: tools/test/tiers.test.mjs; the interface suite presses F8, asks that
+the second renderer drew the frame without an error, and that it lets go of
+its targets again at the bottom tier. `tools/shoot.mjs` draws named views at
+any tier, hour and weather, for comparing two states of a shader.
+
+## 152. v2: what glows lights the city
+
+- Until now an explosion was a picture of light: the wall beside it stayed as
+  it was. Now src/render/lights.js makes one list a frame out of what the game
+  keeps anyway: flashes, fires, sparks, everything in flight, the muzzle in
+  your hands, headlamps, tail lights, pads, and at night the lanterns. The
+  renderer takes the ones that matter most from where you stand: up to 64 at
+  `ultra`, 32 at `high`, 6 at `medium` and 3 at `low`, where the shaders that
+  draw the walls add them.
+- The lanterns are not in any list. They are glass boxes in the tile's mesh,
+  told apart by their height, so districts built before this need no new
+  download, and the live city has them as well.
+- In the upper tiers every lamp is a box drawn round what it reaches, with a
+  halo in the air worked out in closed form (light falling off with the
+  square of the distance, summed along the line of sight, is an arc tangent;
+  the full treatment is [Sun et al. 2005](https://www.cs.columbia.edu/%7ebosun/sig05.htm)),
+  and at `ultra` a short walk through the depth buffer for its shadow: a blast
+  behind a tree throws the trunk across the pavement.
+- A fire is up to three hundred sparks. They are gathered into boxes of four
+  metres, and each box is one lamp in the colour of its fire.
+- Smoke, dust and blood glowed at night, because they are drawn in their own
+  colour. They are now given the light there is where they are: dark over a
+  dark street, orange over a fire.
+- A wall was given more of the sky than the ground in front of it. By day the
+  sun covers that up; by night the houses glowed over a black road. The sky's
+  light is now weighed by how much of it a surface faces.
+- Screenshots, all at 23:12:
+  [a street corner](screenshots/v2-01-street-night.png),
+  [a blast behind a lime tree](screenshots/v2-02-blast-night.png),
+  [two cars](screenshots/v2-03-cars-night.png), and
+  [the corner at `low`](screenshots/v2-04-street-night-low.png).
+- Checks: tools/test/lights.test.mjs: lanterns found in a mesh and nothing
+  else, the nearest and brightest first, a fire of 300 sparks as at most four
+  lamps, no light from smoke, all off by day.
+
+## Fixed on the way: a collapse that ran across the city
+
+- The phone suite stopped answering on this machine, on `v2` and on the state
+  before it. A watchdog that pauses the page showed it cutting walls.
+- Measured with driven frames in Rise of the Machines: after 23 seconds a
+  collapse of 146 m, a warhead's, became one of 839 m, and seven seconds later
+  one of 1,523 m, 266 and 845 tiles to cut into columns, up to 220 ms a frame
+  and 900 MB of memory. With all sixteen slots falling at once, which a row of
+  burning cars is enough for, the nearest site grew until it covered the new
+  blast, wherever that was, and took every house between them.
+- Now the site with the least left to fall is finished on the spot and gives
+  up its slot, and a site grows by overlapping blasts to at most 1.6 times
+  the widest of them. The same run stays at 146 m for its two minutes.
+- Checks: tools/test/sites.test.mjs. The phone suite passes 31 of 31 again
+  and the interface suite 48 of 48.
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

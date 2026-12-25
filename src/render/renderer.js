@@ -1,5 +1,11 @@
 // The renderer. Owns the GL state, the shadow cascades, the render queue and
 // the post chain, and nothing else.
+//
+// There are two ways from the queue to the screen. The low and medium tiers
+// light every fragment in the shader that draws it, below. The high and ultra
+// tiers write the surfaces down first and light them after, which is
+// src/render/next/pipeline.js; it asks this file for the sky, the shadows and
+// the draw calls, and does the rest itself.
 
 import {
   createProgram, UniformBlock, UBO_CAMERA, Framebuffer, createTexture,
@@ -10,38 +16,85 @@ import { BEDROCK_VS, BEDROCK_FS } from '../shaders/bedrock.js';
 import { WORLD_VS, WORLD_FS, SHADOW_VS, SHADOW_FS, MAX_COLLAPSE } from '../shaders/world.js';
 import { TREE_VS, TREE_FS, TREE_SHADOW_VS, TREE_SHADOW_FS, MAX_FIRES } from '../shaders/trees.js';
 import { FULLSCREEN_VS, BRIGHT_FS, BLUR_FS, COMPOSITE_FS } from '../shaders/post.js';
-import { sunDirection, sunColour, berlinDate } from './sun.js';
+import { sunDirection, sunColour, moonDirection, berlinDate } from './sun.js';
 import { Actors } from './actors.js';
 import { ForceField } from './field.js';
 import { Precip } from './precip.js';
+import { NextPipeline } from './next/pipeline.js';
+import { Lamps } from './lights.js';
 import { buildSurfaceMaps } from '../engine/surfaces.js';
 
 // std140 layout, see src/shaders/common.js
-const CAM_FLOATS = 116;
+const CAM_FLOATS = 124;
 const OFF = {
   viewProj: 0, view: 16, invViewProj: 32,
   camPos: 48, sunDir: 52, sunColour: 56,
   skyZenith: 60, skyHorizon: 64, fog: 68,
-  shadowMat0: 72, shadowMat1: 88, shadowSplit: 104, misc: 108, weather: 112,
+  shadowMat0: 72, shadowMat1: 88, shadowSplit: 104, misc: 108, weather: 112, next: 116, skySun: 120,
 };
 
 export const QUALITY = {
   // Trees are drawn whole out to treeDist and as their crown alone, one
   // billboard and two triangles, out to farTreeDist, so a wood past the
   // first does not turn into a lawn.
-  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, treeDist: 240, farTreeDist: 700 },
-  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, treeDist: 420, farTreeDist: 1100 },
-  high: { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, treeDist: 700, farTreeDist: 1600 },
+  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, treeDist: 240, farTreeDist: 700 },
+  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, treeDist: 420, farTreeDist: 1100 },
+  // From here on the frame goes through the second renderer. The scale is
+  // smaller because the picture is put together again out of several frames
+  // at the size of the screen.
+  high: {
+    next: true, scale: 0.7, shadows: true, shadow0: 2048, shadow1: 1536, shadowN: 1536, shadowTaps: 8, contact: 6,
+    aoSlices: 1, aoSteps: 3, aoRadius: 1.7, lamps: 32, lampSteps: 0, ssrSteps: 14, shaftSteps: 7,
+    treeDist: 700, farTreeDist: 1600,
+  },
+  ultra: {
+    next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
+    aoSlices: 2, aoSteps: 4, aoRadius: 2.2, lamps: 64, lampSteps: 8, ssrSteps: 26, shaftSteps: 14,
+    treeDist: 900, farTreeDist: 2200,
+  },
 };
 
+/** The best the first renderer can do, for a card that cannot run the second. */
+const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600 };
+
+/**
+ * The sun against the sky. On a clear day a street in the sun has five or six
+ * times the light of the same street in the shade (100,000 lux and more
+ * against some 20,000), and the first renderer gives it twice, because it has
+ * one exposure for noon and for midnight and has to fit both into it. The
+ * second one has an eye that adapts, and can have the sun as bright as it is.
+ */
+const SUN_POWER = 2.3;
+const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+const SUN_TINT = [1.0, 0.965, 0.87];
+/** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
+const MOON = [0.060, 0.078, 0.118];
+
+/** How far round you the near shadow map reaches, in metres. */
+const NEAR_REACH = 22;
+/** How deep a cascade of this radius is, from the light, in metres. */
+const cascadeDepth = (radius) => (radius * 2.4 + 260) * 2 + 599;
+
 export class Renderer {
-  constructor(gl, caps, world, tiles) {
+  /** @param {string} [quality] the tier to start in */
+  constructor(gl, caps, world, tiles, quality = 'high') {
     this.gl = gl;
     this.caps = caps;
     this.world = world;
     this.tiles = tiles;
-    this.quality = 'high';
-    this.q = QUALITY.high;
+    this.quality = quality;
+    this.q = QUALITY.medium;
+    // The second renderer, made the first time a tier asks for it: a phone
+    // that never does should not wait for its shaders.
+    this.next = null;
+    this.nextFailed = !NextPipeline.possible(caps);
+    // What the upper tiers may leave out, from the graphics page.
+    this.options = { occlusion: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true };
+    // How bright the picture is held, and how far the eye may go to hold it.
+    this.eyeKey = 0.22;
+    this.eyeRange = [0.42, 2.6];
+    this.shaftStrength = 0.8;
+    this.film = [1.28, 1.24];     // contrast and colour on top of the plain curve
     this.stats = { drawCalls: 0, triangles: 0, tiles: 0, shadowDraws: 0 };
 
     this.camBlock = new UniformBlock(gl, CAM_FLOATS, UBO_CAMERA);
@@ -73,17 +126,19 @@ export class Renderer {
       }
     }
     this.palette = pal;
-    this.progWorld.use();
-    const loc = this.progWorld.loc('uPalette');
-    if (loc) gl.uniform3fv(loc, pal);
-    this.progWorld.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0);
     this.debugMode = 0;
+    // One white pixel, for a pass that has been told to leave something out.
+    this.white = createTexture(gl, {
+      width: 1, height: 1, internalFormat: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE,
+      data: new Uint8Array([255, 255, 255, 255]), min: gl.NEAREST, mag: gl.NEAREST,
+    });
     // The surface maps, built here rather than downloaded. One array texture
     // with a mip chain, which is what lets a road keep its grain at a hundred
     // metres instead of going smooth: the card averages the chippings down
     // for us, and a fractal noise evaluated per pixel cannot.
     this.surfaces = this._buildSurfaces();
-    this.progWorld.int('uSurf', 6);
+    this.setUpWorld(this.progWorld);
+    this.litSet = { world: this.progWorld, tree: this.progTree, bedrock: this.progBedrock, actors: null };
     // The sky pass. Off, every hole in the world is black, which is how the
     // checks tell a hole from the Spree.
     this.drawSky = true;
@@ -94,6 +149,12 @@ export class Renderer {
     this.progTree.use().int('uShadow0', 4).int('uShadow1', 5);
 
     this.actors = new Actors(gl, caps);
+    // Every light that is not the sun, see src/render/lights.js. The game
+    // layer says where its lists are.
+    this.lamps = new Lamps(tiles);
+    this.airLight = new Float32Array([1, 1, 1]);
+    this.actors.lightAt = (x, y, z, out) => this.lightAt(x, y, z, out);
+    this._lampsWere = 0;
     // The dome over the memorial, see src/render/field.js.
     this.field = new ForceField(gl);
     this.precip = new Precip(gl);
@@ -130,6 +191,10 @@ export class Renderer {
     this._scarNext = 0;
 
     this.shadowFbo = [];
+    this.shadowNear = null;
+    this.nearMat = mat4.create();
+    this.nearInfo = [NEAR_REACH, 1 / 1024, 1, 1];
+    this.softInfo = [1, 1];
     this.sceneFbo = null;
     this.bloomFbo = [];
     this.width = 1; this.height = 1;
@@ -144,12 +209,17 @@ export class Renderer {
     this.dynamicEnabled = true;
     this._frameAvg = this.targetFrameMs;
     this._scaleHoldMs = 0;
+    this.frameIndex = 0;
 
     this.sunDir = new Float32Array(3);
+    // Where the light comes from that throws the shadows: the sun, or once it
+    // is down, in the upper tiers, the moon.
+    this.keyDir = new Float32Array(3);
+    this.keyAltitude = 1;
     this.sunCol = new Float32Array(3);
     this.lightView = mat4.create();
     this.lightProj = mat4.create();
-    this.lightVp = [mat4.create(), mat4.create()];
+    this.lightVp = [mat4.create(), mat4.create(), mat4.create()];
     this.biasMat = new Float32Array([
       0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1,
     ]);
@@ -173,16 +243,42 @@ export class Renderer {
     this.windYaw = 0.9;
     this.shadowsEnabled = true;
 
-    this.setQuality('high');
+    this.setQuality(quality);
+  }
+
+  /** The units and the palette every build of the city's shader needs. */
+  setUpWorld(prog) {
+    prog.use();
+    const loc = prog.loc('uPalette');
+    if (loc) this.gl.uniform3fv(loc, this.palette);
+    prog.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0).int('uSurf', 6);
+  }
+
+  /** Whether the second renderer is there, building it the first time. */
+  _nextReady() {
+    if (this.next || this.nextFailed) return !!this.next;
+    try {
+      this.next = new NextPipeline(this);
+    } catch (err) {
+      // A driver that will not take one of the shaders costs you the upper
+      // tiers and not the game.
+      this.nextFailed = true;
+      console.error('the second renderer is not available here:', err.message);
+    }
+    return !!this.next;
   }
 
   setQuality(name) {
-    const q = QUALITY[name] || QUALITY.high;
+    let q = QUALITY[name] || QUALITY.high;
+    if (q.next && !this._nextReady()) q = PLAIN_HIGH;
     this.quality = name;
     this.q = q;
     this.renderScale = q.scale;
     this.tiles.setQuality(name);
     this._buildShadowTargets();
+    // Neither way keeps its targets while the other one is drawing.
+    if (q.next) this._dropForward();
+    else if (this.next) this.next.dispose();
     if (this.width > 1) this.resize(this.cssWidth, this.cssHeight, this.dpr);
   }
 
@@ -190,11 +286,10 @@ export class Renderer {
     const gl = this.gl;
     for (const f of this.shadowFbo) f.dispose();
     this.shadowFbo = [];
-    for (const size of [this.q.shadow0, this.q.shadow1]) {
-      this.shadowFbo.push(new Framebuffer(gl, size, size, {
-        colour: false, depth: true, compareDepth: true,
-      }));
-    }
+    const map = (size) => new Framebuffer(gl, size, size, { colour: false, depth: true, compareDepth: true });
+    for (const size of [this.q.shadow0, this.q.shadow1]) this.shadowFbo.push(map(size));
+    if (this.shadowNear) this.shadowNear.dispose();
+    this.shadowNear = this.q.next ? map(this.q.shadowN) : null;
   }
 
   /**
@@ -383,28 +478,39 @@ export class Renderer {
 
   clearBlood() { this.blood.fill(0); this.bloodCount = 0; this._bloodNext = 0; }
 
-  _uploadScars() {
+  _uploadScars(prog) {
     const gl = this.gl;
-    this.progWorld.int('uScarCount', this.scarCount);
+    prog.int('uScarCount', this.scarCount);
     if (!this.scarCount) return;
-    const a = this.progWorld.loc('uScars');
-    const b = this.progWorld.loc('uScarInfo');
+    const a = prog.loc('uScars');
+    const b = prog.loc('uScarInfo');
     if (a) gl.uniform4fv(a, this.scars);
     if (b) gl.uniform4fv(b, this.scarInfo);
   }
 
   resize(cssWidth, cssHeight, dpr) {
-    const gl = this.gl;
     this.cssWidth = cssWidth;
     this.cssHeight = cssHeight;
     this.dpr = dpr;
     const scale = this.renderScale * (this.dynamicEnabled ? this.dynamicScale : 1);
-    const w = Math.max(2, Math.round(cssWidth * dpr * scale));
-    const h = Math.max(2, Math.round(cssHeight * dpr * scale));
-    if (w === this.width && h === this.height) return;
-    this.width = w; this.height = h;
+    this.width = Math.max(2, Math.round(cssWidth * dpr * scale));
+    this.height = Math.max(2, Math.round(cssHeight * dpr * scale));
+  }
+
+  _dropForward() {
     if (this.sceneFbo) this.sceneFbo.dispose();
+    this.sceneFbo = null;
     for (const f of this.bloomFbo) f.dispose();
+    this.bloomFbo = [];
+  }
+
+  /** The first renderer's targets, at the size they have to be this frame. */
+  _fitForward() {
+    const gl = this.gl;
+    const w = this.width, h = this.height;
+    if (this.sceneFbo && this.sceneFbo.width === w && this.sceneFbo.height === h
+      && this.bloomFbo.length === (this.q.bloom ? 2 : 0)) return;
+    this._dropForward();
     const halfFloat = this.caps.colourBufferHalfFloat || this.caps.colourBufferFloat;
     this.sceneFbo = new Framebuffer(gl, w, h, {
       internalFormat: halfFloat ? gl.RGBA16F : gl.RGBA8,
@@ -499,6 +605,31 @@ export class Renderer {
       fogDensity = Math.max(this.fogDensity, W.extinction || 0);
     }
 
+    this.keyDir.set(this.sunDir);
+    this.keyAltitude = altitude;
+    let moon = 0;
+    if (this.q.next && this.next && !this.debugMode) {
+      // The first renderer leaves a little of the sun on all night. Here that
+      // would come up through the ground, so it goes out with the sunset.
+      const up = clamp((altitude + 0.03) / 0.05, 0, 1);
+      for (let i = 0; i < 3; i++) this.sunCol[i] *= SUN_POWER * SUN_TINT[i] * up;
+      if (altitude < -0.05 && this.armageddon < 1) {
+        moon = clamp((-0.05 - altitude) / 0.07, 0, 1) * (1 - this.armageddon);
+        this.keyAltitude = moonDirection(this.sunDir, this.keyDir);
+        const through = 1 - (W ? Math.min(1, W.cloud) : 0) * 0.92;
+        for (let i = 0; i < 3; i++) this.sunCol[i] = MOON[i] * moon * through + this.sunCol[i] * (this.armageddon > 0 ? 1 : 0);
+      }
+    }
+
+    // What smoke stands in, for lightAt: greyer than the sky itself, since
+    // it is lit from every side of it at once.
+    const lz = lum3(zen), lh = lum3(hor), ls = lum3(this.sunCol);
+    for (let i = 0; i < 3; i++) {
+      const sky = (zen[i] + hor[i]) * 0.2 + (lz + lh) * 0.3;
+      const sun = this.sunCol[i] * 0.6 + ls * 0.4;
+      this.airLight[i] = 0.72 * sky / 0.435 + 0.28 * sun / 1.19;
+    }
+
     const c = this.cam;
     c.set(camera.viewProj, OFF.viewProj);
     c.set(camera.view, OFF.view);
@@ -507,14 +638,18 @@ export class Renderer {
     c[OFF.camPos + 1] = camera.position[1];
     c[OFF.camPos + 2] = camera.position[2];
     c[OFF.camPos + 3] = time;
-    c[OFF.sunDir] = this.sunDir[0];
-    c[OFF.sunDir + 1] = this.sunDir[1];
-    c[OFF.sunDir + 2] = this.sunDir[2];
-    c[OFF.sunDir + 3] = altitude;
+    c[OFF.sunDir] = this.keyDir[0];
+    c[OFF.sunDir + 1] = this.keyDir[1];
+    c[OFF.sunDir + 2] = this.keyDir[2];
+    c[OFF.sunDir + 3] = this.keyAltitude;
+    c[OFF.skySun] = this.sunDir[0];
+    c[OFF.skySun + 1] = this.sunDir[1];
+    c[OFF.skySun + 2] = this.sunDir[2];
+    c[OFF.skySun + 3] = moon;
     c[OFF.sunColour] = this.sunCol[0];
     c[OFF.sunColour + 1] = this.sunCol[1];
     c[OFF.sunColour + 2] = this.sunCol[2];
-    c[OFF.sunColour + 3] = this.shadowsEnabled && this.q.shadows ? clamp(altitude * 6, 0, 1) * shadowShare : 0;
+    c[OFF.sunColour + 3] = this.shadowsEnabled && this.q.shadows ? clamp(this.keyAltitude * 6, 0, 1) * shadowShare : 0;
     c[OFF.skyZenith] = zen[0]; c[OFF.skyZenith + 1] = zen[1]; c[OFF.skyZenith + 2] = zen[2];
     c[OFF.skyZenith + 3] = night;
     c[OFF.skyHorizon] = hor[0]; c[OFF.skyHorizon + 1] = hor[1]; c[OFF.skyHorizon + 2] = hor[2];
@@ -535,9 +670,46 @@ export class Renderer {
     c[OFF.weather + 1] = W ? W.wet : 0;
     c[OFF.weather + 2] = W ? W.flash : 0;
     c[OFF.weather + 3] = W ? W.cover : 0;
+    c[OFF.next] = W ? W.rain || 0 : 0;
+    c[OFF.next + 1] = W ? W.wind || 0 : 0;
+    c[OFF.next + 2] = 0;
+    c[OFF.next + 3] = this.frameIndex % 4096;
     this.night = night;
+    this.dusk = dusk;
     this.sunAltitude = altitude;
   }
+
+  /**
+   * The light at a point in the air, for smoke and dust and blood: the sky
+   * and the sun, where one stands for a clear noon as the first renderer has
+   * it, and the lamps on top.
+   */
+  lightAt(x, y, z, out) {
+    out[0] = this.airLight[0]; out[1] = this.airLight[1]; out[2] = this.airLight[2];
+    return this.lamps.onSmoke(x, y, z, out);
+  }
+
+  /** What the lamps need to know of the sky: how dark it is and what is in the air. */
+  lampSky() {
+    const c = this.cam;
+    return { night: this.night, level: c[OFF.misc + 1], fog: this.fogNow, rain: c[OFF.next] };
+  }
+
+  /** The nearest lamps, handed to every shader of the first renderer. */
+  _giveLamps(camera) {
+    const L = this.lamps;
+    const near = L.gather(camera, this.debugMode ? 0 : this.q.lamps || 0, this.lampSky()).toNear();
+    // None now and none last frame: every program still has its nought.
+    if (!near.count && !this._lampsWere) return;
+    this._lampsWere = near.count;
+    const A = this.actors;
+    for (const p of [this.progWorld, this.progTree, A.progDrone, A.progSoldier, A.progMech, A.progPickup, A.progGib]) {
+      L.give(this.gl, p.use());
+    }
+  }
+
+  /** Which way the camera looks from here on in the frame. */
+  setCamera(viewProj) { this.cam.set(viewProj, OFF.viewProj); }
 
   /** Fit an orthographic light frustum around a slice of the view. */
   _fitCascade(camera, near, far, size, out) {
@@ -548,7 +720,7 @@ export class Renderer {
     const cy = camera.position[1];
     const radius = (far - near) * 0.62 + 12;
 
-    const lx = this.sunDir[0], ly = Math.max(0.12, this.sunDir[1]), lz = this.sunDir[2];
+    const lx = this.keyDir[0], ly = Math.max(0.12, this.keyDir[1]), lz = this.keyDir[2];
     const dist = radius * 2.4 + 260;
     const eye = [cx + lx * dist, cy + ly * dist, cz + lz * dist];
     const up = Math.abs(ly) > 0.98 ? [0, 0, 1] : [0, 1, 0];
@@ -568,31 +740,39 @@ export class Renderer {
 
   renderShadows(camera) {
     const gl = this.gl;
-    if (!this.q.shadows || !this.shadowsEnabled || this.sunAltitude < 0.02) {
+    const maps = this.shadowNear ? [...this.shadowFbo, this.shadowNear] : this.shadowFbo;
+    if (!this.q.shadows || !this.shadowsEnabled || this.keyAltitude < 0.02) {
       // Still clear so the sampler reads as fully lit.
-      for (const f of this.shadowFbo) {
+      for (const f of maps) {
         f.bind();
         gl.clearDepth(1);
         gl.clear(gl.DEPTH_BUFFER_BIT);
       }
       for (let i = 0; i < 2; i++) mat4.identity(this.shadowMat[i]);
+      mat4.identity(this.nearMat);
       return;
     }
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.colorMask(false, false, false, false);
     gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(1.6, 3.0);
+    // The second renderer moves the point it asks about off the surface by
+    // what a texel covers, so the map itself needs pushing back far less, and
+    // a shadow starts where the thing that throws it stands.
+    if (this.q.next) gl.polygonOffset(1.1, 2.0);
+    else gl.polygonOffset(1.6, 3.0);
     gl.disable(gl.CULL_FACE);
 
-    const ranges = [[0, this.shadowSplits[0]], [this.shadowSplits[0] * 0.75, this.shadowSplits[1]]];
+    const ranges = [[0, this.shadowSplits[0]], [this.shadowSplits[0] * 0.75, this.shadowSplits[1]], [0, NEAR_REACH]];
     let draws = 0;
-    for (let i = 0; i < 2; i++) {
-      const size = i === 0 ? this.q.shadow0 : this.q.shadow1;
+    for (let i = 0; i < maps.length; i++) {
+      const size = maps[i].width;
       const radius = this._fitCascade(camera, ranges[i][0], ranges[i][1], size, this.lightVp[i]);
-      mat4.multiply(this.shadowMat[i], this.biasMat, this.lightVp[i]);
+      mat4.multiply(i === 2 ? this.nearMat : this.shadowMat[i], this.biasMat, this.lightVp[i]);
+      if (i === 0) this.softInfo = [radius * 2, cascadeDepth(radius)];
+      if (i === 2) this.nearInfo = [NEAR_REACH, 1 / size, radius * 2, cascadeDepth(radius)];
 
-      const f = this.shadowFbo[i];
+      const f = maps[i];
       f.bind();
       gl.clearDepth(1);
       gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -600,7 +780,17 @@ export class Renderer {
       const cx = camera.position[0] + camera.forward[0] * (ranges[i][0] + ranges[i][1]) * 0.5;
       const cz = camera.position[2] + camera.forward[2] * (ranges[i][0] + ranges[i][1]) * 0.5;
       const pad = radius + 240;
-      const list = this.tiles.collectBox(cx - pad, cz - pad, cx + pad, cz + pad, this._boxTiles);
+      let x0 = cx - pad, x1 = cx + pad, z0 = cz - pad, z1 = cz + pad;
+      if (this.q.next) {
+        // Only what stands between the patch and the sun can throw a shadow
+        // on it: the patch itself, drawn out towards the light as far as a
+        // hundred metre roof reaches at this height of the sun.
+        const lean = Math.min(620, 100 / Math.max(0.12, this.keyDir[1]));
+        const ex = this.keyDir[0] * lean, ez = this.keyDir[2] * lean;
+        x0 = cx - radius + Math.min(0, ex); x1 = cx + radius + Math.max(0, ex);
+        z0 = cz - radius + Math.min(0, ez); z1 = cz + radius + Math.max(0, ez);
+      }
+      const list = this.tiles.collectBox(x0, z0, x1, z1, this._boxTiles);
 
       this.progShadow.use().mat4('uLightViewProj', this.lightVp[i]);
       this._uploadCollapses(this.progShadow);
@@ -612,19 +802,22 @@ export class Renderer {
         draws++;
       }
 
-      if (i === 0 && this.drawActors) {
+      if (i !== 1 && this.drawActors) {
         draws += this.actors.drawDroneShadows(this.lightVp[i]);
         draws += this.actors.drawSoldierShadows(this.lightVp[i]);
         draws += this.actors.drawMechShadows(this.lightVp[i]);
         draws += this.actors.drawCampShadows(this.lightVp[i]);
+        // And everything the first renderer lets off: the cars, the aircraft,
+        // what is lying about and what is in the air.
+        if (this.q.next) draws += this.actors.drawOtherShadows(this.lightVp[i]);
       }
 
-      if (i === 0) {
+      if (i !== 1) {
         this.progTreeShadow.use().mat4('uLightViewProj', this.lightVp[i]);
         this._uploadFires(this.progTreeShadow);
         for (const tile of this.tiles.resident.values()) {
           if (!tile.treeVao) continue;
-          if (tile.maxX < cx - pad || tile.minX > cx + pad || tile.maxZ < cz - pad || tile.minZ > cz + pad) continue;
+          if (tile.maxX < x0 || tile.minX > x1 || tile.maxZ < z0 || tile.minZ > z1) continue;
           gl.bindVertexArray(tile.treeVao);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, tile.treeCount);
           draws++;
@@ -678,12 +871,41 @@ export class Renderer {
     return { texture: tex, millis: built.millis, bytes: built.data.length, aniso: !!aniso };
   }
 
+  /** The frame as the low and medium tiers draw it: lit as it goes. */
   renderScene(camera, visible) {
     const gl = this.gl;
+    this._fitForward();
     this.sceneFbo.bind();
     gl.clearColor(0, 0, 0, 1);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    this._giveLamps(camera);
+    this.drawOpaque(camera, visible, this.litSet);
+
+    // Sky last, depth equal to the far plane, so it only fills what is left.
+    // Which is also what makes it worth being able to switch off: with no sky
+    // drawn, whatever is left is the cleared frame, and a hole in the city
+    // reads as black rather than as a nice day. The checks look for holes in
+    // the ground that way, because against a blue sky a hole and the river
+    // are the same handful of blue pixels.
+    if (this.drawSky) {
+      gl.depthFunc(gl.LEQUAL);
+      this.progSky.use();
+      gl.bindVertexArray(this.emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.stats.drawCalls++;
+    }
+    this.drawOver();
+    this.drawHand();
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * Everything solid, with whichever build of the shaders is handed over.
+   * @param {{world, tree, bedrock}} set the programs
+   */
+  drawOpaque(camera, visible, set) {
+    const gl = this.gl;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE);
@@ -705,7 +927,7 @@ export class Renderer {
     // hole, which is the entire point.
     if (this.bedrock) {
       const b = this.bedrock;
-      this.progBedrock.use()
+      set.bedrock.use()
         .vec4('uBedBox', b.minX, b.minZ, b.maxX, b.maxZ)
         .float('uBedY', b.y);
       gl.disable(gl.CULL_FACE);
@@ -715,18 +937,18 @@ export class Renderer {
       draws++;
     }
 
-    this.progWorld.use();
-    this.progWorld.int('uDebugMode', this.debugMode);
-    this._uploadScars();
-    this.progWorld.int('uBloodCount', this.bloodCount);
+    const prog = set.world.use();
+    prog.int('uDebugMode', this.debugMode);
+    this._uploadScars(prog);
+    prog.int('uBloodCount', this.bloodCount);
     if (this.bloodCount) {
-      const bl = this.progWorld.loc('uBlood');
+      const bl = prog.loc('uBlood');
       if (bl) this.gl.uniform4fv(bl, this.blood);
     }
-    this._uploadCollapses(this.progWorld);
+    this._uploadCollapses(prog);
     for (const tile of visible) {
       if (!tile.vao) continue;
-      this.progWorld.vec3('uTileOrigin', tile.ox, 0, tile.oz);
+      prog.vec3('uTileOrigin', tile.ox, 0, tile.oz);
       gl.bindVertexArray(tile.vao);
       gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
       draws++;
@@ -745,24 +967,24 @@ export class Renderer {
     // tiles of geometry rather than the whole street.
     if (this.scarredTiles && this.scarredTiles.size) {
       gl.cullFace(gl.FRONT);
-      this.progWorld.use();
-      this.progWorld.float('uInside', 1);
+      prog.use();
+      prog.float('uInside', 1);
       for (const tile of visible) {
         if (!tile.vao || !this.scarredTiles.has(tile.index)) continue;
-        this.progWorld.vec3('uTileOrigin', tile.ox, 0, tile.oz);
+        prog.vec3('uTileOrigin', tile.ox, 0, tile.oz);
         gl.bindVertexArray(tile.vao);
         gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
         draws++;
         tris += tile.tris;
       }
-      this.progWorld.float('uInside', 0);
+      prog.float('uInside', 0);
       gl.cullFace(gl.BACK);
     }
 
     // Trees. Two sided, so culling off.
     gl.disable(gl.CULL_FACE);
-    this.progTree.use();
-    this._uploadFires(this.progTree);
+    set.tree.use();
+    this._uploadFires(set.tree);
     const td = this.q.treeDist;
     const far = this.q.farTreeDist || td;
     for (const tile of visible) {
@@ -821,43 +1043,42 @@ export class Renderer {
       }
     }
 
-    // Sky last, depth equal to the far plane, so it only fills what is left.
-    // Which is also what makes it worth being able to switch off: with no sky
-    // drawn, whatever is left is the cleared frame, and a hole in the city
-    // reads as black rather than as a nice day. The checks look for holes in
-    // the ground that way, because against a blue sky a hole and the river
-    // are the same handful of blue pixels.
-    if (this.drawSky) {
-      gl.depthFunc(gl.LEQUAL);
-      this.progSky.use();
-      gl.bindVertexArray(this.emptyVao);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      draws++;
-    }
-
-    // Rain or snow, after the sky so it falls in front of it.
-    if (this.drawSky && this.weather) draws += this.precip.draw(this.weather, this.windYaw);
-
-    // The force field before the sparks, so a blast going off on it is drawn
-    // over it rather than under.
-    draws += this.field.draw(this._fieldTime || 0);
-    if (this.drawActors) {
-      gl.disable(gl.CULL_FACE);
-      draws += this.actors.drawSparks();
-      gl.enable(gl.CULL_FACE);
-    }
-
-    // The weapon in your hands, in its own projection on a cleared depth buffer.
-    if (this.viewmodel) {
-      draws += this.actors.drawViewmodel(
-        this.width / Math.max(1, this.height), this.viewmodel, this.viewmodel.muzzle);
-      tris += ((this.actors.weapons[this.viewmodel.weapon] || this.actors.weapons.m16).count) / 3;
-    }
-
     gl.bindVertexArray(null);
     this.stats.drawCalls = draws;
     this.stats.triangles = tris;
     this.stats.tiles = visible.length;
+  }
+
+  /**
+   * Everything see through, over the finished city.
+   * @param {Function} [soft] hands a program the depth to look up, in the
+   *   tiers where there is no depth buffer to test against
+   */
+  drawOver(soft = null) {
+    const gl = this.gl;
+    let draws = 0;
+    // Rain or snow, after the sky so it falls in front of it.
+    if (this.drawSky && this.weather) draws += this.precip.draw(this.weather, this.windYaw, soft);
+    // The force field before the sparks, so a blast going off on it is drawn
+    // over it rather than under.
+    draws += this.field.draw(this._fieldTime || 0, 1 / 60, soft);
+    if (this.drawActors) {
+      gl.disable(gl.CULL_FACE);
+      draws += this.actors.drawSparks(soft);
+      gl.enable(gl.CULL_FACE);
+    }
+    this.stats.drawCalls += draws;
+  }
+
+  /**
+   * The weapon in your hands, in its own projection: on a cleared depth
+   * buffer, or in the nearest share of the one there is.
+   */
+  drawHand(near = 0) {
+    if (!this.viewmodel) return;
+    this.stats.drawCalls += this.actors.drawViewmodel(
+      this.width / Math.max(1, this.height), this.viewmodel, this.viewmodel.muzzle, near);
+    this.stats.triangles += ((this.actors.weapons[this.viewmodel.weapon] || this.actors.weapons.m16).count) / 3;
   }
 
   post(targetWidth, targetHeight) {
@@ -913,7 +1134,14 @@ export class Renderer {
 
   render(camera, time, targetWidth, targetHeight) {
     this._fieldTime = time;
+    this.frameIndex++;
     this.updateSky(camera, time);
+    // The debug views are the first renderer's: they show a shader's own
+    // numbers, and there is nothing to light.
+    if (this.q.next && this.next && !this.debugMode) {
+      this.next.render(camera, time, targetWidth, targetHeight);
+      return;
+    }
     this.camBlock.upload();
     this.renderShadows(camera);
     this.camBlock.upload();

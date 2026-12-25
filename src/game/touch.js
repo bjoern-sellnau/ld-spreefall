@@ -223,7 +223,7 @@ export const DRAWER = [
     { label: 'help', key: 'KeyH' }, { label: 'full screen', act: 'fullscreen' },
   ] },
   { group: 'settings', items: [
-    { label: 'low', key: 'F1' }, { label: 'medium', key: 'F2' }, { label: 'high', key: 'F3' },
+    { label: 'low', key: 'F1' }, { label: 'medium', key: 'F2' }, { label: 'high', key: 'F3' }, { label: 'ultra', key: 'F8' },
     { label: 'easy', key: 'F5' }, { label: 'normal', key: 'F6' }, { label: 'hard', key: 'F7' },
     { label: 'debug', key: 'F4' },
   ] },

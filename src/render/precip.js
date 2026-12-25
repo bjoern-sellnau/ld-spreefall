@@ -17,6 +17,7 @@
 
 import { createProgram } from '../engine/gl.js';
 import { VERSION, CAMERA_BLOCK } from '../shaders/common.js';
+import { SOFT_DEPTH, toNext } from '../shaders/gbuffer.js';
 
 export const PRECIP = {
   count: 9000,
@@ -87,6 +88,7 @@ uniform float uEmber;    // 1: embers, glowing on their own
 in vec2 vUv;
 in float vFade;
 layout(location = 0) out vec4 fragColour;
+${SOFT_DEPTH}
 void main() {
   vec2 c = vUv - 0.5;
   float a;
@@ -100,6 +102,9 @@ void main() {
   if (uSnow > 0.5) col = vec3(0.92, 0.94, 0.98) * (0.35 + lum * 2.4) + vec3(1.0) * uWeather.z;
   col = mix(col, uTint.rgb * (0.4 + lum * 2.0), uTint.a);
   if (uEmber > 0.5) col = vec3(3.2, 1.2, 0.25) * (0.6 + 0.4 * fract(vUv.x * 7.0 + vFade * 13.0));
+#ifdef NEXT
+  a *= inFront(0.08);
+#endif
   fragColour = vec4(col, a * vFade * uAlpha);
 }
 `;
@@ -108,6 +113,7 @@ export class Precip {
   constructor(gl) {
     this.gl = gl;
     this.prog = createProgram(gl, VS, FS, 'precip');
+    this.progNext = null;
     const seeds = new Float32Array(PRECIP.count * 4);
     // A fixed scatter, the same every time: what changes is how many show.
     let s = 1234567;
@@ -129,8 +135,9 @@ export class Precip {
    * @param {{rain:number, snow:number, wind:number, dry?:number[]}} weather amounts now,
    *   and where under a roof nothing falls: x, z, how far round, how high
    * @param {number} windYaw which way the wind blows, radians
+   * @param {Function} [soft] as for the field, see src/render/field.js
    */
-  draw(weather, windYaw = 0) {
+  draw(weather, windYaw = 0, soft = null) {
     this.drawn = 0;
     if (!weather) return 0;
     // Embers out of a firestorm fall like snow and glow like nothing else.
@@ -143,7 +150,11 @@ export class Precip {
     const wind = (snow ? 2.5 : 4) * weather.wind;
     const tint = weather.precipTint || [0, 0, 0, 0];
     const dry = weather.dry || [0, 0, 0, 0];
-    this.prog.use()
+    if (soft && !this.progNext) this.progNext = createProgram(gl, VS, toNext(FS), 'precip.next');
+    const prog = soft ? this.progNext : this.prog;
+    prog.use();
+    if (soft) soft(prog);
+    prog
       .vec3('uBox', PRECIP.box[0], PRECIP.box[1], PRECIP.box[2])
       .vec2('uSpeed', ...(snow ? PRECIP.snowSpeed : PRECIP.rainSpeed))
       .vec3('uWind', Math.sin(windYaw) * wind, 0, Math.cos(windYaw) * wind)

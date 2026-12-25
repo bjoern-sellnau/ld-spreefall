@@ -19,6 +19,8 @@ layout(std140) uniform Camera {
   vec4 uShadowSplit;     // x split0, y split1, z texel0, w texel1
   vec4 uMisc;            // x exposure, y night window mix, z quality, w wind
   vec4 uWeather;         // x cloud cover, y wet street, z lightning flash, w snow lying
+  vec4 uNext;            // x rain falling, y wind, z cloud shadow share, w frame number
+  vec4 uSkySun;          // xyz to the sun itself, wherever the light comes from, w how far the moon is out
 };
 `;
 
@@ -177,6 +179,34 @@ float shadowFactor(vec3 worldPos, float ndl, float viewDist) {
   }
   return mix(1.0, s, uSunColour.w);
 }
+`;
+
+// The few nearest lights that are not the sun, for the tiers that light each
+// fragment as they draw it. src/render/lights.js fills them in, places in
+// metres from the eye; most of the time there are none and this costs one
+// comparison.
+export const LAMPS = `
+#ifndef GBUFFER
+uniform int uLampCount;
+uniform vec4 uLampAt[8];       // where, and how far it reaches
+uniform vec4 uLampColour[8];   // what falls on a wall a metre away
+uniform vec4 uLampAim[8];      // which way a beam points and the cosine of its edge, or -2
+vec3 lampLight(vec3 rel, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < uLampCount; i++) {
+    vec3 to = uLampAt[i].xyz - rel;
+    float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w;
+    if (d2 > r2) continue;
+    vec3 L = to * inversesqrt(max(d2, 1e-4));
+    float f = 1.0 - d2 * d2 / (r2 * r2);
+    float p = f * f / (d2 + 0.30) * max(dot(n, L), 0.0);
+    vec4 aim = uLampAim[i];
+    if (aim.w > -1.5) p *= smoothstep(aim.w, mix(aim.w, 1.0, 0.45), dot(-L, aim.xyz));
+    sum += uLampColour[i].rgb * p;
+  }
+  return sum;
+}
+#endif
 `;
 
 export const FULLSCREEN_VS = `${VERSION}

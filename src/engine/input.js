@@ -47,7 +47,7 @@ export class Input {
       this.keys.add(e.code);
       if (this.onKeyPress) this.onKeyPress(e.code, e);
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab',
-        'F1', 'F2', 'F3'].includes(e.code)) e.preventDefault();
+        'F1', 'F2', 'F3', 'F8'].includes(e.code)) e.preventDefault();
       if (e.code === 'Space') { this.jumpQueued = true; this.jumpHeld = true; }
     });
     doc.addEventListener('keyup', (e) => {
