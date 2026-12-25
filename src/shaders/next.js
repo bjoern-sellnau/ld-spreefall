@@ -73,40 +73,66 @@ vec2 envShare(float rough, float nv) {
 // before it, which by day the sun covers up and by night nothing does: the
 // houses glowed over a black road.
 const AMBIENT = `
-vec3 skyLight(vec3 n) {
+vec3 skyLight(vec3 n, float near) {
   float up = n.y * 0.5 + 0.5;
   vec3 dome = mix(uSkyHorizon.rgb, uSkyZenith.rgb, 0.42 + 0.36 * up);
-  dome = mix(dome, vec3(lum(dome)), 0.52);
+  dome = mix(dome, vec3(lum(dome)), 0.60);
   vec3 above = mix(uSkyHorizon.rgb, uSkyZenith.rgb, 0.78);
   vec3 street = vec3(0.200, 0.186, 0.164) * (uSunColour.rgb * max(uSunDir.y, 0.0) * 0.75 + vec3(lum(above)));
-  return dome * up * 1.12 + street * (1.0 - up);
+  return dome * up * 1.12 + street * (1.0 - up) * near;
 }
+vec3 skyLight(vec3 n) { return skyLight(n, 1.0); }
 `;
 
 // ---------------------------------------------------------------------------
-// How much of the sky a point can see, from the depth buffer alone.
+// How much of the sky a point can see, from the depth buffer alone, and what
+// it gets instead from whatever is in the way.
 //
 // Horizons along a slice of the screen and the cosine weighted integral
 // between them in closed form, which is what "ground truth" stands for in the
-// name of the method. Half the size, a slice or two a pixel.
+// name of the method. The same integral says how much of what a point looks
+// at each thing on the way to the horizon takes up. So the light it had in
+// the last frame, by that share, is the light that comes back off it: a lit
+// shop window on the pavement in front of it, a fire on the walls of a yard,
+// red brick on the snow. The last frame had it from the one before, so it
+// goes on bouncing. Half the size, a slice or two a pixel.
 
 export const AO_FS = `${HEAD}
 ${DEPTH}
 ${DITHER}
 ${GBUFFER_IN}
 uniform sampler2D uG1;
+uniform sampler2D uPast;   // the picture a frame ago
+uniform mat4 uRelNow;
+uniform mat4 uRelPast;
+uniform vec3 uMoved;
 uniform vec4 uAoShape;     // x radius in metres, y slices, z steps, w strength
+uniform vec2 uBounce;      // x how far off light is looked for, y how much of it
 uniform vec2 uFull;        // the size of the depth buffer
-layout(location = 0) out vec4 outAo;
+layout(location = 0) out vec4 outAo;   // rgb the light that comes back, a the sky seen
 
 vec3 viewPos(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * uLens.xy * z, z); }
+
+// The part of the integral between straight ahead and h.
+float arc(float h, float n, float sn, float cn) { return 0.25 * (cn + 2.0 * h * sn - cos(2.0 * h - n)); }
+
+// What a point of the picture sends this way.
+vec3 sent(vec2 uv, vec2 shift, vec3 dir) {
+  vec2 q = uv + shift;
+  if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec3(0.0);
+  vec4 g = textureLod(uG1, uv, 0.0);
+  vec3 m = mat3(uView) * octDecode(g.xy);
+  m.z = -m.z;
+  float faces = kindOf(g) == 2 ? 0.6 : smoothstep(-0.02, 0.22, -dot(m, dir));
+  return min(textureLod(uPast, q, 0.0).rgb, vec3(14.0)) * faces;
+}
 
 void main() {
   ivec2 px = min(ivec2(gl_FragCoord.xy) * 2 + 1, ivec2(uFull) - 1);
   vec2 uv = (vec2(px) + 0.5) / uFull;
   float d = texelFetch(uDepth, px, 0).r;
   vec4 g = texelFetch(uG1, px, 0);
-  if (d >= 1.0 || g.a > 0.9) { outAo = vec4(1.0, 1.0, 0.0, 1.0); return; }
+  if (d >= 1.0 || g.a > 0.9) { outAo = vec4(0.0, 0.0, 0.0, 1.0); return; }
   float z = linearZ(d);
   vec3 P = viewPos(uv, z * 0.9995);
   vec3 V = normalize(-P);
@@ -117,10 +143,21 @@ void main() {
   // Near enough to fill half the screen, the radius is held; far off, where
   // it would be a pixel, there is nothing to look for.
   float reach = uAoShape.x * (0.6 + 0.4 * smoothstep(2.0, 30.0, z));
-  float across = reach / (uLens.y * z) * 0.5 * uFull.y;
-  float fade = smoothstep(1.5, 5.0, across);
-  if (fade <= 0.0) { outAo = vec4(1.0, 1.0, 0.0, 1.0); return; }
-  across = min(across, uFull.y * 0.22);
+  bool bounce = uBounce.x > 0.0;
+  float wide = max(reach, uBounce.x);
+  float across = wide / (uLens.y * z) * 0.5 * uFull.y;
+  float fade = smoothstep(1.5, 5.0, reach / (uLens.y * z) * 0.5 * uFull.y);
+  float fadeB = smoothstep(2.0, 7.0, across);
+  if (fade <= 0.0 && fadeB <= 0.0) { outAo = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  across = min(across, uFull.y * (bounce ? 0.42 : 0.22));
+  // Where this place was in the last picture, against where it is now.
+  vec2 shift = vec2(0.0);
+  if (bounce) {
+    vec3 rel = placeAt(uv, d);
+    vec4 a = uRelNow * vec4(rel, 1.0), b = uRelPast * vec4(rel + uMoved, 1.0);
+    if (b.w > 0.01) shift = (b.xy / b.w - a.xy / a.w) * 0.5;
+  }
+  vec3 back = vec3(0.0);
 
   float turn = dither(gl_FragCoord.xy, 0.0);
   float start = dither(gl_FragCoord.xy, 3.0);
@@ -138,6 +175,12 @@ void main() {
     float n = (dot(ortho, pn) >= 0.0 ? 1.0 : -1.0) * acos(cosN);
     float low0 = cos(n + PI * 0.5), low1 = cos(n - PI * 0.5);
     float h0c = low0, h1c = low1;
+    float sn = sin(n);
+    // The horizons of the light, which look further, and how much of the
+    // integral lies inside them so far.
+    float b0c = low0, b1c = low1;
+    float in0 = arc(acos(clamp(low0, -1.0, 1.0)), n, sn, cosN);
+    float in1 = arc(-acos(clamp(low1, -1.0, 1.0)), n, sn, cosN);
     for (int i = 0; i < steps; i++) {
       float t = (float(i) + start) / float(steps);
       vec2 off = along * (t * t * across + 1.4) / uFull;
@@ -149,17 +192,62 @@ void main() {
       // in front of a square throws a shadow on the far side of it.
       float wa = clamp(1.6 - 1.6 * la / reach, 0.0, 1.0);
       float wb = clamp(1.6 - 1.6 * lb / reach, 0.0, 1.0);
-      h0c = max(h0c, mix(low0, dot(da / max(la, 1e-4), V), wa));
-      h1c = max(h1c, mix(low1, dot(db / max(lb, 1e-4), V), wb));
+      float ca = dot(da, V) / max(la, 1e-4), cb = dot(db, V) / max(lb, 1e-4);
+      h0c = max(h0c, mix(low0, ca, wa));
+      h1c = max(h1c, mix(low1, cb, wb));
+      if (bounce) {
+        float ga = mix(low0, ca, clamp(3.0 - 3.0 * la / wide, 0.0, 1.0));
+        float gb = mix(low1, cb, clamp(3.0 - 3.0 * lb / wide, 0.0, 1.0));
+        if (ga > b0c) {
+          float at = arc(acos(clamp(ga, -1.0, 1.0)), n, sn, cosN);
+          back += max(in0 - at, 0.0) * pl * sent(a, shift, da / max(la, 1e-4));
+          b0c = ga; in0 = at;
+        }
+        if (gb > b1c) {
+          float at = arc(-acos(clamp(gb, -1.0, 1.0)), n, sn, cosN);
+          back += max(in1 - at, 0.0) * pl * sent(b, shift, db / max(lb, 1e-4));
+          b1c = gb; in1 = at;
+        }
+      }
     }
-    float h0 = -acos(clamp(h1c, -1.0, 1.0));
-    float h1 = acos(clamp(h0c, -1.0, 1.0));
-    float sn = sin(n);
-    seen += pl * 0.25 * (2.0 * cosN + 2.0 * (h0 + h1) * sn - cos(2.0 * h0 - n) - cos(2.0 * h1 - n));
+    seen += pl * (arc(-acos(clamp(h1c, -1.0, 1.0)), n, sn, cosN) + arc(acos(clamp(h0c, -1.0, 1.0)), n, sn, cosN));
   }
   seen = clamp(seen / float(slices), 0.02, 1.0);
   seen = mix(1.0, pow(seen, uAoShape.w), fade);
-  outAo = vec4(seen, 1.0, 0.0, 1.0);
+  outAo = vec4(back / float(slices) * uBounce.y * fadeB, seen);
+}
+`;
+
+// And a second time over, further apart, for the light: it comes from further
+// off than the shade does and is the noisier for it, and it changes slowly.
+export const BOUNCE_BLUR_FS = `${HEAD}
+${DEPTH}
+${GBUFFER_IN}
+uniform sampler2D uSource;
+uniform sampler2D uG1;
+uniform vec2 uFull;
+layout(location = 0) out vec4 outAo;
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  ivec2 last = textureSize(uSource, 0) - 1, end = ivec2(uFull) - 1;
+  ivec2 at = min(px * 2 + 1, end);
+  float z = linearZ(texelFetch(uDepth, at, 0).r);
+  vec3 n = octDecode(texelFetch(uG1, at, 0).xy);
+  vec4 mid = texelFetch(uSource, px, 0);
+  vec3 sum = mid.rgb;
+  float all = 1.0;
+  for (int i = 0; i < 12; i++) {
+    // Two rings, turned against each other.
+    float a = float(i) * 1.0471976 + (i < 6 ? 0.0 : 0.5236);
+    ivec2 q = clamp(px + ivec2(round(vec2(cos(a), sin(a)) * (i < 6 ? 4.0 : 8.0))), ivec2(0), last);
+    ivec2 qf = min(q * 2 + 1, end);
+    float zq = linearZ(texelFetch(uDepth, qf, 0).r);
+    float w = exp(-abs(zq - z) * 9.0 / (z * 0.6 + 1.0));
+    w *= pow(max(dot(n, octDecode(texelFetch(uG1, qf, 0).xy)), 0.0), 6.0) * (i < 6 ? 0.8 : 0.45);
+    sum += texelFetch(uSource, q, 0).rgb * w;
+    all += w;
+  }
+  outAo = vec4(sum / all, mid.a);
 }
 `;
 
@@ -298,7 +386,28 @@ uniform sampler2D uAo;
 uniform vec4 uContact;     // x steps, y metres
 uniform vec2 uFull;
 uniform float uDrawSky;
+uniform float uHaveAo;
 layout(location = 0) out vec4 outColour;
+
+// The half size answers for this pixel, from those of the four round it that
+// lie as far off as it does.
+vec4 around(float z) {
+  vec2 at = (gl_FragCoord.xy - 1.5) * 0.5;
+  ivec2 base = ivec2(floor(at)), last = textureSize(uAo, 0) - 1, end = ivec2(uFull) - 1;
+  vec2 f = at - vec2(base);
+  vec4 sum = vec4(0.0);
+  float all = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    ivec2 q = clamp(base + o, ivec2(0), last);
+    float zq = linearZ(texelFetch(uDepth, min(q * 2 + 1, end), 0).r);
+    float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y) + 0.02;
+    w /= 0.03 + abs(zq - z) / (z * 0.05 + 0.1);
+    sum += texelFetch(uAo, q, 0) * w;
+    all += w;
+  }
+  return sum / all;
+}
 
 // The last few centimetres, which no map of a whole street resolves: walks
 // from the point towards the sun through the depth buffer.
@@ -353,8 +462,8 @@ void main() {
     shadow = sunShadow(world, n, dist, turn);
     if (shadow > 0.01 && kind != 3) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
   }
-  float occ = kind == 3 ? 1.0 : texture(uAo, vUv).r;
-  float seen = g0.a * occ;
+  vec4 near = kind == 3 || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
+  float seen = g0.a * near.a;
 
   vec3 f0 = kind == 1 ? max(albedo, vec3(0.04)) : vec3(0.04);
   vec3 body = kind == 1 ? vec3(0.0) : albedo;
@@ -377,10 +486,14 @@ void main() {
   // goes on bouncing. The fit is by the same people as the method.
   vec3 ka = 2.0404 * albedo - 0.3324, kb = -4.7951 * albedo + 0.6417, kc = 2.7552 * albedo + 0.6903;
   vec3 many = max(vec3(seen), ((seen * ka + kb) * seen + kc) * seen);
-  vec3 sky = skyLight(n);
+  // The street in front of a wall is one of the things the bouncing light
+  // finds for itself, as far as it looks.
+  vec3 sky = skyLight(n, uHaveAo > 1.5 ? 0.7 : 1.0);
   // The underside of a crown is lit through the crown.
   if (kind == 2) sky = mix(sky, skyLight(vec3(0.0, 1.0, 0.0)), 0.45);
-  colour += (kind == 1 ? albedo * 0.35 : albedo) * sky * many;
+  // Where the light that bounces has been worked out it need not be guessed.
+  if (uHaveAo > 1.5) many = mix(many, vec3(seen), 0.6);
+  colour += (kind == 1 ? albedo * 0.35 : albedo) * (sky * many + near.rgb);
   if (kind == 3) colour += albedo * (0.10 + 0.25 * lum(sky));
   colour += glow;
   outColour = vec4(min(colour, vec3(6.0e4)), 1.0);
@@ -669,7 +782,7 @@ uniform sampler2D uG1;
 uniform sampler2D uAo;
 uniform sampler2D uSsrTex;
 uniform sampler2D uShaftTex;
-uniform vec4 uHave;        // x reflections, y shafts, z every how many pixels a shaft is
+uniform vec4 uHave;        // x reflections, y shafts, z every how many pixels a shaft is, w occlusion
 uniform vec2 uFull;
 layout(location = 0) out vec4 outColour;
 
@@ -733,7 +846,7 @@ void main() {
     vec4 hit = texture(uSsrTex, vUv);
     seenThere = seenThere * (1.0 - hit.a) + hit.rgb;
   }
-  float occ = kind == 3 ? 1.0 : texture(uAo, vUv).r * g0.a;
+  float occ = kind == 3 ? 1.0 : (uHave.w > 0.5 ? texture(uAo, vUv).a : 1.0) * g0.a;
   // A smooth surface sees one direction only, so what shades the hemisphere
   // shades it less.
   float open_ = clamp(pow(nv + occ, exp2(-16.0 * rough - 1.0)) - 1.0 + occ, 0.0, 1.0);

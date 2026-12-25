@@ -96,3 +96,14 @@ test('by day the lanterns and the headlamps are off', () => {
   assert.ok(beam !== undefined && lit.data[beam * 12 + 10] < -0.9, 'and the beam points the way the car does');
   assert.ok(LANTERN.reach > 10);
 });
+
+test('poison gas lights nothing, and a traffic light at night lights the road before it', () => {
+  assert.ok(isDust({ r: 0.32, g: 0.62, b: 0.16 }), 'gas is not a fire');
+  assert.ok(!isDust({ r: 0.35, g: 1.0, b: 0.30 }), 'goo still glows');
+  const L = new Lamps(null);
+  L.sources.signals = [{ x: 0, y: 0, z: -12, yaw: Math.PI, light: 1 }, { x: 4, y: 0, z: -12, yaw: 0, light: 4 }];
+  assert.equal(L.gather(eye, 48, noon).count, 0, 'off by day');
+  const lit = L.gather(eye, 48, night);
+  assert.equal(lit.count, 2, 'red and amber on the first, the second is dark');
+  assert.ok(lit.data[2] > -12 && lit.data[14] > -12, 'both on the side that faces the cars');
+});

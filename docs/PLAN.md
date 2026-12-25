@@ -6727,6 +6727,40 @@ any tier, hour and weather, for comparing two states of a shader.
 - Checks: tools/test/sites.test.mjs. The phone suite passes 31 of 31 again
   and the interface suite 48 of 48.
 
+## 153. v2: shade, and light that goes on bouncing
+
+- How much of the sky a point sees was already worked out at half the size
+  from the depth buffer ([Jimenez et al. 2016](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf)).
+  What was in the way only made things dark. Now it gives back the light it
+  has itself: a lit shop window falls on the pavement in front of it, a fire
+  on the walls of a yard.
+- It is the same walk through the depth buffer. Each time a sample raises the
+  horizon, the piece of the integral it covers is the share of the hemisphere
+  it takes up, and that share of its light is added
+  ([horizon based indirect lighting, Mayaux 2018](https://80.lv/articles/source-code-for-hbil-technique);
+  [Therrien, Levesque and Gilet 2023](https://arxiv.org/abs/2301.11376)
+  describe the same family and what it cannot do: it knows one layer of
+  depth, and nothing outside the picture). The light is the last frame's
+  picture, carried over to where the camera is now. The last frame had it from
+  the one before, so it goes on bouncing.
+- It looks 10 m far at `ultra` and 7 m at `high`, where occlusion looks 2.2 m
+  and 1.7 m, and is smoothed twice, because light from far off is the noisier
+  of the two.
+- The half size result is now taken from those of the four pixels round it
+  that lie as far off, so a dark corner no longer has a pale rim.
+- Shade was too blue. Open shade is about 7,500 to 8,000 K and more
+  ([Datacolor](https://www.datacolor.com/spyder/blog/how-to-simulate-natural-daylight-with-video-lights-indoors/)
+  gives 7,000 to 10,000 K) against about 5,600 K for the midday sun. On the
+  CIE daylight locus that is 1.6 to 1.74 times as much blue over red as in the
+  sun. The game had 1.85 and now has 1.73.
+- Contact shadows, the third shadow map for the 22 m round you and the sun's
+  width in the edge of a shadow came with the second renderer (151) and were
+  looked at again by day: under cars, at the stelae, behind lime trees.
+- On the way: traffic lights light the road in front of them at night, poison
+  gas no longer counts as fire, and the eye starts afresh after a teleport.
+- Screenshot: [light from a shop window at night](screenshots/v2-05-shop-light.png).
+- Checks: lights.test.mjs has one more, for the traffic lights and the gas.
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

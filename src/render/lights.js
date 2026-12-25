@@ -66,6 +66,9 @@ const POWDER = [1.0, 0.70, 0.36];
 export const LANTERN = { colour: [1.0, 0.76, 0.46], power: 26, reach: 17, edge: 0.10 };
 /** A pair of headlamps, as the one beam they are from ten metres on. */
 const HEADLAMP = { colour: [1.0, 0.93, 0.80], power: 150, reach: 46, edge: 0.90 };
+/** What a traffic light shows, by the number the drawing takes: how high, and in what colour. */
+const RED = [3.22, 1.0, 0.07, 0.03], AMBER = [2.9, 1.0, 0.50, 0.05], GREEN = [2.58, 0.10, 1.0, 0.35];
+const SIGNAL = [[RED], [RED, AMBER], [GREEN], [AMBER], []];
 
 /** What a lantern is made of in the tile: one glass box, a hand high. */
 const LANTERN_HEIGHT = Math.round(0.22 * HEIGHT_SCALE);
@@ -108,10 +111,10 @@ class Lamp {
   }
 }
 
-/** Whether a spark is dust and not an ember: grey, or too dim to glow. */
+/** Whether a spark is dust and not an ember: grey, too dim to glow, or gas. */
 export function isDust(s) {
   const top = Math.max(s.r, s.g, s.b);
-  return top < 0.55 || Math.max(top - s.r, top - s.g, top - s.b) < 0.18;
+  return top < 0.55 || Math.max(top - s.r, top - s.g, top - s.b) < 0.18 || (s.g === top && top < 0.7);
 }
 
 /** How far a lamp of this power is worth following, down to this much light. */
@@ -123,7 +126,7 @@ export class Lamps {
   constructor(tiles) {
     this.tiles = tiles;
     /** What the game keeps anyway, by reference, or null. */
-    this.sources = { effects: null, shots: null, vehicles: null, pads: null, muzzle: null, more: null };
+    this.sources = { effects: null, shots: null, vehicles: null, pads: null, signals: null, muzzle: null, more: null };
     this.data = new Float32Array(MAX_LAMPS * 12);
     this.count = 0;
     this.haze = 0;
@@ -232,6 +235,18 @@ export class Lamps {
     }
   }
 
+  /** The traffic lights, each on the road and the cars in front of it. */
+  _fromSignals(list, dark, eye) {
+    if (dark < 0.05) return;
+    for (const m of list) {
+      const dx = m.x - eye[0], dz = m.z - eye[2];
+      if (dx * dx + dz * dz > 70 * 70) continue;
+      for (const [up, r, g, b] of SIGNAL[m.light] || []) {
+        this.bulb(m.x - Math.sin(m.yaw) * 0.45, m.y + up, m.z - Math.cos(m.yaw) * 0.45, r, g, b, 3.2 * dark, 7, 0.5);
+      }
+    }
+  }
+
   /** The lanterns of the streets round the camera. */
   _fromStreets(level, eye) {
     if (level < 0.03 || !this.tiles) return;
@@ -290,6 +305,7 @@ export class Lamps {
       }
     }
     if (S.vehicles) this._fromVehicles(S.vehicles, sky.level, eye);
+    if (S.signals) this._fromSignals(S.signals, dark, eye);
     if (S.pads) {
       const p = 0.8 + 2.4 * dark;
       for (const q of S.pads) {

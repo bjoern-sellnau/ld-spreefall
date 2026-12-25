@@ -11216,6 +11216,7 @@ async function main() {
   const basis = new Float32Array(4);
   // The flash of what is in your hands, for the lamps.
   const flashLight = { amount: 0, weapon: '' };
+  let signalsNow = [];
   let urlTimer = 0;
 
   function fixed(dt) {
@@ -11957,7 +11958,8 @@ async function main() {
       renderer.actors.updateMechs(mechs.active);
       renderer.actors.updateCamps(tactics.enabled ? tactics.drawList(player.x, player.z) : []);
       renderer.actors.updateNests(slayer.enabled ? slayer.drawList(player.x, player.z) : []);
-      renderer.actors.updateSignals(signalMasts());
+      signalsNow = signalMasts();
+      renderer.actors.updateSignals(signalsNow);
       renderer.actors.updateCovers(coversNear());
       renderer.actors.updateBoxes(boxesNear());
       renderer.actors.updateAtms(atmsNear());
@@ -11987,7 +11989,8 @@ async function main() {
         ? tactics.drawList(camera.position[0], camera.position[2], 1600) : []);
       renderer.actors.updateNests(live && slayer.enabled
         ? slayer.drawList(camera.position[0], camera.position[2], 1600) : []);
-      renderer.actors.updateSignals(live ? signalMasts() : []);
+      signalsNow = live ? signalMasts() : [];
+      renderer.actors.updateSignals(signalsNow);
       renderer.actors.updateCovers(live ? coversNear() : []);
       renderer.actors.updateBoxes(live ? boxesNear() : []);
       renderer.actors.updateAtms(live ? atmsNear() : []);
@@ -12018,6 +12021,7 @@ async function main() {
     shines.shots = there ? projectiles.active : null;
     shines.vehicles = there ? vehicles.active : null;
     shines.pads = there ? pickups.live : null;
+    shines.signals = there ? signalsNow : null;
     flashLight.amount = there && state.mode === 'walk' ? state.muzzle * (1 - weapon.holsterBlend) : 0;
     flashLight.weapon = weapon.id;
     shines.muzzle = flashLight;

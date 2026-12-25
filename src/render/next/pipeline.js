@@ -8,7 +8,8 @@
 // light out afterwards in passes over the screen:
 //
 //   surfaces      three targets and the depth, src/shaders/gbuffer.js
-//   occlusion     how much of the sky each point sees, at half the size
+//   occlusion     how much of the sky each point sees, and what light comes
+//                 back to it off the rest, at half the size
 //   light         the sun with its shadows, the sky, what glows
 //   lamps         every other light, a box round each, added on
 //   reflections   for what is smooth, at half the size
@@ -33,7 +34,7 @@ import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
 import { TREE_VS, TREE_FS } from '../../shaders/trees.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
-  FULLSCREEN_VS, AO_FS, AO_BLUR_FS, LIGHT_FS, LAMP_VS, LAMP_FS, SSR_FS,
+  FULLSCREEN_VS, AO_FS, AO_BLUR_FS, BOUNCE_BLUR_FS, LIGHT_FS, LAMP_VS, LAMP_FS, SSR_FS,
   SHAFT_FS, AIR_FS, TAA_FS, DOWN_FS, UP_FS, EYE_FS, FINISH_FS,
 } from '../../shaders/next.js';
 
@@ -108,6 +109,7 @@ export class NextPipeline {
     const pass = (fs, name, vs = FULLSCREEN_VS) => createProgram(gl, vs, fs, name);
     this.progAo = pass(AO_FS, 'occlusion');
     this.progAoBlur = pass(AO_BLUR_FS, 'occlusion.blur');
+    this.progBounce = pass(BOUNCE_BLUR_FS, 'bounce.blur');
     this.progLight = pass(LIGHT_FS, 'light');
     this.progLamp = pass(LAMP_FS, 'lamps', LAMP_VS);
     this.progSsr = pass(SSR_FS, 'reflections');
@@ -200,7 +202,7 @@ export class NextPipeline {
       this.lit = tex(gl.RGBA16F, gl.RGBA, half, w, h, gl.LINEAR);
       this.light = keep(new Target(gl, w, h, [this.lit]));
       const hw = (w + 1) >> 1, hh = (h + 1) >> 1;
-      this.ao = [0, 1].map(() => keep(new Target(gl, hw, hh, [tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, hw, hh, gl.LINEAR)])));
+      this.ao = [0, 1].map(() => keep(new Target(gl, hw, hh, [tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.LINEAR)])));
       this.ssr = keep(new Target(gl, hw, hh, [tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.LINEAR)]));
       const every = 3;
       const qw = Math.ceil(w / every), qh = Math.ceil(h / every);
@@ -229,7 +231,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (2 + 8) + px / 9 * 4 + out * 24 + out * 4 / 3;
+    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 8) + px / 9 * 4 + out * 24 + out * 4 / 3;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -284,7 +286,7 @@ export class NextPipeline {
     const eye = camera.position;
     const mx = eye[0] - this.pastEye[0], my = eye[1] - this.pastEye[1], mz = eye[2] - this.pastEye[2];
     // Further than anything flies in a frame is a cut, not a movement.
-    if (mx * mx + my * my + mz * mz > 60 * 60) this.fresh = true;
+    if (mx * mx + my * my + mz * mz > 60 * 60) this.forget();
     const steps = q.scale < 0.95 ? 16 : 8;
     const i = (r.frameIndex % steps) + 1;
     this.shake[0] = halton(i, 2) - 0.5;
@@ -331,17 +333,27 @@ export class NextPipeline {
     gl.depthMask(false);
     gl.bindVertexArray(r.emptyVao);
 
-    let ao = r.white;
+    let ao = r.white, bounce = 0;
     if (q.aoSlices > 0 && r.options.occlusion) {
+      bounce = !this.fresh && r.options.bounce ? q.bounce || 0 : 0;
       this.ao[0].bind();
-      this._space(this._give(this.progAo.use(), { uDepth: this.depth, uG1: this.g1 }))
-        .vec4('uAoShape', q.aoRadius, q.aoSlices, q.aoSteps, 1.25);
+      this._space(this._give(this.progAo.use(), { uDepth: this.depth, uG1: this.g1, uPast: this.past[1 - this.turn] }))
+        .mat4('uRelNow', this.rel).mat4('uRelPast', this.relPast).vec3('uMoved', mx, my, mz)
+        .vec4('uAoShape', q.aoRadius, q.aoSlices, q.aoSteps, 1.25)
+        .vec2('uBounce', bounce, 1);
       this._full();
       this.ao[1].bind();
       this._space(this._give(this.progAoBlur.use(), { uDepth: this.depth, uSource: this.ao[0].colours[0] }));
       this._full();
       ao = this.ao[1].colours[0];
+      if (bounce) {
+        this.ao[0].bind();
+        this._space(this._give(this.progBounce.use(), { uDepth: this.depth, uG1: this.g1, uSource: ao }));
+        this._full();
+        ao = this.ao[0].colours[0];
+      }
     }
+    const haveAo = ao === r.white ? 0 : bounce ? 2 : 1;
 
     const near = r.shadowNear, s0 = r.shadowFbo[0], s1 = r.shadowFbo[1];
     this.light.bind();
@@ -354,7 +366,8 @@ export class NextPipeline {
       .vec4('uNearInfo', r.nearInfo[0], r.nearInfo[1], r.nearInfo[2], r.nearInfo[3])
       .vec4('uSoft', q.shadowTaps, 1, r.softInfo[0], r.softInfo[1])
       .vec4('uContact', r.options.shadows ? q.contact : 0, 0.45, 0, 0)
-      .float('uDrawSky', r.drawSky ? 1 : 0);
+      .float('uDrawSky', r.drawSky ? 1 : 0)
+      .float('uHaveAo', haveAo);
     this._full();
 
     // --- every other light ---------------------------------------------------
@@ -402,7 +415,7 @@ export class NextPipeline {
     this._space(this._give(this.progAir.use(), {
       uDepth: this.depth, uG0: this.g0, uG1: this.g1, uAo: ao,
       uSsrTex: this.ssr.colours[0], uShaftTex: this.shaft.colours[0],
-    })).vec4('uHave', ssr ? 1 : 0, shafts ? 1 : 0, this.shaftEvery, 0);
+    })).vec4('uHave', ssr ? 1 : 0, shafts ? 1 : 0, this.shaftEvery, haveAo);
     this._full();
     gl.disable(gl.BLEND);
 

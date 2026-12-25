@@ -4,6 +4,7 @@
 //   node tools/shoot.mjs --out=/tmp/a --tier=low --size=960x540 --hour=22
 //   node tools/shoot.mjs --out=/tmp/a --views=lindennight --act=blast
 //   node tools/shoot.mjs --out=/tmp/a --ask='spreefall.renderer.lamps.stats'
+//   node tools/shoot.mjs --out=/tmp/a --move=0.5,0.08
 //
 // tools/verify.mjs walks the fixed viewpoints and checks the city is there.
 // This is the other thing: the same few views again and again while a shader
@@ -90,6 +91,7 @@ async function run() {
   const script = arg('eval', '');
   const act = arg('act', '');
   const ask = arg('ask', '');
+  const move = arg('move', '');
   const tag = arg('tag', tier);
   fs.mkdirSync(out, { recursive: true });
   const t0 = Date.now();
@@ -136,6 +138,7 @@ async function run() {
         clock += 1000 / 60;
         s.loop.running = true;
         s.loop.last = s.loop.last || clock - 1000 / 60;
+        if (window.eachFrame) window.eachFrame(s);
         s.loop._tick(clock);
         s.loop.stop();
       }
@@ -172,6 +175,20 @@ async function run() {
     }
     await page.evaluate((q) => { window.spreefall.setQuality(q); window.drive(1); }, tier);
     const ms = await page.evaluate((n) => window.drive(n) / n, frames);
+    if (move) {
+      // On the move: so many degrees and so many metres a frame.
+      await page.evaluate(([turn, walk, vp]) => {
+        let yaw = vp.yaw;
+        window.eachFrame = (s) => {
+          yaw += turn;
+          s.look(yaw, vp.pitch);
+          const f = s.camera.forward, l = Math.hypot(f[0], f[2]) || 1;
+          s.player.x += f[0] / l * walk; s.player.z += f[2] / l * walk;
+        };
+      }, [...move.split(',').map(Number), v]);
+      await page.evaluate((n) => window.drive(n), 12);
+      await page.evaluate(() => { window.eachFrame = null; });
+    }
     if (act && ACTS[act]) {
       await page.evaluate(`(${ACTS[act].run.toString()})(window.spreefall)`);
       await page.evaluate((n) => window.drive(n), ACTS[act].frames);

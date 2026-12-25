@@ -44,12 +44,12 @@ export const QUALITY = {
   // at the size of the screen.
   high: {
     next: true, scale: 0.7, shadows: true, shadow0: 2048, shadow1: 1536, shadowN: 1536, shadowTaps: 8, contact: 6,
-    aoSlices: 1, aoSteps: 3, aoRadius: 1.7, lamps: 32, lampSteps: 0, ssrSteps: 14, shaftSteps: 7,
+    aoSlices: 1, aoSteps: 5, aoRadius: 1.7, bounce: 7, lamps: 32, lampSteps: 0, ssrSteps: 14, shaftSteps: 7,
     treeDist: 700, farTreeDist: 1600,
   },
   ultra: {
     next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
-    aoSlices: 2, aoSteps: 4, aoRadius: 2.2, lamps: 64, lampSteps: 8, ssrSteps: 26, shaftSteps: 14,
+    aoSlices: 2, aoSteps: 6, aoRadius: 2.2, bounce: 10, lamps: 64, lampSteps: 8, ssrSteps: 26, shaftSteps: 14,
     treeDist: 900, farTreeDist: 2200,
   },
 };
@@ -89,7 +89,7 @@ export class Renderer {
     this.next = null;
     this.nextFailed = !NextPipeline.possible(caps);
     // What the upper tiers may leave out, from the graphics page.
-    this.options = { occlusion: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true };
+    this.options = { occlusion: true, bounce: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true };
     // How bright the picture is held, and how far the eye may go to hold it.
     this.eyeKey = 0.22;
     this.eyeRange = [0.42, 2.6];
