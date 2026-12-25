@@ -1107,6 +1107,14 @@ function buildDistrict(district, overflight = false) {
     const [mx, mz] = ringCentroid(b.outer);
     marks.push({ b, outer: b.outer, cx: mx, cz: mz, area: ringArea(b.outer) });
   }
+  // How each of them lies on the map, from its middle, in tenths of a metre:
+  // the builders are drawn to these and tested on them.
+  if (!overflight) {
+    for (const k of marks) {
+      console.log(`outline of ${k.b.tags['spreefall:landmark'] || k.b.tags['spreefall:kind']} at ${k.cx.toFixed(1)},${k.cz.toFixed(1)}: `
+        + k.outer.map(([x, z]) => `${Math.round((x - k.cx) * 10)},${Math.round((z - k.cz) * 10)}`).join(' '));
+    }
+  }
   for (const b of buildings) {
     const ring = b.outer;
     if (ring.length < 3) continue;

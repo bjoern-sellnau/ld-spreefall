@@ -1030,6 +1030,8 @@ async function run() {
     s.vehicles.reset();
     // Clear air for the picture: the tank before this one leaves its smoke.
     s.effects.clear();
+    // And no fire from before, which would go out while this one starts.
+    s.burningGround.length = 0;
     const jeep = s.vehicles.spawn('jeep', s.player.x - 16, s.player.z, 0);
     if (!jeep) return { skip: true };
     s.look(90, -8);
@@ -1364,13 +1366,18 @@ async function run() {
   // Both aircraft carry rockets, and for as long as there were vehicles the
   // controls handed the vehicle no second trigger, so neither ever fired one:
   // the fighter had a cannon nobody could see and nothing else.
-  const armed = await page.evaluate(() => {
+  const armed = await page.evaluate(async () => {
     const s = window.spreefall;
     s.setCheat('godmode', true);
     s.vehicles.reset();
     const j = s.dropRide('jet');
     if (!j) return { error: 'no fighter' };
-    const n = { gun: 0, rockets: 0 };
+    // It shoots where the camera looks, and that is where it last was drawn.
+    // Without a frame in between it was anywhere, and in the real city it was
+    // over the pilot's shoulder and the rocket went into his own tail.
+    s.look(j.yaw * 180 / Math.PI, 0);
+    await s.frames(1);
+    const n = { gun: 0, rockets: 0, own: 0 };
     const f0 = s.vehicles.onFire, l0 = s.vehicles.onLaunch;
     s.vehicles.onFire = (a, b) => { n.gun++; f0(a, b); };
     // The rocket itself, as it leaves. Looked for afterwards among what is in
@@ -1391,6 +1398,20 @@ async function run() {
     let ahead = 0;
     for (let i = 0; i < 30 && r && r.alive; i++) { s.fixedForTest(1 / 60); ahead = Math.max(ahead, Math.hypot(r.x - j.x, r.y - j.y, r.z - j.z)); }
     const jet = { gun: n.gun, rockets: n.rockets, ahead: Math.round(ahead) };
+    // Which is something a pilot can do as well: look back, all the way
+    // round, and pull both triggers. Nothing may come of it but noise.
+    const hull = j.health, back = [];
+    for (const off of [150, -150, 180, 120]) {
+      s.look(j.yaw * 180 / Math.PI + off, -4);
+      await s.frames(1);
+      j.rocketCooldown = 0; left = null;
+      s.input.fire = true; s.input.secondary = true;
+      for (let i = 0; i < 4; i++) s.fixedForTest(1 / 60);
+      s.input.fire = false; s.input.secondary = false;
+      for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);
+      back.push(left && left.alive ? Math.round(Math.hypot(left.x - j.x, left.y - j.y, left.z - j.z)) : 0);
+    }
+    jet.lost = Math.round(hull - j.health); jet.back = back;
     if (s.state.inVehicle) s.toggleVehicle();
     s.vehicles.reset();
     // The helicopter: Space up, Shift down, the right mouse its rockets.
@@ -1419,6 +1440,9 @@ async function run() {
   });
   check('a fighter fires its cannon on the left mouse and rockets on the right, and they leave it behind',
     !armed.error && armed.jet.gun > 10 && armed.jet.rockets >= 1 && armed.jet.ahead > 40,
+    armed.error || JSON.stringify(armed.jet));
+  check('and looking over the shoulder a pilot does not shoot his own tail off',
+    !armed.error && armed.jet.lost === 0 && armed.jet.back.length === 4 && armed.jet.back.every((d) => d > 15),
     armed.error || JSON.stringify(armed.jet));
   check('a helicopter comes down on Shift and fires rockets on the right mouse',
     !armed.error && armed.heli.inHeli && armed.heli.down > 3 && armed.heli.rockets >= 2,
@@ -1763,14 +1787,30 @@ async function run() {
     const light = (b) => { let sum = 0; for (const i of mask) sum += b[i] * 0.21 + b[i + 1] * 0.72 + b[i + 2] * 0.07; return Math.round(sum / Math.max(1, mask.length)); };
     // What is new in c. Whatever moves by itself, a shadow on it or somebody
     // behind its windows, is not the same in a and b either and is left out.
-    const fresh = (a, b, c) => { let n = 0; for (const i of mask) if (!other(a, b, i) && other(a, c, i) && other(b, c, i)) n++; return n; };
+    const fresh = (a, b, c, at) => { let n = 0; for (const i of mask) if ((!at || at.has(i)) && !other(a, b, i) && other(a, c, i) && other(b, c, i)) n++; return n; };
     const rest = async () => { for (let i = 0; i < 12; i++) { for (let k = 0; k < 9; k++) s.fixedForTest(1 / 60); await s.frames(1); } return frame(); };
     const quiet = await rest(), again = await rest(), third = await rest();
+    // And only right where the rounds went in: the leaves of a tree in the
+    // real city put 145 moving pixels on the car, and ten holes are 190.
+    const near = (list) => {
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, m = s.camera.viewProj, set = new Set();
+      for (const [x, y, z] of list) {
+        const q = [0, 1, 3].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+        const cx = Math.round((q[0] / q[2] * 0.5 + 0.5) * w), cy = Math.round((q[1] / q[2] * 0.5 + 0.5) * h), r = Math.ceil(h / 72);
+        for (let b = cy - r; b <= cy + r; b++) for (let a = cx - r; a <= cx + r; a++) if (a >= 0 && b >= 0 && a < w && b < h) set.add((b * w + a) * 4);
+      }
+      return set;
+    };
     // Ten rounds into the side of it, where they meet the walls round it, each
     // too weak to do anything else, and it has stopped rocking before anybody looks.
     const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw), out = best.side * hullOf(car.sort).W / 2;
-    for (let i = 0; i < 10; i++) { const along = -0.9 + i * 0.2; s.hitCarForTest(car.x + cos * out + sin * along, car.z - sin * out + cos * along, 0.05); }
-    const shot = await rest(), marked = park.lookOf(car).marked;
+    const spots = [];
+    for (let i = 0; i < 10; i++) {
+      const along = -0.9 + i * 0.2, x = car.x + cos * out + sin * along, z = car.z - sin * out + cos * along;
+      s.hitCarForTest(x, z, 0.05);
+      spots.push([x, s.world.groundHeight(x, z) + 0.9, z]);
+    }
+    const shot = await rest(), marked = park.lookOf(car).marked, where = near(spots);
     s.cars.destroy(car);
     for (let i = 0; i < 80 && !car.blown; i++) { for (let k = 0; k < 10; k++) s.fixedForTest(1 / 60); await s.frames(1); }
     // Until the fire over it has gone out it is lit by that, and it glows for
@@ -1786,12 +1826,12 @@ async function run() {
     s.gibs.clear();
     const burnt = await frame(6);
     s.cars.reset(); s.state.holstered = false;
-    return { skip: false, sort: car.sort, share: Math.round(mask.length / there.length * 4000) / 10, seen: park.stats.seen, noise: fresh(quiet, again, third), holes: fresh(quiet, again, shot), marked, before: light(there), burnt: light(burnt), of: mask.length, metal, waited: Math.round(waited), glow: look.glow };
+    return { skip: false, sort: car.sort, share: Math.round(mask.length / there.length * 4000) / 10, seen: park.stats.seen, noise: fresh(quiet, again, third, where), holes: fresh(quiet, again, shot, where), all: fresh(quiet, again, shot), marked, before: light(there), burnt: light(burnt), of: mask.length, metal, waited: Math.round(waited), glow: look.glow };
   });
   check('a parked car is in the picture where its walls are',
     sight.skip || sight.share > 4, sight.why || `${sight.sort}: ${sight.share}% of the picture`);
   check('a round leaves a hole in it that one sees',
-    sight.skip || (sight.marked === 10 && sight.holes > sight.noise * 2 + 90 && sight.holes < sight.of * 0.25), sight.why || `${sight.marked} marks, ${sight.holes} of its ${sight.of} pixels, ${sight.noise} without any`);
+    sight.skip || (sight.marked === 10 && sight.holes > sight.noise * 2 + 90 && sight.all < sight.of * 0.25), sight.why || `${sight.marked} marks, ${sight.holes} of its ${sight.of} pixels where they are, ${sight.noise} there without any, ${sight.all} all over it`);
   check('and burnt out there is no paint left on it',
     sight.skip || (sight.glow === 0 && sight.burnt < sight.before * 0.6), sight.why || `as light as ${sight.before} before, ${sight.burnt} after ${sight.waited} s`);
   check('what flew off it was sheet metal',

@@ -17,6 +17,8 @@ import { carOf, hullOf } from './coaches.js';
 
 // How many burnt out shells may stand about at once before the oldest goes.
 const KEEP_WRECKS = 12;
+// The cosine of how far off its nose a fighter can shoot: forty degrees.
+const OFF_NOSE = 0.766;
 
 export const KIND = { GROUND: 'ground', AIR: 'air' };
 
@@ -691,16 +693,34 @@ export class Vehicles {
   }
 
   /**
+   * Which way it shoots when whoever is in it looks along `f`. A turret and a
+   * mount go all the way round. What a fighter carries is bolted to it and gets
+   * so far off its nose and no further, so a pilot looking over his shoulder
+   * shoots past what he is chasing and not into his own tail.
+   */
+  aimOf(v, f) {
+    if (!v.spec.stall) return { x: f[0], y: f[1], z: f[2] };
+    const p = v.pitch || 0, c = Math.cos(p), nx = -Math.sin(v.yaw) * c, ny = Math.sin(p), nz = -Math.cos(v.yaw) * c;
+    const d = f[0] * nx + f[1] * ny + f[2] * nz;
+    if (d >= OFF_NOSE) return { x: f[0], y: f[1], z: f[2] };
+    const x = f[0] - nx * d, y = f[1] - ny * d, z = f[2] - nz * d, l = Math.hypot(x, y, z);
+    if (l < 1e-4) return { x: nx, y: ny, z: nz };
+    const k = Math.sqrt(1 - OFF_NOSE * OFF_NOSE) / l;
+    return { x: nx * OFF_NOSE + x * k, y: ny * OFF_NOSE + y * k, z: nz * OFF_NOSE + z * k };
+  }
+
+  /**
    * What a ray runs into, for the bullets and the rockets: the box a thing
    * on wheels or tracks stands in, turned with it, so a round goes over the
    * roof of a car and into the far end of a bus; a sphere round anything
    * that flies. Where it went in comes back with it.
+   * @param {object} [not] one it goes through: whatever fires does not hit itself
    */
-  raycast(ox, oy, oz, dx, dy, dz, maxDist) {
+  raycast(ox, oy, oz, dx, dy, dz, maxDist, not = null) {
     let best = maxDist;
     let hit = null;
     for (const v of this.active) {
-      if (!v.alive || v.health <= 0) continue;
+      if (v === not || !v.alive || v.health <= 0) continue;
       const H = this.hull(v);
       if (H) {
         // Nowhere near it first, which is nearly always.

@@ -7796,29 +7796,29 @@ any tier, hour and weather, for comparing two states of a shader.
   brighter when it brakes. The builder still bakes the boxes, which could be
   left out with the next city and would make the site smaller. Buses, jeeps,
   tanks, mechs, drones and the floating eye are as plain as before.
-- Checked with 60 more unit tests, 473 in all: `coaches.test.mjs` (as many of
+- Checked with 65 more unit tests, 478 in all: `coaches.test.mjs` (as many of
   each sort and colour as counted, plates Berlin could give out, a line that
   meets a car where one sees it), `coach.test.mjs` (one looks into a car from no
   side but through a wheel arch, and a corner faces the way its net does),
   `unpark.test.mjs` (forty triangles a car go and nothing else does),
   `carpark.test.mjs` (kerbs, springs, wheels, fire, who gets which net),
-  `cars.test.mjs`, `gibs.test.mjs` and `indoors.test.mjs`. Then 110 faults went
+  `cars.test.mjs`, `gibs.test.mjs`, `indoors.test.mjs` and `vehicles.test.mjs`
+  (where a fighter shoots, and that it cannot hit itself). Then 110 faults went
   into copies of the code, one at a time. All but one were noticed in the end,
   some of them only after a check had been added, and the one that is left only
   saves time.
 - The twelve browser suites pass here: combat 18, arsenal 92, cheats 141, city
-  102, districts 34, machines 71, ops 95, hunt 39, backdoor 54, weather 36, ui
-  53 and mobile 31, which is 766. Two of them did not at first, and only now and
+  103, districts 34, machines 71, ops 95, hunt 39, backdoor 54, weather 36, ui
+  53 and mobile 31, which is 767. Two of them did not at first, and only now and
   then. One took whatever had changed in the picture of a car for the holes in
   it, and in the other a jeep was to drive off through what a warhead had left
   of a house: the mode drops one on the city every three seconds.
 - Ten checks had been red the last time in the city as it is (run 51807855018),
-  for seven reasons, and every one of them was the check:
+  for seven reasons, six of which were the check:
   - The void cannon was fired from inside a house, out through the back of its
     walls.
-  - The rocket of the fighter was looked for among what is in the air by asking
-    what had not been there before. They are used again and again, and this one
-    had been a round of the cannon a moment earlier.
+  - The rocket of the fighter was not to be found. It took another run to
+    understand why, see below.
   - A machine that was to show where its shots begin had not raised its rifle
     yet.
   - The bite a weapon takes out of the city was looked for on the Brandenburg
@@ -7826,6 +7826,22 @@ any tier, hour and weather, for comparing two states of a shader.
   - The map was clicked before it had been drawn, a flash of lightning was over
     before the next picture, and at two pictures a second a thumb on the trigger
     for 600 ms is not seen. All three wait for the picture now.
+- Four were red the next time (run 51831553954), and two of them had something
+  to say about the game:
+  - **A pilot looking over a shoulder shot their own aircraft.** What a fighter
+    fires goes where one looks, and the check had turned the aircraft without a
+    picture in between, so one still looked back. The rocket left the rail and
+    met the tail. That was the missing one of the run before, too. A fighter
+    shoots no further than forty degrees off its nose now, which is by eye, and
+    nothing a vehicle fires can hit that vehicle.
+  - **A hole was 13 cm above where one had aimed**, on a car with two wheels on
+    the pavement. The game has a car on the ground, and one sees it higher up
+    and leaning. The hole is looked for in the car as it is drawn now. This
+    came out when the check was told to look only where the rounds had gone in,
+    because in the real city something else moves on that car.
+  - The panel of weapons was read after 700 ms, in which no picture had been
+    drawn, and the dark inside of a bite was looked for on the Brandenburg Gate,
+    which has no inside. Those were the check.
 - Screenshots: [a street as it was and as it is, by day and by
   night](screenshots/v2-43-boxes-and-cars.png), [the six
   sorts](screenshots/v2-44-six-sorts.png), [rain at

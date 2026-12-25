@@ -123,6 +123,9 @@ test('it stands on its four wheels: on a kerb it leans, uphill its nose is up, a
   p.ground = (x) => (x > 0 ? 0.12 : 0);
   let r = look();
   assert.ok(near(r.y, 0.06) && near(r.over, Math.atan2(0.12, wide)) && near(r.nose, 0), `${r.y} ${r.over}`);
+  // Whoever shoots at it is told, or the hole is where nobody aimed.
+  assert.deepEqual(p.stands(kerb).map((v) => +v.toFixed(4)), [0.06, 0, +Math.atan2(0.12, wide).toFixed(4)]);
+  assert.deepEqual(p.stands(still(3, -9)), [0, 0, 0], 'and one that nobody has drawn yet stands as the game has it');
   // The other way round the kerb is on its left.
   kerb.yaw = Math.PI; r = look();
   assert.ok(near(r.over, -Math.atan2(0.12, wide)));
@@ -137,6 +140,15 @@ test('it stands on its four wheels: on a kerb it leans, uphill its nose is up, a
   q.ground = () => { throw new Error('nobody asks'); };
   q.update([], eye(), 0); q.draw(program());
   assert.ok(near(rows(d)[0].y, 0.4));
+  assert.deepEqual(q.stands(far), [0, 0, 0]);
+  // And one that is driving, over a pavement at first and then through the air.
+  const { p: m } = park(), v = moving(0, -10, { y: 0.02 });
+  m.ground = () => 0.12;
+  m.update([v], eye(), 0);
+  assert.ok(near(m.stands(v)[0], 0.10), `${m.stands(v)}`);
+  v.airborne = true; v.pitch = 0.2; v.roll = -0.1;
+  m.update([v], eye(), 0.02);
+  assert.deepEqual(m.stands(v), [0, 0.2, -0.1]);
 });
 
 test('the wheels turn as far as it goes and steer the way it turns, its nose dips when it brakes and it leans out of a bend', () => {

@@ -27,17 +27,26 @@ const CELL = 25;
 /** Everything on a car that can break. */
 const ALL = Object.values(BROKE).reduce((a, b) => a | b, 0);
 
+/** Out of the frame of a car that stands level into that of the same one leaning: nose up, and over. */
+function leant(x, y, z, nose, over) {
+  const cn = Math.cos(nose), sn = Math.sin(nose), co = Math.cos(over), so = Math.sin(over), up = co * y - so * x;
+  return [co * x + so * y, cn * up + sn * z, cn * z - sn * up];
+}
+
 /**
  * Where on a car a shot has gone in that came that way, for the hole in it.
  * @param {{x:number, y:number, z:number, yaw:number}} car @param {string} sort
  * @param {number[]} from @param {number[]} to where the shot ended, on the box round the car
+ * @param {number[]} stands how it is drawn against that: metres up, nose up, over. On a pavement
+ *   a car stands as much higher as the kerb is, and with two wheels on it, it leans
  * @returns {{side: number, a: number, y: number}|null} as the marks have it, or null if it went over the bonnet
  */
-export function holeIn(car, sort, from, to) {
-  const l = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) || 1, dy = (to[1] - from[1]) / l;
-  const d = dirToLocal(car, (to[0] - from[0]) / l, (to[2] - from[2]) / l), p = toLocal(car, to[0], to[1], to[2]);
+export function holeIn(car, sort, from, to, stands = [0, 0, 0]) {
+  const l = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) || 1, [up, nose, over] = stands;
+  const way = dirToLocal(car, (to[0] - from[0]) / l, (to[2] - from[2]) / l), at = toLocal(car, to[0], to[1] - up, to[2]);
+  const d = leant(way.x, (to[1] - from[1]) / l, way.z, nose, over), p = leant(at.x, at.y, at.z, nose, over);
   // From a little in front of the box it was stopped at.
-  const back = 0.4, hit = meets(sort, [p.x - d.x * back, p.y - dy * back, p.z - d.z * back], [d.x, dy, d.z]);
+  const back = 0.4, hit = meets(sort, p.map((v, i) => v - d[i] * back), d);
   return hit && hit.side >= 0 ? { side: hit.side, a: hit.at[hit.side < 2 ? 0 : 2], y: hit.at[1] } : null;
 }
 

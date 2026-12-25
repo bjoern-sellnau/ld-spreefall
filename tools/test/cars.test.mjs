@@ -137,3 +137,27 @@ test('the hole is where the shot meets the bodywork and not the box round it', (
     assert.equal(holeIn(car, sort, [5 - H.L / 2 + 0.3, 34 + H.H - 0.1, 14], [5 - H.L / 2 + 0.3, 34 + H.H - 0.1, 9 + H.W / 2]), null);
   }
 });
+
+test('and where one sees it: on a pavement it stands higher than the game has it, and with two wheels on it, it leans', () => {
+  // The three turns of the shader (body in src/shaders/cars.js), out of the car's own frame into the world.
+  const turned = ([x, y, z], car, [up, nose, over]) => {
+    [y, z] = [Math.cos(nose) * y - Math.sin(nose) * z, Math.sin(nose) * y + Math.cos(nose) * z];
+    [x, y] = [Math.cos(over) * x - Math.sin(over) * y, Math.sin(over) * x + Math.cos(over) * y];
+    return [car.x + Math.cos(car.yaw) * x + Math.sin(car.yaw) * z, car.y + up + y, car.z - Math.sin(car.yaw) * x + Math.cos(car.yaw) * z];
+  };
+  let n = 0;
+  for (const sort of Object.keys(COACHES)) {
+    for (const [up, nose, over, yaw] of [[0.12, 0, 0, 0.3], [0.06, 0, 0.07, 2.1], [-0.03, 0.06, -0.05, -1.2], [0.1, -0.08, 0.04, 4]]) {
+      const car = { x: 5, y: 34, z: 9, yaw }, stands = [up, nose, over], W = hullOf(sort).W / 2;
+      for (const side of [1, -1]) {
+        // A shot square at the door in its own frame, and the same one as the world has it.
+        const from = [side * (W + 3), 0.9, 0.35], to = [side * W, 0.7, 0.3], own = holeIn({ x: 0, y: 0, z: 0, yaw: 0 }, sort, from, to);
+        const got = holeIn(car, sort, turned(from, car, stands), turned(to, car, stands), stands);
+        assert.equal(got.side, own.side);
+        assert.ok(Math.abs(got.a - own.a) < 0.006 && Math.abs(got.y - own.y) < 0.006, `${sort}: ${got.a} ${got.y} for ${own.a} ${own.y}`);
+        n++;
+      }
+    }
+  }
+  assert.equal(n, Object.keys(COACHES).length * 8);
+});

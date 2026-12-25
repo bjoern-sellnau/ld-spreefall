@@ -958,9 +958,14 @@ async function run() {
     s.weapon.select('m16'); s.weapon.selectSlot(1); s.arms.poke(1);
     s.teleport(81, 0); s.look(100, 4); s.setTime(15.4);
   });
-  await page.waitForTimeout(700);
-  const panel = await page.evaluate(() => {
-    const root = document.getElementById('arms');
+  // The panel is drawn with the frame, and in the real city seven tenths of a
+  // second went by without one: what was read then was the weapon before.
+  const panel = await page.evaluate(async () => {
+    const s = window.spreefall, root = document.getElementById('arms');
+    const name = () => (root.querySelector('.it.on span') || {}).textContent;
+    for (let i = 0; i < 12 && name() !== 'MARKSMAN'; i++) await s.frames(1);
+    s.arms.poke(1);
+    await s.frames(1);
     const rows = [...root.querySelectorAll('.row')];
     const cur = root.querySelector('.row.cur');
     const r = root.getBoundingClientRect();

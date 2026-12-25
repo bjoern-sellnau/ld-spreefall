@@ -414,13 +414,13 @@ async function main() {
   // body in the city is asked, the nearest one wins, and the answer says what
   // kind it is: the gun on a tank reads that to decide what to damage, and
   // without it a shell went through a soldier and did nothing at all.
-  projectiles.hitActors = (x, y, z, dx, dy, dz, maxT) => {
+  projectiles.hitActors = (x, y, z, dx, dy, dz, maxT, from = null) => {
     let best = null;
     const take = (hit, kind, target) => {
       if (!hit || !target || hit.t > maxT) return;
       if (!best || hit.t < best.t) best = { t: hit.t, kind, target, core: !!hit.core };
     };
-    const vHit = vehicles.raycast(x, y, z, dx, dy, dz, maxT);
+    const vHit = vehicles.raycast(x, y, z, dx, dy, dz, maxT, from);
     take(vHit, 'vehicle', vHit && vHit.target);
     const d = drones.raycast(x, y, z, dx, dy, dz, maxT);
     take(d, 'drone', d && d.drone);
@@ -2162,7 +2162,7 @@ async function main() {
 
   /** The hole a round has made in a car, where it met the metal or the glass and not where the box round it is. */
   function leaveHole(car, x, y, z) {
-    const at = holeIn(car, carOf(car).sort, camera.position, [x, y, z]);
+    const at = holeIn(car, carOf(car).sort, camera.position, [x, y, z], carpark.stands(car));
     if (at) carpark.mark(car, at.side, at.a, at.y, 0.0055 + Math.random() * 0.002);
   }
   vehicles.onRound = (v, x, y, z) => { if (v.type === 'car') leaveHole(v, x, y, z); };
@@ -2925,14 +2925,12 @@ async function main() {
     if (tactics.enabled) soldiers.hear(m.x, m.z, TACTICS.noise.explosion);
     // A tank fires where its gun is pointing, which is where the turret has
     // got to rather than where you are looking.
-    const dir = v.spec.turret ? vehicles.gunDirection(v, camera.pitch) : {
-      x: camera.forward[0], y: camera.forward[1], z: camera.forward[2],
-    };
+    const dir = v.spec.turret ? vehicles.gunDirection(v, camera.pitch) : vehicles.aimOf(v, camera.forward);
     if (gun.kind === 'shell') {
       projectiles.launch('rocket', {
         x: m.x, y: m.y, z: m.z,
         vx: dir.x * gun.speed, vy: dir.y * gun.speed, vz: dir.z * gun.speed,
-        splash: gun.splash, weapon: 'tank',
+        splash: gun.splash, weapon: 'tank', from: v,
       });
       audio.gunshot('launcher');
       effects.shake = Math.min(1.4, effects.shake + 0.45);
@@ -2954,7 +2952,7 @@ async function main() {
     const reach = air ? AIR_GUN.reach : 420;
     const wall = world.raycast(m.x, m.y, m.z, d.x, d.y, d.z, reach);
     const actor = projectiles.hitActors(m.x, m.y, m.z, d.x, d.y, d.z,
-      wall ? wall.t : reach);
+      wall ? wall.t : reach, v);
     const t = actor ? actor.t : (wall ? wall.t : reach);
     const end = { x: m.x + d.x * t, y: m.y + d.y * t, z: m.z + d.z * t };
     if (air) {
@@ -3003,8 +3001,7 @@ async function main() {
   };
 
   vehicles.onLaunch = (v, rocket) => {
-    const m = vehicles.muzzle(v);
-    const dir = { x: camera.forward[0], y: camera.forward[1], z: camera.forward[2] };
+    const m = vehicles.muzzle(v), dir = vehicles.aimOf(v, camera.forward);
     // A rocket leaves with the speed of what it is fired from as well as its
     // own. Without it a fighter at full throttle, 180 m/s, flew along beside
     // its own 190 m/s rockets.
@@ -3014,7 +3011,7 @@ async function main() {
     projectiles.launch('rocket', {
       x: m.x, y: m.y - 0.6, z: m.z,
       vx: carry.x + dir.x * rocket.speed, vy: carry.y + dir.y * rocket.speed, vz: carry.z + dir.z * rocket.speed,
-      splash: rocket.splash, weapon: v.type,
+      splash: rocket.splash, weapon: v.type, from: v,
     });
     effects.flash(m.x, m.y - 0.6, m.z, 1.6, 1.0, 0.7, 0.35, 0.08);
     audio.gunshot('launcher');

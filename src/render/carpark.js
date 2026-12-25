@@ -186,6 +186,12 @@ export class Carpark {
     this.fresh = true;
   }
 
+  /** How a car is drawn against where the game has it: metres up, nose up, over. */
+  stands(car) {
+    const k = this.looks.get(car);
+    return k ? [(k.stand ? k.stand[0] : k.y ?? car.y) - car.y, k.lean[0], k.lean[1]] : [0, 0, 0];
+  }
+
   /** Takes the marks off it again. */
   mend(car) {
     const k = this.looks.get(car);

@@ -268,6 +268,8 @@ export class Projectiles {
     b.splash = o.splash || null;
     b.slip = o.slip || null;
     b.weapon = o.weapon || kind;
+    // The vehicle it left, which it goes past rather than into.
+    b.from = o.from || null;
     b.age = 0;
     b.stuck = false;
     b.bouncesLeft = spec.bounces !== undefined ? spec.bounces : Infinity;
@@ -458,7 +460,7 @@ export class Projectiles {
         let hit = w.raycast(b.x, b.y, b.z, dx, dy, dz, dist);
         // Whoever is in the way counts too, and the nearer of the two wins.
         if (this.hitActors && !b.spec.hostile) {
-          const actor = this.hitActors(b.x, b.y, b.z, dx, dy, dz, hit ? hit.t : dist);
+          const actor = this.hitActors(b.x, b.y, b.z, dx, dy, dz, hit ? hit.t : dist, b.from);
           if (actor && (!hit || actor.t < hit.t)) {
             hit = {
               t: actor.t, kind: 'actor', target: actor.target,
