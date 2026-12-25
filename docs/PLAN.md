@@ -7129,6 +7129,127 @@ any tier, hour and weather, for comparing two states of a shader.
   [what it left](screenshots/v2-20-heap.png),
   [a crater](screenshots/v2-21-crater.png).
 
+## 158. v2: smoke is a body, and what burns lights it
+
+- A cloud used to be a heap of round white blurs, all from the same picture,
+  each lit as if it were alone, that flew apart and faded in step. In its
+  place, on all four tiers: `src/game/puffs.js` says where smoke goes,
+  `src/engine/puffmaps.js` what it looks like, `src/shaders/smoke.js` and
+  `src/render/smoke.js` how it is lit and drawn.
+- **Where it goes** follows from one number. A blob of warm air that rises from
+  rest grows by about 15 percent of the way it has come
+  ([ARM](https://www.arm.gov/research/highlights/1216),
+  [ASR](https://asr.science.energy.gov/science/highlights/1216), after
+  [Lecoanet and Jeevanjee](https://arxiv.org/abs/1804.09326)). The air it has
+  taken in has to be pushed along, so its speed goes down as its volume goes
+  up, and what there is of dust in it is spread over more room, so that it
+  gets thinner and nothing has to be faded. Then a small puff stops where it is
+  and a large one rolls down the street, the wind bends smoke over because
+  smoke mixes with it, and what is hot rises and slows down, without a line of
+  code for any of it. That the same number holds for a puff that is thrown and
+  for one of many in a cloud is my simplification.
+  - Dust goes round a house and up its front: half of what it can no longer do
+    forwards it does sideways and a third upwards. Those two are my choice, as
+    are the lift of each sort, the share of the wind near the ground and how
+    long things last. After a demolition in Baltimore the dust was back to
+    normal in most places within fifteen minutes
+    ([the measurement](https://informahealthcare.com/doi/abs/10.1080/10473289.2003.10466275));
+    here it is half a minute, because somebody wants to go on playing.
+- **What it looks like.** When the game loads it makes sixteen puffs out of
+  little cubes, sixty four to a side, balls on balls on balls, threads for old
+  smoke, tongues for flames. For every cube it works out how much light gets to
+  it from the right, the left, above, below, the front and the back, and what
+  it writes down is a picture of those six answers. That is six way lighting
+  ([Unity on it](https://unity.com/blog/engine-platform/realistic-smoke-with-6-way-lighting-in-vfx-graph),
+  [their manual](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.6/manual/six-way-lighting.html)).
+  So a puff can be lit by the sun, the sky, the street and a fire beside it at
+  the same time, each from its own side. There is still no texture file in this
+  project: it takes 32 goes of a hundredth of a second or two, one a frame,
+  while the title is up.
+- **How it is lit.** A line is drawn from every puff to the sun and one
+  straight up, and what it runs through is added up, an eighth of the puffs a
+  frame. That makes one cloud of them, dark at the bottom and on the side away
+  from the sun. On the two upper tiers the puffs are drawn once more as the sun
+  sees them, into a small map, and the street under a cloud lies in its shadow.
+- **Fire is soot that glows**, by how hot it is: the colour and the brightness
+  are Planck's law weighed with what the eye makes of each wavelength, so a
+  fire that cools does not fade, it goes out. The three curves of the eye are
+  the fits by Wyman, Sloan and Shirley
+  ([the paper](https://research.nvidia.com/labs/rtr/publication/wyman2013simple/)).
+  I could not open it and wrote their numbers from memory, so they are checked by
+  what comes out: a lamp at 2856 K has to have the colour of
+  [standard illuminant A](https://www.wikipedia.org/wiki/Illuminant_A), 0.4476,
+  0.4074, and has 0.4462, 0.4087. That is a unit test. The scale runs from 1500
+  to 2750 K. Real soot is around 1,400 degrees Celsius
+  ([American Scientist](https://www.americanscientist.org/node/3267)), and in a
+  picture whose white is the noon sun that is a dull red. What is left of a
+  fire is black and dust is pale because soot takes about 9.5 square metres of
+  light a gram and mineral dust 0.03
+  ([measured near Beijing](https://acp.copernicus.org/preprints/8/10913/2008/acpd-8-10913-2008.pdf);
+  [others](https://informahealthcare.com/doi/full/10.1080/02786820500421521)
+  have 7.5 for soot).
+- And every fire is a light. What burns in the air is gathered in boxes of four
+  metres, and each is a lamp for the street, the fronts, the smoke over it and
+  the wet road.
+- **What it costs is layers**, not puffs: a cloud round you is a hundred screens
+  one over the other. So on the two upper tiers smoke is drawn beside the
+  picture, half its size and less
+  ([GPU Gems 3](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-23-high-speed-screen-particles)),
+  and of the four small dots round a point those count that saw the same thing
+  behind them, by their depth
+  ([NVIDIA's sample](https://docs.nvidia.com/gameworks/content/gameworkslibrary/graphicssamples/opengl_samples/particleupsamplingsample.htm)).
+  A puff is taken for the ball it is a picture of, and what counts is how much
+  of that ball lies in front of the wall behind it, so nothing is cut off in a
+  straight line. And it is counted from the front to the back in screens: 90 at
+  ultra, 42 at high, 11 and 6 below, and what lies behind that many others is
+  left out.
+- **What makes it.** An explosion is a ball of fire that is soot a moment
+  later, a skirt of dust over the street, a sheaf of earth and burning stones
+  with a line behind them. A warhead is a ring that rolls itself up, inside up
+  and outside down, a stem it draws up after it and a wall of dust along the
+  streets. A falling house pushes the air under it out to the sides, in gusts
+  of three. A flamethrower throws a liquid that keeps its speed until it meets
+  something. A tornado hangs out of the cloud. Rockets and warheads leave a
+  line of smoke: the table of what flies had a column for that since phase 8,
+  and nobody had ever read it.
+- What went wrong, for the next time:
+  - All smoke was green. The map of the sky had been left out when the new
+    program was told where its maps are, and a map nobody gives lies on place
+    nought, where the pictures of the puffs were. It is no error for a browser.
+    The ui suite now writes down for every program that draws anything which of
+    its maps it was told about.
+  - Dust of a street coming down pushed the head of the mushroom out of the
+    pool, a puff at a time. A ring puff is worth sixty others now, and its stem
+    cannot be forgotten.
+  - Balls of dust rolled off across the square one by one. Hence the gusts.
+  - Pieces flying in front of a cloud had a bright line round them, from the
+    small picture. At an edge the smoke in front of what is farther off is taken.
+  - On the two lower tiers one burning car at night left nothing but white:
+    their noon is dimmer and their eye does not close. A fire gives two fifths
+    there, and there is a limit to what one can give.
+  - In rain every drop was red on one side and blue on the other. That was the
+    lens, and it is let be while it rains.
+  - A check compared two rows of a quarter of a million numbers with
+    `deepEqual`. When it failed it wrote every difference down until the
+    machine had no memory left.
+- Cost on this machine, which draws in software, at 1280 by 720, in the cloud
+  of a thirty metre blast 0.4, 2.5 and 5 seconds after it: at `low` 22 to 80 ms
+  on top of 125 to 156, at `medium` 136 to 207 on top of 188 to 229, at `high`
+  119 to 389 on top of 1239 to 1443. At `ultra`, on top of two to three
+  seconds, it is less than the measurement wavers. The processor has 0.05 to
+  0.4 ms of it a step and under a millisecond a frame.
+- Checks: puffs.test.mjs nineteen, puffmaps.test.mjs eight and one more in
+  lights.test.mjs, each of them tried against code with the thing it tests
+  taken out. All twelve browser suites on this state.
+- Screenshots: [a car on fire at dusk](screenshots/v2-22-car.png),
+  [a thirty metre blast 2.2 seconds after it](screenshots/v2-23-blast.png),
+  [the same from inside, a second in](screenshots/v2-24-inside.png),
+  [a flamethrower](screenshots/v2-25-flames.png),
+  [a warhead after eight seconds](screenshots/v2-26-warhead.png),
+  [a tornado](screenshots/v2-27-tornado.png), and at `low`, a car that went up
+  six seconds ago, [before](screenshots/v2-28-car-before.png) and
+  [after](screenshots/v2-29-car-low.png).
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

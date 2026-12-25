@@ -1,7 +1,12 @@
 // Tracers, impact sparks and muzzle flashes. A fixed pool, updated on the render
 // clock because these are presentation rather than simulation.
+//
+// What is only light is a spark and in here. What has a body, smoke and dust
+// and steam and the fire itself, is a puff, and those are in puffs.js; the
+// two together are what goes off when something does.
 
 import { SURFACE_CLEARANCE } from '../shared/constants.js';
+import { Puffs } from './puffs.js';
 
 // The sparks are additive billboards drawn in one instanced call, so the only
 // real cost of a bigger pool is the buffer. A warhead alone wants a hundred
@@ -30,6 +35,8 @@ export class Effects {
     this.pool = [];
     for (let i = 0; i < MAX; i++) this.pool.push(new Spark());
     this.shake = 0;
+    /** What hangs in the air. */
+    this.air = new Puffs();
   }
 
   _get() {
@@ -40,7 +47,7 @@ export class Effects {
     return worst;
   }
 
-  clear() { for (const s of this.pool) s.alive = false; this.shake = 0; }
+  clear() { for (const s of this.pool) s.alive = false; this.shake = 0; this.air.clear(); }
 
   tracer(ax, ay, az, bx, by, bz, warm) {
     const s = this._get();
@@ -132,12 +139,32 @@ export class Effects {
     s.gravity = 0;
   }
 
+  /**
+   * Something small on fire, thrown: a point of light with a fall to it.
+   * @param {number} g how yellow it is, from three tenths to eight
+   */
+  ember(x, y, z, vx, vy, vz, size, life, gravity = 9, g = 0.5) {
+    const s = this._get();
+    s.alive = true;
+    s.kind = 1;
+    s.ax = x; s.ay = y; s.az = z;
+    s.bx = 0; s.by = 0; s.bz = 0;
+    s.vx = vx; s.vy = vy; s.vz = vz;
+    s.gravity = gravity;
+    s.maxLife = life; s.life = life;
+    // Brighter than a wall in the sun, or by day there would be none.
+    s.r = 6.0; s.g = 6.0 * g; s.b = 0.5;
+    s.size = size;
+    return s;
+  }
+
   /** A little burst of sparks off a surface, thrown along the normal. */
   impact(x, y, z, nx, ny, nz, kind) {
     const warm = kind === 'drone';
     this.flash(x, y, z, warm ? 0.55 : 0.32,
       warm ? 1.0 : 0.9, warm ? 0.55 : 0.78, warm ? 0.22 : 0.62, warm ? 0.13 : 0.085);
-    const n = warm ? 9 : 6;
+    const n = warm ? 9 : 4;
+    if (!warm) this.air.chip(x, y, z, nx, ny, nz);
     for (let i = 0; i < n; i++) {
       const s = this._get();
       s.alive = true;
@@ -158,55 +185,26 @@ export class Effects {
     }
   }
 
-  /** A drone coming apart. */
   /**
-   * A blast that reads at its real size: one bright core, a ring of fire
-   * thrown outward to the radius that actually does the damage, and smoke that
-   * hangs. The radius matters, because a player needs to learn how far a
-   * grenade reaches by watching one go off.
+   * A blast that reads at its real size: a flash, a ball of fire as wide as
+   * the harm it does that is soot a second later, the dust it drives along
+   * the street, and embers. The radius matters, because a player needs to
+   * learn how far a grenade reaches by watching one go off.
    */
   blast(x, y, z, radius) {
-    this.flash(x, y, z, radius * 0.9, 1.0, 0.62, 0.26, 0.26);
-    this.flash(x, y, z, radius * 0.45, 1.0, 0.92, 0.7, 0.14);
+    this.flash(x, y, z, radius * 0.9, 1.0, 0.62, 0.26, 0.18);
+    this.flash(x, y, z, radius * 0.45, 1.0, 0.92, 0.7, 0.11);
     const n = Math.min(60, 18 + Math.round(radius * 3));
     for (let i = 0; i < n; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
       // Fire leaves the centre in every direction at a speed that puts it at
       // the edge of the blast about when it fades.
       const a = Math.random() * Math.PI * 2;
       const b = Math.acos(2 * Math.random() - 1);
-      const speed = radius * (0.9 + Math.random() * 1.4);
-      s.ax = x; s.ay = y; s.az = z;
-      s.vx = Math.sin(b) * Math.cos(a) * speed;
-      s.vy = Math.cos(b) * speed * 0.7 + 2.5;
-      s.vz = Math.sin(b) * Math.sin(a) * speed;
-      s.gravity = 9;
-      s.maxLife = 0.35 + Math.random() * 0.8;
-      s.life = s.maxLife;
-      s.r = 1.0; s.g = 0.35 + Math.random() * 0.4; s.b = 0.12;
-      s.size = 0.08 + Math.random() * 0.16;
-      s.bx = 0; s.by = 0; s.bz = 0;
+      const speed = radius * (0.9 + Math.random() * 1.7);
+      this.ember(x, y, z, Math.sin(b) * Math.cos(a) * speed, Math.cos(b) * speed * 0.7 + 3.5, Math.sin(b) * Math.sin(a) * speed,
+        0.025 + Math.random() * 0.045 + radius * 0.0015, 0.5 + Math.random() * 1.3, 9, 0.35 + Math.random() * 0.35);
     }
-    // Smoke, slower and colder, left behind where it went off.
-    for (let i = 0; i < 10; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      s.ax = x + (Math.random() - 0.5) * radius * 0.5;
-      s.ay = y + Math.random() * radius * 0.4;
-      s.az = z + (Math.random() - 0.5) * radius * 0.5;
-      s.vx = (Math.random() - 0.5) * 1.6;
-      s.vy = 1.2 + Math.random() * 1.4;
-      s.vz = (Math.random() - 0.5) * 1.6;
-      s.gravity = -0.6;
-      s.maxLife = 1.2 + Math.random() * 1.1;
-      s.life = s.maxLife;
-      s.r = 0.28; s.g = 0.26; s.b = 0.24;
-      s.size = 0.3 + Math.random() * 0.5;
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
+    this.air.blast(x, y, z, radius);
     this.shake = Math.min(1.4, this.shake + 0.4);
   }
 
@@ -324,119 +322,31 @@ export class Effects {
   }
 
   /**
-   * A warhead. The shape a mushroom cloud actually has, at the scale this
-   * particle pool can afford: a flat ring racing out along the ground, a
-   * column going up through the middle of it, and a cap that spreads at the
-   * top of the column. Nothing here is a texture; it is the same billboards
-   * everything else uses, thrown along the right paths.
+   * A warhead: the flash, and the cloud, which is a ball of fire that rolls
+   * itself up into a ring on its way (Puffs.mushroom).
    *
    * @param {number} radius the blast radius, in metres
    */
   nuke(x, y, z, radius) {
     this.flash(x, y + 10, z, radius * 1.6, 1.0, 0.95, 0.82, 0.8);
     this.flash(x, y + 10, z, radius * 0.8, 1.0, 1.0, 0.98, 0.45);
-
-    // The ground ring. Flat, fast, and it is what tells you how far it reached.
-    for (let i = 0; i < 40; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = (i / 40) * Math.PI * 2 + Math.random() * 0.1;
-      const speed = radius * (0.7 + Math.random() * 0.4);
-      s.ax = x; s.ay = y + 2; s.az = z;
-      s.vx = Math.cos(a) * speed;
-      s.vy = 3 + Math.random() * 6;
-      s.vz = Math.sin(a) * speed;
-      s.gravity = 1.2;
-      s.maxLife = 2.2 + Math.random() * 1.8;
-      s.life = s.maxLife;
-      s.r = 1.0; s.g = 0.52 + Math.random() * 0.3; s.b = 0.18;
-      s.size = radius * (0.09 + Math.random() * 0.09);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-    // The stem, which rises for most of ten seconds and is the part you watch
-    // from the far side of the city.
-    for (let i = 0; i < 46; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * radius * 0.26;
-      const up = i / 46;
-      s.ax = x + Math.cos(a) * r;
-      s.ay = y + 4 + up * radius * 0.7;
-      s.az = z + Math.sin(a) * r;
-      s.vx = Math.cos(a) * 4;
-      s.vy = 26 + Math.random() * 26;
-      s.vz = Math.sin(a) * 4;
-      s.gravity = 1.4;
-      s.maxLife = 5.5 + Math.random() * 3.5;
-      s.life = s.maxLife;
-      // Hot at the bottom, cooling as it goes up, and never grey: these are
-      // additive billboards, and grey smoke added to a bright sky is nothing
-      // at all. What makes a cloud read here is a warm colour going dark, not
-      // a dark colour going transparent.
-      const heat = 1 - up * 0.75;
-      s.r = 0.55 + heat * 0.45;
-      s.g = 0.22 + heat * 0.5;
-      s.b = 0.12 + heat * 0.16;
-      s.size = radius * (0.14 + Math.random() * 0.12);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-    // The cap, thrown outward at the top of the stem.
-    for (let i = 0; i < 40; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = (i / 40) * Math.PI * 2 + Math.random() * 0.3;
-      const out = radius * (0.35 + Math.random() * 0.55);
-      s.ax = x + Math.cos(a) * radius * 0.08;
-      s.ay = y + radius * 0.5 + Math.random() * radius * 0.3;
-      s.az = z + Math.sin(a) * radius * 0.08;
-      s.vx = Math.cos(a) * out * 0.42;
-      s.vy = 15 + Math.random() * 11;
-      s.vz = Math.sin(a) * out * 0.42;
-      s.gravity = 2.2;
-      s.maxLife = 6.0 + Math.random() * 4.0;
-      s.life = s.maxLife;
-      s.r = 0.70; s.g = 0.40; s.b = 0.24;
-      s.size = radius * (0.17 + Math.random() * 0.15);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
+    this.air.mushroom(x, y, z, radius);
     this.shake = Math.min(2.4, this.shake + 1.6);
   }
 
   /**
-   * A mech's reactor letting go: the warhead's shape, a ring, a stem and a
-   * cap, in the colours of a fusion plasma instead of a fire. Electric blue
-   * at the heart, neon green at the edges, and a shell of sparks thrown out
-   * in every direction at once, which a chemical blast does not do.
+   * A mech's reactor letting go: the warhead's shape in the colours of a
+   * fusion plasma instead of a fire. Electric blue at the heart, neon green
+   * at the edges, and a shell of sparks thrown out in every direction at
+   * once, which a chemical blast does not do.
    */
   fusion(x, y, z, radius) {
-    // Additive, like everything else here: two greens on top of each other
-    // are a paler green, so the colours are kept dark and saturated and let
-    // the overlap do the brightening, or the whole thing goes to mint.
+    // Additive: two greens on top of each other are a paler green, so the
+    // colours are kept dark and saturated and let the overlap do the
+    // brightening, or the whole thing goes to mint.
     this.flash(x, y + 4, z, radius * 1.5, 0.05, 0.75, 0.35, 0.9);
     this.flash(x, y + 4, z, radius * 0.7, 0.08, 0.45, 1.0, 0.5);
     this.flash(x, y + 4, z, radius * 0.25, 0.7, 0.9, 1.0, 0.25);
-    // The ground ring, neon green, fast.
-    for (let i = 0; i < 48; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = (i / 48) * Math.PI * 2 + Math.random() * 0.08;
-      const speed = radius * (0.9 + Math.random() * 0.35);
-      s.ax = x; s.ay = y + 1.5; s.az = z;
-      s.vx = Math.cos(a) * speed;
-      s.vy = 2 + Math.random() * 4;
-      s.vz = Math.sin(a) * speed;
-      s.gravity = 1.0;
-      s.maxLife = 1.6 + Math.random() * 1.2;
-      s.life = s.maxLife;
-      s.r = 0.04; s.g = 0.7; s.b = 0.22 + Math.random() * 0.12;
-      s.size = radius * (0.1 + Math.random() * 0.08);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
     // The shell: a sphere of sparks, the same speed in every direction.
     for (let i = 0; i < 70; i++) {
       const s = this._get();
@@ -456,100 +366,30 @@ export class Effects {
       s.size = 0.8 + Math.random() * 1.4;
       s.bx = 0; s.by = 0; s.bz = 0;
     }
-    // The stem: white blue at the bottom, going green as it climbs.
-    for (let i = 0; i < 34; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * radius * 0.2;
-      const up = i / 34;
-      s.ax = x + Math.cos(a) * r;
-      s.ay = y + 3 + up * radius * 0.8;
-      s.az = z + Math.sin(a) * r;
-      s.vx = Math.cos(a) * 3;
-      s.vy = 20 + Math.random() * 18;
-      s.vz = Math.sin(a) * 3;
-      s.gravity = 1.4;
-      s.maxLife = 3.5 + Math.random() * 2.5;
-      s.life = s.maxLife;
-      // Electric blue at the bottom, neon green by the top.
-      s.r = 0.03;
-      s.g = 0.22 + up * 0.38;
-      s.b = 0.62 - up * 0.42;
-      s.size = radius * (0.14 + Math.random() * 0.1);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-    // The cap, thrown outward at the top, the greenest part of it.
-    for (let i = 0; i < 32; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = (i / 32) * Math.PI * 2 + Math.random() * 0.3;
-      const out = radius * (0.35 + Math.random() * 0.5);
-      s.ax = x + Math.cos(a) * radius * 0.08;
-      s.ay = y + radius * 0.6 + Math.random() * radius * 0.3;
-      s.az = z + Math.sin(a) * radius * 0.08;
-      s.vx = Math.cos(a) * out * 0.45;
-      s.vy = 12 + Math.random() * 9;
-      s.vz = Math.sin(a) * out * 0.45;
-      s.gravity = 2.0;
-      s.maxLife = 4.5 + Math.random() * 3.0;
-      s.life = s.maxLife;
-      s.r = 0.03; s.g = 0.5 + Math.random() * 0.15; s.b = 0.16 + Math.random() * 0.12;
-      s.size = radius * (0.16 + Math.random() * 0.12);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
+    this.air.mushroom(x, y, z, radius, { heart: [0.05, 0.32, 1.0], rim: [0.04, 1.0, 0.22] }, 15);
     this.shake = Math.min(2.4, this.shake + 1.1);
   }
 
   /**
-   * One tick of a tree burning: a tongue of flame out of the crown and a
-   * thread of smoke off the top of it. Called a few times a second per tree
-   * rather than every frame, so the look does not change with the frame rate.
+   * One tick of something burning, a tree or a car or a puddle: tongues of
+   * flame out of the middle of it, smoke off the top, and a spark now and
+   * then. Called a few times a second for each rather than every frame, so
+   * the look does not change with the frame rate.
    *
-   * @param {number} height the tree's height, so the flame sits in the crown
+   * @param {number} height how tall what burns is, so the flame sits in it
    * @param {number} strength 0 to 1, how hard it is going
    */
   flame(x, y, z, height, strength = 1) {
-    const crown = y + height * 0.55;
-    const spread = height * 0.22;
-    const s = this._get();
-    s.alive = true;
-    s.kind = 1;
-    s.ax = x + (Math.random() - 0.5) * spread;
-    s.ay = crown + (Math.random() - 0.5) * spread;
-    s.az = z + (Math.random() - 0.5) * spread;
-    s.vx = (Math.random() - 0.5) * 1.2;
-    s.vy = 2.6 + Math.random() * 3.4;
-    s.vz = (Math.random() - 0.5) * 1.2;
-    s.gravity = -1.6;
-    s.maxLife = 0.5 + Math.random() * 0.6;
-    s.life = s.maxLife;
-    const heat = Math.random();
-    s.r = 1.0; s.g = 0.30 + heat * 0.45; s.b = 0.06 + heat * 0.1;
-    s.size = (0.5 + Math.random() * 0.9) * strength;
-    s.bx = 0; s.by = 0; s.bz = 0;
-
-    // Smoke off the top, which is what you see from the far end of a street.
-    if (Math.random() < 0.45) {
-      const m = this._get();
-      m.alive = true;
-      m.kind = 1;
-      m.ax = x + (Math.random() - 0.5) * spread;
-      m.ay = crown + height * 0.3;
-      m.az = z + (Math.random() - 0.5) * spread;
-      m.vx = (Math.random() - 0.5) * 1.6;
-      m.vy = 3.5 + Math.random() * 2.5;
-      m.vz = (Math.random() - 0.5) * 1.6;
-      m.gravity = -1.0;
-      m.maxLife = 2.4 + Math.random() * 2.2;
-      m.life = m.maxLife;
-      m.r = 0.26; m.g = 0.23; m.b = 0.21;
-      m.size = 0.9 + Math.random() * 1.6;
-      m.bx = 0; m.by = 0; m.bz = 0;
+    this.air.flame(x, y, z, height, strength);
+    if (Math.random() < 0.35 * strength) {
+      const spread = height * 0.22;
+      this.ember(x + (Math.random() - 0.5) * spread, y + height * (0.4 + Math.random() * 0.3), z + (Math.random() - 0.5) * spread,
+        (Math.random() - 0.5) * 2.4, 2.4 + Math.random() * 3.6, (Math.random() - 0.5) * 2.4, 0.018 + Math.random() * 0.022, 0.8 + Math.random() * 1.6, -0.8, 0.4 + Math.random() * 0.2);
     }
   }
+
+  /** One tick of a flamethrower, from its mouth to where it meets something. */
+  jet(from, way, reach, cone, dt) { this.air.jet(from, way, reach, cone, dt); }
 
   /**
    * A column of light standing on the street. Rewritten every frame rather
@@ -583,76 +423,26 @@ export class Effects {
    */
   treeBurst(x, y, z, height) {
     const crown = y + height * 0.6;
-    this.flash(x, crown, z, height * 0.5, 1.0, 0.52, 0.16, 0.28);
-    for (let i = 0; i < 26; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
+    this.flash(x, crown, z, height * 0.5, 1.0, 0.52, 0.16, 0.2);
+    for (let i = 0; i < 30; i++) {
       const a = Math.random() * Math.PI * 2;
       const b = Math.acos(2 * Math.random() - 1);
       const speed = 4 + Math.random() * 11;
-      s.ax = x; s.ay = crown; s.az = z;
-      s.vx = Math.sin(b) * Math.cos(a) * speed;
-      s.vy = Math.cos(b) * speed * 0.8 + 3;
-      s.vz = Math.sin(b) * Math.sin(a) * speed;
-      s.gravity = 7;
-      s.maxLife = 0.7 + Math.random() * 1.3;
-      s.life = s.maxLife;
-      s.r = 1.0; s.g = 0.34 + Math.random() * 0.35; s.b = 0.10;
-      s.size = 0.16 + Math.random() * 0.3;
-      s.bx = 0; s.by = 0; s.bz = 0;
+      this.ember(x, crown, z, Math.sin(b) * Math.cos(a) * speed, Math.cos(b) * speed * 0.8 + 3, Math.sin(b) * Math.sin(a) * speed,
+        0.03 + Math.random() * 0.05, 0.9 + Math.random() * 1.7, 5, 0.34 + Math.random() * 0.3);
     }
+    this.air.blast(x, crown, z, 1.5 + height * 0.28);
     this.shake = Math.min(1.2, this.shake + 0.18);
   }
 
   /**
-   * The dust off a building coming down. Pale and bright rather than dark,
-   * because these are additive billboards and dark smoke added to a daylight
-   * street is nothing at all. It rolls outward along the ground first and
-   * lifts afterwards, which is what a collapse does and what distinguishes it
-   * from an explosion.
+   * What something heavy being set down throws up: a ring of dust along the
+   * ground.
    *
-   * @param {number} radius the collapse radius
+   * @param {number} radius how far it goes
    */
   dust(x, y, z, radius) {
-    const ring = Math.min(48, 16 + Math.round(radius * 0.5));
-    for (let i = 0; i < ring; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = (i / ring) * Math.PI * 2 + Math.random() * 0.4;
-      const speed = radius * (0.35 + Math.random() * 0.5);
-      s.ax = x + Math.cos(a) * radius * 0.3;
-      s.ay = y + 1 + Math.random() * radius * 0.3;
-      s.az = z + Math.sin(a) * radius * 0.3;
-      s.vx = Math.cos(a) * speed;
-      s.vy = 1.5 + Math.random() * 4;
-      s.vz = Math.sin(a) * speed;
-      s.gravity = -0.9;
-      s.maxLife = 2.6 + Math.random() * 2.6;
-      s.life = s.maxLife;
-      s.r = 0.42; s.g = 0.395; s.b = 0.355;
-      s.size = radius * (0.14 + Math.random() * 0.16);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-    // The column over the middle of it.
-    for (let i = 0; i < 12; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      s.ax = x + (Math.random() - 0.5) * radius * 0.5;
-      s.ay = y + 2 + Math.random() * radius;
-      s.az = z + (Math.random() - 0.5) * radius * 0.5;
-      s.vx = (Math.random() - 0.5) * 3;
-      s.vy = 4 + Math.random() * 7;
-      s.vz = (Math.random() - 0.5) * 3;
-      s.gravity = -0.5;
-      s.maxLife = 3.4 + Math.random() * 2.6;
-      s.life = s.maxLife;
-      s.r = 0.38; s.g = 0.36; s.b = 0.33;
-      s.size = radius * (0.18 + Math.random() * 0.2);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
+    this.air.dust(x, y, z, radius);
     this.shake = Math.min(2.0, this.shake + 0.5);
   }
 
@@ -661,81 +451,16 @@ export class Effects {
    * it goes and gone in a second or two. Called every step while it vents,
    * with more of it for a blast.
    */
-  steam(x, y, z, strength = 1) {
-    const n = Math.max(1, Math.round(3 * strength));
-    for (let i = 0; i < n; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * 0.35;
-      s.ax = x + Math.cos(a) * r;
-      s.ay = y + 0.1 + Math.random() * 0.4;
-      s.az = z + Math.sin(a) * r;
-      const out = 0.6 + strength * 0.8;
-      s.vx = Math.cos(a) * out * Math.random();
-      s.vy = 5 + Math.random() * 4 * Math.min(2, strength);
-      s.vz = Math.sin(a) * out * Math.random();
-      s.gravity = -0.6;
-      s.maxLife = 0.9 + Math.random() * 1.1;
-      s.life = s.maxLife;
-      s.r = 0.86; s.g = 0.87; s.b = 0.88;
-      s.size = 0.7 + Math.random() * 0.9 * Math.min(2.5, strength);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-  }
+  steam(x, y, z, strength = 1) { this.air.steam(x, y, z, strength); }
 
   /**
-   * Smoke off something that is not right: a puff that rises, spreads and
-   * thins, grey or near black, drawn over what is behind it rather than
-   * added to it, because smoke is darker than the sky it goes up against.
+   * Smoke off something that is not right, grey or near black. The puff is
+   * handed back, for whoever wants to give it a push.
    */
-  smoke(x, y, z, dark = 0, strength = 1) {
-    const s = this._get();
-    s.alive = true;
-    s.kind = 6;
-    s.ax = x + (Math.random() - 0.5) * 0.4;
-    s.ay = y + Math.random() * 0.2;
-    s.az = z + (Math.random() - 0.5) * 0.4;
-    s.vx = (Math.random() - 0.5) * 0.8 + 0.4;
-    s.vy = 1.2 + Math.random() * 1.4;
-    s.vz = (Math.random() - 0.5) * 0.8;
-    s.gravity = -0.3;
-    s.maxLife = 2.2 + Math.random() * 1.8;
-    s.life = s.maxLife;
-    const g = 0.42 - dark * 0.36 + Math.random() * 0.05;
-    s.r = g; s.g = g * 0.98; s.b = g * 0.95;
-    s.size = (0.35 + Math.random() * 0.3) * strength;
-    // Its grain, so no two puffs look alike.
-    s.bx = 0; s.by = 0; s.bz = Math.random() * 10;
-    return s;
-  }
+  smoke(x, y, z, dark = 0, strength = 1) { return this.air.smoke(x, y, z, dark, strength); }
 
-  /**
-   * A cloud of poison: low, slow, sickly green, hanging where it was let out.
-   */
-  gas(x, y, z, radius, strength = 1) {
-    const n = Math.round(10 * strength);
-    for (let i = 0; i < n; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * radius * 0.8;
-      s.ax = x + Math.cos(a) * r;
-      s.ay = y + 0.3 + Math.random() * 1.6;
-      s.az = z + Math.sin(a) * r;
-      s.vx = Math.cos(a) * 0.6;
-      s.vy = 0.2 + Math.random() * 0.5;
-      s.vz = Math.sin(a) * 0.6;
-      s.gravity = -0.05;
-      s.maxLife = 1.6 + Math.random() * 1.4;
-      s.life = s.maxLife;
-      s.r = 0.32; s.g = 0.62; s.b = 0.16;
-      s.size = radius * (0.22 + Math.random() * 0.18);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-  }
+  /** A cloud of poison: low, slow, sickly green, hanging where it was let out. */
+  gas(x, y, z, radius, strength = 1) { this.air.gas(x, y, z, radius, strength); }
 
   /**
    * Blood off a hit. Dark, heavy, and gone quickly, with a mist that hangs for
@@ -917,131 +642,38 @@ export class Effects {
     s.bx = 0; s.by = 0; s.bz = 0;
   }
 
+  /** A drone coming apart. */
   explode(x, y, z) {
-    this.flash(x, y, z, 2.4, 1.0, 0.55, 0.2, 0.22);
-    this.flash(x, y, z, 1.1, 1.0, 0.86, 0.6, 0.12);
+    this.flash(x, y, z, 2.4, 1.0, 0.55, 0.2, 0.18);
+    this.flash(x, y, z, 1.1, 1.0, 0.86, 0.6, 0.10);
     for (let i = 0; i < 22; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 1;
-      s.ax = x; s.ay = y; s.az = z;
-      s.vx = (Math.random() - 0.5) * 13;
-      s.vy = (Math.random() - 0.5) * 13 + 2;
-      s.vz = (Math.random() - 0.5) * 13;
-      s.gravity = 11;
-      s.maxLife = 0.5 + Math.random() * 0.9;
-      s.life = s.maxLife;
-      s.r = 1.0; s.g = 0.42 + Math.random() * 0.3; s.b = 0.16;
-      s.size = 0.05 + Math.random() * 0.07;
-      s.bx = 0; s.by = 0; s.bz = 0;
+      this.ember(x, y, z, (Math.random() - 0.5) * 13, (Math.random() - 0.5) * 13 + 2, (Math.random() - 0.5) * 13,
+        0.02 + Math.random() * 0.035, 0.5 + Math.random() * 1.1, 11, 0.42 + Math.random() * 0.3);
     }
+    this.air.burst(x, y, z, 1.7);
     this.shake = Math.min(1, this.shake + 0.22);
-  }
-
-  /**
-   * The cloud out of a building coming down. Drawn over the frame rather than
-   * added to it, in the pool the blood uses, because dust is darker than the
-   * sky and added to it is nothing at all: grey added to a bright afternoon
-   * comes out as a brighter afternoon. It rolls out low along the ground,
-   * fast at first and then hanging, and a column goes up out of the middle.
-   *
-   * @param {number} height how tall what came down was
-   */
-  collapseDust(x, y, z, radius, height) {
-    const surge = Math.min(70, 18 + Math.round(radius * 1.1));
-    for (let i = 0; i < surge; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 3;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * radius * 0.7;
-      s.ax = x + Math.cos(a) * r;
-      s.ay = y + 1.5 + Math.random() * 3;
-      s.az = z + Math.sin(a) * r;
-      // Against a drag of 2.2 a second this carries about a radius out.
-      const speed = radius * (1.4 + Math.random() * 1.8);
-      s.vx = Math.cos(a) * speed;
-      s.vy = 0.4 + Math.random() * 1.6;
-      s.vz = Math.sin(a) * speed;
-      s.gravity = -0.12;
-      s.maxLife = 8 + Math.random() * 7;
-      s.life = s.maxLife;
-      const g = 0.5 + Math.random() * 0.12;
-      s.r = g * 1.05; s.g = g; s.b = g * 0.9;
-      s.size = 3 + radius * (0.16 + Math.random() * 0.18);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-    const column = Math.min(30, 8 + Math.round(radius * 0.5));
-    for (let i = 0; i < column; i++) {
-      const s = this._get();
-      s.alive = true;
-      s.kind = 3;
-      s.ax = x + (Math.random() - 0.5) * radius * 0.8;
-      s.ay = y + Math.random() * height;
-      s.az = z + (Math.random() - 0.5) * radius * 0.8;
-      s.vx = (Math.random() - 0.5) * 2;
-      s.vy = 1.5 + Math.random() * 3.5;
-      s.vz = (Math.random() - 0.5) * 2;
-      s.gravity = -0.2;
-      s.maxLife = 7 + Math.random() * 6;
-      s.life = s.maxLife;
-      const g = 0.55 + Math.random() * 0.1;
-      s.r = g * 1.04; s.g = g; s.b = g * 0.9;
-      s.size = 4 + radius * (0.2 + Math.random() * 0.2);
-      s.bx = 0; s.by = 0; s.bz = 0;
-    }
-  }
-
-  /** One puff of what a house is held together with. */
-  _powder(x, y, z, vx, vy, vz, size, life) {
-    const s = this._get();
-    s.alive = true;
-    s.kind = 3;
-    s.ax = x; s.ay = y; s.az = z;
-    s.vx = vx; s.vy = vy; s.vz = vz;
-    s.gravity = -0.12;
-    s.maxLife = life; s.life = life;
-    const g = 0.5 + Math.random() * 0.12;
-    s.r = g * 1.05; s.g = g; s.b = g * 0.9;
-    s.size = size;
-    s.bx = 0; s.by = 0; s.bz = 0;
   }
 
   /**
    * A piece of a house meeting the street: what was in its walls goes out from
    * under it along the ground, the faster the harder it came down.
    */
-  crush(x, y, z, size, speed, n = 6) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, out = (1.5 + speed * 0.7) * (0.45 + Math.random());
-      const c = Math.cos(a), d = Math.sin(a);
-      this._powder(x + c * size * 0.5, y + 0.5 + Math.random() * 1.4, z + d * size * 0.5, c * out, 0.3 + Math.random() * (0.6 + speed * 0.07), d * out,
-        1.2 + size * (0.45 + Math.random() * 0.5), 5 + Math.random() * 7);
-    }
-  }
+  crush(x, y, z, size, speed, n = 6) { this.air.crush(x, y, z, size, speed, n); }
 
   /** What trails behind a piece that is falling, or runs out of a crack. */
-  crumble(x, y, z, size, vy = -1) {
-    this._powder(x, y, z, (Math.random() - 0.5) * 1.6, vy, (Math.random() - 0.5) * 1.6, size * (0.5 + Math.random() * 0.5), 2.2 + Math.random() * 2.4);
-  }
+  crumble(x, y, z, size, vy = -1) { this.air.crumble(x, y, z, size, vy); }
 
   /** A room blown out of a front: its dust comes out ahead of everything else. */
-  breach(x, y, z, nx, nz, size) {
-    const n = Math.min(14, 5 + Math.round(size * 2.2));
-    for (let i = 0; i < n; i++) {
-      const out = (3 + Math.random() * 9) * (0.5 + size * 0.22), side = (Math.random() - 0.5) * 5, up = (Math.random() - 0.35) * 5;
-      this._powder(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, z + (Math.random() - 0.5) * 2,
-        nx * out - nz * side, up, nz * out + nx * side, 0.7 + size * (0.3 + Math.random() * 0.4), 2.4 + Math.random() * 3.6);
-    }
-  }
+  breach(x, y, z, nx, nz, size) { this.air.breach(x, y, z, nx, nz, size); }
 
   update(dt) {
     this.shake = Math.max(0, this.shake - dt * 2.6);
+    this.air.update(dt);
     for (const s of this.pool) {
       if (!s.alive) continue;
       s.life -= dt;
       if (s.life <= 0) { s.alive = false; continue; }
-      if (s.kind === 1 || s.kind === 3 || s.kind === 6) {
+      if (s.kind === 1 || s.kind === 3) {
         s.vy -= s.gravity * dt;
         s.ax += s.vx * dt;
         s.ay += s.vy * dt;

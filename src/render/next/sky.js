@@ -457,6 +457,18 @@ export class NextSky {
     gl.activeTexture(gl.TEXTURE0);
   }
 
+  /** What the sky gives a surface facing this way, as skyAround() in the shaders; nought for the mean of all of them. */
+  gives(x, y, z, out) {
+    const L = this.around;
+    for (let c = 0; c < 3; c++) {
+      out[c] = Math.max(0, L[c] * 0.282095
+        + (L[3 + c] * y + L[6 + c] * z + L[9 + c] * x) * 0.488603
+        + (L[12 + c] * x * y + L[15 + c] * y * z + L[21 + c] * x * z) * 1.092548
+        + (x || y || z ? L[18 + c] * 0.315392 * (3 * z * z - 1) : 0) + L[24 + c] * 0.546274 * (x * x - y * y));
+    }
+    return out;
+  }
+
   /** The textures a pass needs to look at the sky, by the names it knows them. */
   textures() {
     const older = this.maps[(this.turn + 1) % 3], newer = this.maps[(this.turn + 2) % 3];

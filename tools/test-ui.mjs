@@ -30,6 +30,45 @@ async function simulate(page, seconds) {
   );
 }
 
+/**
+ * Written down in the page from the first call on: for every program, when it
+ * draws for the first time, which of the maps it reads nobody has told it the
+ * place of. Such a map is on place nought, and shows whatever happens to lie
+ * there: once that was the shape of a puff where the sky should have been, and
+ * all smoke was green. No error comes of it.
+ */
+function watchMaps() {
+  const P = WebGL2RenderingContext.prototype, whose = new WeakMap(), told = new WeakMap(), drawn = new Set(), untold = [];
+  const MAPS = new Set(['SAMPLER_2D', 'SAMPLER_3D', 'SAMPLER_CUBE', 'SAMPLER_2D_SHADOW', 'SAMPLER_2D_ARRAY', 'SAMPLER_2D_ARRAY_SHADOW',
+    'INT_SAMPLER_2D', 'UNSIGNED_INT_SAMPLER_2D'].map((k) => P[k]));
+  let now = null;
+  const wrap = (name, f) => { const was = P[name]; P[name] = function (...a) { return f.call(this, was, a); }; };
+  const bare = (name) => name.replace(/\[0\]$/, '');
+  wrap('getUniformLocation', function (was, a) { const at = was.apply(this, a); if (at) whose.set(at, a); return at; });
+  for (const name of ['uniform1i', 'uniform1iv']) {
+    wrap(name, function (was, a) {
+      const [prog, uniform] = whose.get(a[0]) || [];
+      if (prog) told.set(prog, (told.get(prog) || new Set()).add(bare(uniform)));
+      return was.apply(this, a);
+    });
+  }
+  wrap('useProgram', function (was, a) { now = a[0]; return was.apply(this, a); });
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    wrap(name, function (was, a) {
+      if (now && !drawn.has(now)) {
+        drawn.add(now);
+        const heard = told.get(now) || new Set();
+        for (let i = 0, n = this.getProgramParameter(now, this.ACTIVE_UNIFORMS); i < n; i++) {
+          const u = this.getActiveUniform(now, i);
+          if (MAPS.has(u.type) && !heard.has(bare(u.name))) untold.push(u.name);
+        }
+      }
+      return was.apply(this, a);
+    });
+  }
+  window.maps = { untold, get programs() { return drawn.size; }, drew: (prog) => !!prog && drawn.has(prog.handle) };
+}
+
 async function run() {
   fs.mkdirSync(SHOTS, { recursive: true });
   const preinstalled = '/opt/pw-browsers/chromium';
@@ -44,6 +83,7 @@ async function run() {
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   const page = await context.newPage();
+  await page.addInitScript(watchMaps);
   // A software rasteriser needs longer than the thirty second default to hand
   // back a frame, on this machine and on a CI runner alike.
   context.setDefaultTimeout(180000);
@@ -370,7 +410,13 @@ async function run() {
 
   // The number row carries the weapons now, so the tiers are on the function
   // keys, and the number row is checked for what it actually does.
+  // Smoke in front of you, so that what draws it is drawn on this tier too.
+  const smoke = () => page.evaluate(() => {
+    const s = window.spreefall, f = s.camera.forward, x = s.camera.position[0] + f[0] * 14, z = s.camera.position[2] + f[2] * 14;
+    for (let i = 0; i < 6; i++) s.effects.smoke(x, s.camera.position[1] + 1, z, i / 6, 3);
+  });
   await page.keyboard.press('F1');
+  await smoke();
   await page.waitForTimeout(1400);
   check('F1 drops to the low quality tier',
     await page.evaluate(() => window.spreefall.renderer.quality) === 'low');
@@ -381,6 +427,7 @@ async function run() {
   // High and ultra are the second renderer. It has to be there, and it has
   // to have put a city on the screen rather than nothing.
   await page.keyboard.press('F8');
+  await smoke();
   await page.waitForTimeout(2600);
   const upper = await page.evaluate(() => {
     const { renderer: r } = window.spreefall;
@@ -399,6 +446,14 @@ async function run() {
   check('F8 goes to ultra, which draws the city through the second renderer without an error',
     upper.quality === 'ultra' && upper.second && upper.passes > 12 && upper.error === 0 && upper.hi - upper.lo > 60,
     JSON.stringify(upper));
+  await smoke();
+  const maps = await page.evaluate(async () => {
+    await window.spreefall.frames(3);
+    const r = window.spreefall.renderer, S = r.smoke, m = window.maps;
+    return { programs: m.programs, untold: m.untold, smoke: [S.prog, S.next, S.over, S.veil.prog].map(m.drew), error: r.gl.getError() };
+  });
+  check('every program that has drawn anything was told where each of its maps lies, those of the smoke on low and on ultra among them',
+    maps.programs > 30 && maps.untold.length === 0 && maps.smoke.every(Boolean) && maps.error === 0, JSON.stringify(maps));
   // Back down: the rest of this is about the page.
   await page.keyboard.press('F1');
   await page.waitForTimeout(600);

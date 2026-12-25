@@ -11,10 +11,15 @@
 // this size costs nothing while it is empty.
 const MAX = 640;
 
+/**
+ * What flies. `wake` is for what has a motor: how wide the smoke is where it
+ * comes out, in metres, and for how many seconds it hangs in the air.
+ */
 export const PROJECTILE = {
   rocket: {
     radius: 0.22, gravity: 0, drag: 0, bounce: 0, armTime: 0.02, maxAge: 7,
     detonateOnContact: true, trail: 'smoke', light: true, spin: 0,
+    wake: [0.21, 3.0],
   },
   grenade: {
     radius: 0.10, gravity: 19.6, drag: 0.12, bounce: 0.42, armTime: 0.25,
@@ -25,6 +30,7 @@ export const PROJECTILE = {
     // weight, so it carries, and it goes off on the first thing it touches.
     radius: 0.09, gravity: 7, drag: 0.02, bounce: 0, armTime: 0.06, maxAge: 9,
     detonateOnContact: true, trail: 'smoke', light: false, spin: 18,
+    wake: [0.05, 0.8],
   },
   incendiary: {
     // Heavier than a grenade and it does not bounce about: it lands where it
@@ -116,6 +122,7 @@ export const PROJECTILE = {
     // the way down. The radius is the warhead's own body, not its blast.
     radius: 0.6, gravity: 19.6, drag: 0, bounce: 0, armTime: 0.1, maxAge: 20,
     detonateOnContact: true, trail: 'smoke', light: true, spin: 2,
+    wake: [0.80, 7],
   },
   bolt: {
     // The arbalest's: flat and very fast, into the first thing it meets, a
@@ -167,6 +174,7 @@ export const PROJECTILE = {
     // Slow on purpose, so it can be watched and steered.
     radius: 0.3, gravity: 0, drag: 0, bounce: 0, armTime: 0.15, maxAge: 18,
     detonateOnContact: true, trail: 'smoke', light: true, spin: 1,
+    wake: [0.32, 5],
   },
   dart: {
     // The dart phone's: flat and quick, into whoever it meets and done.

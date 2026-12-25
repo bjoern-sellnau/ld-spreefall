@@ -1284,9 +1284,9 @@ layout(location = 5) in vec4 iA;    // xyz start, w kind
 layout(location = 6) in vec4 iB;    // xyz end or spread, w life 0..1
 layout(location = 7) in vec4 iC;    // rgb colour, w width
 // Kinds: 0 tracer, 1 spark, 2 muzzle or blast flash, 3 blood, 4 a pool of it
-// on the ground, 5 a column of light standing on the street, 6 smoke. Three,
-// four and six are drawn in a second pass with an ordinary alpha blend; the
-// rest are additive.
+// on the ground, 5 a column of light standing on the street. Three and four
+// are drawn in a second pass with an ordinary alpha blend; the rest are
+// additive. Smoke is not one of these: src/shaders/smoke.js.
 
 out vec2 vUv;
 flat out float vKind;
@@ -1313,7 +1313,7 @@ void main() {
     vec3 toEye = normalize(uCamPos.xyz - mid);
     vec3 side = normalize(cross(normalize(axis), toEye)) * iC.w;
     pos = a + axis * c.x + side * (c.y - 0.5) * 2.0;
-  } else if (iA.w > 4.5 && iA.w < 5.5) {
+  } else if (iA.w > 4.5) {
     // A column standing on the ground, turned to face the eye. iB.x is how
     // tall it is and iC.w how wide.
     vec3 base = iA.xyz;
@@ -1346,8 +1346,6 @@ void main() {
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
     vec3 up = cross(fwd, right);
     float s = iC.w;
-    // Smoke spreads as it rises: three times the size by the time it goes.
-    if (iA.w > 5.5) s *= mix(3.0, 1.0, iB.w);
     pos = centre + right * (c.x - 0.5) * 2.0 * s + up * (c.y - 0.5) * 2.0 * s;
   }
   gl_Position = uViewProj * vec4(pos, 1.0);
@@ -1367,17 +1365,6 @@ ${SOFT_DEPTH}
 
 void shade() {
   float a;
-  if (vKind > 5.5) {
-    // Smoke: a soft round puff, coming in quickly and thinning out slowly,
-    // with a little grain so a column of them is not a stack of discs.
-    vec2 d = vUv - 0.5;
-    float r = length(d) * 2.0;
-    float grain = 0.8 + 0.2 * sin(vSeed * 37.0 + d.x * 9.0) * sin(d.y * 11.0 - vSeed * 13.0);
-    a = pow(max(0.0, 1.0 - r), 1.6) * grain * smoothstep(1.0, 0.85, vLife) * vLife * 0.75;
-    if (a < 0.01) discard;
-    fragColour = vec4(vColour, a);
-    return;
-  }
   if (vKind < 0.5) {
     // Tracer: bright core with a soft edge, fading towards the tail.
     float across = 1.0 - abs(vUv.y - 0.5) * 2.0;
@@ -1426,7 +1413,7 @@ void main() {
   // What lies on the ground lies on it; the rest fades as it nears it.
   bool flat_ = vKind > 3.5 && vKind < 4.5;
   float show = flat_ ? step(-0.06, eyeDepth(textureLod(uSceneDepth, gl_FragCoord.xy * uSoftLens.zw + uSoftShake, 0.0).r) - eyeDepth(gl_FragCoord.z))
-    : inFront(vKind > 5.5 ? 1.1 : vKind > 4.5 ? 0.6 : vKind > 2.5 ? 0.05 : vKind > 1.5 ? 0.7 : 0.10);
+    : inFront(vKind > 4.5 ? 0.6 : vKind > 2.5 ? 0.05 : vKind > 1.5 ? 0.7 : 0.10);
   if (show <= 0.0) discard;
   // The second pass is laid over, the first is added on.
   if (vKind > 2.5) fragColour.a *= show;

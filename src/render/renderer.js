@@ -23,6 +23,7 @@ import { ForceField } from './field.js';
 import { Precip } from './precip.js';
 import { NextPipeline } from './next/pipeline.js';
 import { Lamps } from './lights.js';
+import { Smoke } from './smoke.js';
 import { buildSurfaceMaps } from '../engine/surfaces.js';
 
 // std140 layout, see src/shaders/common.js
@@ -39,9 +40,10 @@ export const QUALITY = {
   // billboard and two triangles, out to farTreeDist, so a wood past the
   // first does not turn into a lawn. Of a house that comes down no more than
   // so many pieces are drawn at once, and the rubble with a corner every one
-  // or two metres and so many lumps to a square of it.
-  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, treeDist: 240, farTreeDist: 700, pieces: 128, rubble: { fine: 1, lumps: 0.5 } },
-  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, treeDist: 420, farTreeDist: 1100, pieces: 256, rubble: { fine: 2, lumps: 0.7 } },
+  // or two metres and so many lumps to a square of it. Of smoke there are no
+  // more puffs in the air than that, and no more layers over the screen.
+  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, treeDist: 240, farTreeDist: 700, pieces: 128, rubble: { fine: 1, lumps: 0.5 }, puffs: 160, layers: 6 },
+  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, treeDist: 420, farTreeDist: 1100, pieces: 256, rubble: { fine: 2, lumps: 0.7 }, puffs: 320, layers: 11 },
   // From here on the frame goes through the second renderer. The scale is
   // smaller because the picture is put together again out of several frames
   // at the size of the screen.
@@ -51,6 +53,7 @@ export const QUALITY = {
     skyWidth: 1536, skyHeight: 384, skySteps: 60, skyLight: 5,
     treeTufts: 42, treeDist: 700, farTreeDist: 1600, lawnReach: 16, lawnThick: 0.42, lawnMap: 224,
     pieces: 512, rubble: { fine: 2, lumps: 1 },
+    puffs: 700, layers: 42, smokePixels: 0.55e6, veil: 256,
   },
   ultra: {
     next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
@@ -58,15 +61,19 @@ export const QUALITY = {
     skyWidth: 2560, skyHeight: 640, skySteps: 84, skyLight: 6,
     treeTufts: 64, treeDist: 900, farTreeDist: 2200, lawnReach: 34, lawnThick: 1, lawnMap: 448,
     pieces: 640, rubble: { fine: 2, lumps: 1.5 },
+    puffs: 1200, layers: 90, smokePixels: 1.0e6, veil: 384,
   },
 };
 
 /** The best the first renderer can do, for a card that cannot run the second. */
-const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600, pieces: 384, rubble: { fine: 2, lumps: 1 } };
+const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600, pieces: 384, rubble: { fine: 2, lumps: 1 }, puffs: 480, layers: 16 };
 
 const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 /** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
 const MOON = [0.050, 0.064, 0.096];
+
+/** What a street gives back of the light that falls on it, as in the shaders. */
+const STREET = [0.200, 0.186, 0.164];
 
 /** How far round you the near shadow map reaches, in metres. */
 const NEAR_REACH = 22;
@@ -87,7 +94,7 @@ export class Renderer {
     this.next = null;
     this.nextFailed = !NextPipeline.possible(caps);
     // What the upper tiers may leave out, from the graphics page.
-    this.options = { occlusion: true, bounce: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true };
+    this.options = { occlusion: true, bounce: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true, smoke: true };
     // How bright the picture is held, and how far the eye may go to hold it.
     this.eyeKey = 0.22;
     this.eyeRange = [0.42, 3.2];
@@ -154,6 +161,9 @@ export class Renderer {
     // layer says where its lists are.
     this.lamps = new Lamps(tiles);
     this.airLight = new Float32Array([1, 1, 1]);
+    // What hangs in the air, see src/render/smoke.js.
+    this.smoke = new Smoke(gl, this.lamps);
+    this.smoke.prog.first((p) => p.int('uShadow0', 4).int('uShadow1', 5));
     this.actors.lightAt = (x, y, z, out) => this.lightAt(x, y, z, out);
     this._lampsWere = 0;
     // The dome over the memorial, see src/render/field.js.
@@ -637,6 +647,8 @@ export class Renderer {
       this.airLight[i] = 0.72 * sky / 0.435 + 0.28 * sun / 1.19;
     }
 
+    this._lightSmoke(zen, hor);
+
     const c = this.cam;
     c.set(camera.viewProj, OFF.viewProj);
     c.set(camera.view, OFF.view);
@@ -687,9 +699,33 @@ export class Renderer {
   }
 
   /**
-   * The light at a point in the air, for smoke and dust and blood: the sky
-   * and the sun, where one stands for a clear noon as the first renderer has
-   * it, and the lamps on top.
+   * What a cloud gets from above, from round about and from the street under
+   * it. The sun is not in it: that is worked out for each corner of a puff.
+   */
+  _lightSmoke(zen, hor) {
+    const { top, side, foot, sun } = this.smoke;
+    if (this.q.next && this.next && !this.debugMode) {
+      this.next.sky.gives(0, 1, 0, top);
+      this.next.sky.gives(0, 0, 0, side);
+    } else {
+      // The first renderer has two colours for the whole sky, and what is lit
+      // by all of it at once is greyer than either.
+      const grey = (lum3(zen) + lum3(hor)) * 0.5;
+      for (let i = 0; i < 3; i++) {
+        top[i] = (zen[i] * 0.45 + hor[i] * 0.55) * 0.6 + grey * 0.4;
+        side[i] = (zen[i] * 0.25 + hor[i] * 0.75) * 0.6 + grey * 0.4;
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      sun[i] = this.sunCol[i];
+      foot[i] = STREET[i] * (this.sunCol[i] * Math.max(0, this.keyDir[1]) * 0.75 + top[i]);
+    }
+  }
+
+  /**
+   * The light at a point in the air, for blood and other drops: the sky and
+   * the sun, where one stands for a clear noon as the first renderer has it,
+   * and the lamps on top.
    */
   lightAt(x, y, z, out) {
     out[0] = this.airLight[0]; out[1] = this.airLight[1]; out[2] = this.airLight[2];
@@ -910,6 +946,7 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.stats.drawCalls++;
     }
+    this.drawSmoke(camera);
     this.drawOver();
     this.drawHand();
     gl.bindVertexArray(null);
@@ -1076,6 +1113,13 @@ export class Renderer {
     this.stats.drawCalls = draws;
     this.stats.triangles = tris;
     this.stats.tiles = visible.length;
+  }
+
+  /** Smoke, dust and fire, as the first renderer draws them: against the depth buffer. */
+  drawSmoke(camera) {
+    if (!this.drawActors || !this.options.smoke || !this.smoke.gather(camera, this.q.layers)) return;
+    this.stats.drawCalls += this.smoke.drawPlain(this.shadowFbo[0].depth, this.shadowFbo[1].depth);
+    this.gl.enable(this.gl.CULL_FACE);
   }
 
   /**

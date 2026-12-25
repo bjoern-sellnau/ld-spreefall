@@ -2467,6 +2467,30 @@ async function main() {
     return near(player) || soldiers.active.some((sd) => sd.alive && near(sd)) || mechs.active.some(near) || vehicles.active.some(near);
   };
 
+  // Smoke and dust lie on the street and go round the houses, as far as those
+  // have been read: which they are where something has been going on.
+  effects.air.ground = (x, z) => world.groundHeight(x, z);
+  effects.air.house = (x, y, z) => {
+    const c = demolition.lattice.columnAt(x, z);
+    return !!c && c.n > 0 && y < c.ys[c.n] && c.stands(c.storey(y));
+  };
+  renderer.smoke.source = effects.air;
+  /** What the air is told once a frame: who is looking, where the sun is, and the wind. */
+  function stepAir() {
+    const air = effects.air, blow = 1.4 + 11 * ((renderer.weather && renderer.weather.wind) || 0);
+    air.most = renderer.q.puffs;
+    air.eye.x = camera.position[0]; air.eye.y = camera.position[1]; air.eye.z = camera.position[2];
+    air.sun = renderer.keyDir;
+    air.wind.x = Math.sin(renderer.windYaw) * blow; air.wind.z = Math.cos(renderer.windYaw) * blow;
+  }
+
+  /** What a motor leaves in the air behind it. A bomb has none. */
+  function wakeStep(dt) {
+    for (const b of projectiles.active) {
+      if (b.alive && b.spec.wake && b.weapon !== 'bomb') effects.air.wake(b, b.spec.wake[0], b.spec.wake[1], dt);
+    }
+  }
+
   /** The dust that comes off whatever is in the air, a puff or two a frame. */
   function fallingStep() {
     demolition.eye.x = camera.position[0]; demolition.eye.z = camera.position[2];
@@ -2748,14 +2772,17 @@ async function main() {
     // The flame on a wall eats into it, slowly.
     if (hit && hit.kind === 'wall') hitWall(hit.x, hit.y, hit.z, WALL.stream * dt);
     const far = hit ? Math.max(1.5, hit.t - 0.6) : reach;
-    // Flame along the cone, thicker and slower the further it has gone.
+    // Out of the mouth of it to where you are looking.
+    const mouth = muzzlePoint(eye), wx = eye.x + dir.x * far - mouth.x, wy = eye.y + dir.y * far - mouth.y, wz = eye.z + dir.z * far - mouth.z;
+    const way = Math.hypot(wx, wy, wz) || 1;
+    effects.jet(mouth, { x: wx / way, y: wy / way, z: wz / way }, way, spec.stream.cone, dt);
+    if (Math.random() < dt * 14) effects.flame(eye.x + dir.x * far, eye.y + dir.y * far - 0.4, eye.z + dir.z * far, 1.6 + far * 0.03, 0.85);
     for (let i = 0; i < 3; i++) {
       const t = 2 + Math.random() * (far - 2);
       const spread = spec.stream.cone * t * 0.5;
       const x = eye.x + dir.x * t + (Math.random() - 0.5) * spread;
       const y = eye.y + dir.y * t + (Math.random() - 0.5) * spread * 0.6;
       const z = eye.z + dir.z * t + (Math.random() - 0.5) * spread;
-      effects.flame(x, y - 0.4, z, 1.1 + t * 0.07, 0.55 + 0.4 * (t / far));
       burnAt(x, y, z, 1.6 + t * spec.stream.cone, dt,
         spec.stream.damagePerSecond, spec.stream.burnPerSecond);
     }
@@ -2766,9 +2793,7 @@ async function main() {
       renderer.addScar(x, y, z, 3.4, 0.5);
     }
     audio.flameLoop(true);
-    state.muzzle = Math.max(state.muzzle, 0.5);
-    effects.flash(eye.x + dir.x * 1.2, eye.y + dir.y * 1.2, eye.z + dir.z * 1.2,
-      2.2, 1.0, 0.55, 0.2, 0.05);
+    state.muzzle = Math.max(state.muzzle, 0.12);
   };
   weapon.onStreamEnd = () => audio.flameLoop(false);
 
@@ -5580,25 +5605,10 @@ async function main() {
     const K = EXTREME.kinds.tornado;
     if (S <= 0) return;
     const g = world.groundHeight(e.fx, e.fz);
-    e.spin = (e.spin || 0) + dt * 2.6;
     // The funnel: dark puffs going round, narrow at the street and wide up
-    // in the cloud, and dust and grit at its foot. Each lives under a second
-    // and goes with the funnel and round it, so the funnel holds together
-    // as it moves instead of leaving a trail; the puffs are as big as the
-    // funnel is wide there, so they close up into a body.
-    const n = Math.round(22 * S);
-    for (let k = 0; k < n; k++) {
-      const h = Math.pow(Math.random(), 1.3) * 130;
-      const r = K.core * (0.25 + h / 50) * (0.55 + Math.random() * 0.45);
-      const a = e.spin * 3 + Math.random() * Math.PI * 2;
-      const p = effects.smoke(e.fx + Math.cos(a) * r, g + h, e.fz + Math.sin(a) * r, 0.7 + Math.random() * 0.2, 1);
-      const turn = 14 + h * 0.1;
-      p.vx = e.path.dx * K.speed - Math.sin(a) * turn;
-      p.vz = e.path.dz * K.speed + Math.cos(a) * turn;
-      p.vy = 2 + Math.random() * 4;
-      p.maxLife = p.life = 0.5 + Math.random() * 0.6;
-      p.size = 1.6 + r * 0.55;
-    }
+    // in the cloud, and dust and grit at its foot. They are held to where it
+    // is now, so it holds together as it moves instead of leaving a trail.
+    effects.air.funnel(e, g, K.core, S, dt);
     if (Math.random() < dt * 6) effects.dust(e.fx, g + 0.5, e.fz, K.core * 0.7);
     for (const sd of [...soldiers.active]) {
       if (!sd.alive || sd.health <= 0 || sd.state === 5 || sd.held) continue;
@@ -11203,6 +11213,7 @@ async function main() {
       const eye = { x: player.x, y: player.y + PLAYER.eye, z: player.z, alive: combat.health > 0 };
       combat.update(worldDt);
       projectiles.update(worldDt);
+      wakeStep(worldDt);
       voidTick(worldDt);
       glowTick();
       gibs.update(worldDt);
@@ -11466,6 +11477,7 @@ async function main() {
     // walking over one in the slow still picks it up.
     pickups.update(worldDt, { x: player.x, y: player.y, z: player.z });
     projectiles.update(worldDt);
+    wakeStep(worldDt);
     voidTick(worldDt);
     glowTick();
     footprintStep(worldDt);
@@ -11727,6 +11739,7 @@ async function main() {
 
     // Screen shake from firing and from explosions, applied to the eye rather
     // than to the aim, so it never moves where your shots go.
+    stepAir();
     effects.update(elapsed);
     // After the effects have aged, so a stroke of lightning struck this frame
     // is drawn at least once however long the frame took.
@@ -11915,6 +11928,7 @@ async function main() {
     const shines = renderer.lamps.sources;
     const there = renderer.drawActors;
     shines.effects = there ? effects.list : null;
+    shines.air = there ? effects.air : null;
     shines.shots = there ? projectiles.active : null;
     shines.vehicles = there ? vehicles.active : null;
     shines.pads = there ? pickups.live : null;

@@ -792,7 +792,7 @@ async function run() {
     for (let i = 0; i < 60 * 5; i++) {
       s.fixedForTest(1 / 60);
       window.keepClear([v]); nobody();
-      if (i === 60) steam = s.effects.list.filter((e) => e.alive && Math.hypot(e.ax - p.x, e.az - p.z) < 6 && e.r > 0.8).length;
+      if (i === 60) steam = s.effects.air.list.filter((e) => e.alive && e.kind === 'steam' && Math.hypot(e.x - p.x, e.z - p.z) < 6).length;
     }
     const gap = Math.hypot(v.x - p.x, v.z - p.z);
     const out = { ok, venting: p.vent > 0, steam, speed: +v.speed.toFixed(2), gap: +gap.toFixed(1) };
@@ -1247,7 +1247,8 @@ async function run() {
       panes: s.state.panesBroken || 0 };
     for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
     await window.spreefall.frames(3);
-    return { low, high, side, pane, smoke: s.effects.list.filter((p) => p.alive && p.kind === 6).length };
+    const smoke = s.effects.air.list.filter((p) => p.alive && (p.kind === 'smoke' || p.kind === 'soot')).length;
+    return { low, high, side, pane, smoke };
   });
   check('rounds into a car make holes in the side they went into, and only above the waistline take the glass with them',
     shotCar.low.holes === 4 && !(shotCar.low.broke & shotCar.pane) && shotCar.high.holes === 8 && (shotCar.high.broke & shotCar.pane)
@@ -1260,7 +1261,7 @@ async function run() {
     const s = window.spreefall;
     const v = window.lastCar;
     const stages = [];
-    const smokeOf = () => s.effects.list.filter((p) => p.alive && p.kind === 6);
+    const smokeOf = () => s.effects.air.list.filter((p) => p.alive && (p.kind === 'smoke' || p.kind === 'soot'));
     let shots = 8;
     s.weapon.select('m16');
     while (v.health > 0 && shots < 60) {

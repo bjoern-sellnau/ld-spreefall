@@ -1159,6 +1159,37 @@ cell about a room.
 Where the numbers come from, what is a source and what is a choice, and what
 went wrong on the way is in `docs/PLAN.md`, phase 157.
 
+## Smoke, dust and fire
+
+A puff of smoke is a body, not a blur. When the game loads it builds sixteen of
+them out of little cubes and works out, for each, how much light comes back from
+the right, the left, above, below, the front and the back. When one is drawn, the
+light that is really there is taken apart the same way: the sun, as far as the
+houses and the rest of the cloud let it through, the sky above, the street below
+and the fire beside it.
+
+- **It goes where smoke goes.** A puff takes in the air it is pushed through, so
+  it grows by fifteen parts in a hundred of its way, slows down and thins out.
+  From that alone a small one stops where it is and a large one rolls down the
+  street, the wind bends a column over, and what is hot rises. Dust goes round
+  houses and up their fronts.
+- **Fire is soot that glows**, in the colour and at the brightness of something
+  that hot, and a moment later it is only soot. Every fire is also a lamp: it
+  lights the street, the fronts, the smoke over it and the wet road.
+- **A cloud is one thing.** It is dark underneath and on the side away from the
+  sun, and at the two upper tiers it throws a shadow. Walk into it and it closes
+  round you.
+- A warhead's cloud is a ring that rolls itself up and draws its stem after it,
+  with a wall of dust going out along the streets. A house coming down pushes the
+  air under it out to all sides. A rocket leaves a line across the sky, a
+  flamethrower throws a liquid that burns, and a tornado hangs out of the cloud it
+  comes from.
+- There is only as much of it as the machine can take: what is counted is how
+  many screens of it lie one over the other, from the front, and what nobody
+  would see behind all the rest is left out.
+
+Where the numbers come from is in `docs/PLAN.md`, phase 158.
+
 ## Trees burn
 
 Anything that goes off sets light to the trees around it, over a radius
@@ -1191,9 +1222,8 @@ sets light to whatever is in it and goes on burning it afterwards. The second
 trigger throws a wall. It is a line of fire eleven metres across that leaves
 you and runs away at a jogging pace, following the ground as it goes, up a
 kerb and down into a crater, burning what it passes over and leaving the road
-itself alight behind it for eleven seconds. The wall is not geometry: it emits
-flame particles along its length, the same way every other fire here is drawn,
-so it costs nothing on the card.
+itself alight behind it for eleven seconds. The wall is not geometry: it is made
+of the same burning puffs as every other fire here.
 
 The incendiary bomb on B is the same idea thrown: a modest blast and then a
 ring of burning pools, so a street is on fire for the next half minute rather

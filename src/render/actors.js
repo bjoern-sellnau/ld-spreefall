@@ -2844,7 +2844,7 @@ export class Actors {
       data[o + 4] = s.bx; data[o + 5] = s.by; data[o + 6] = s.bz;
       data[o + 7] = Math.max(0, s.life / s.maxLife);
       data[o + 8] = s.r; data[o + 9] = s.g; data[o + 10] = s.b; data[o + 11] = s.size;
-      const dull = s.kind === 3 || s.kind === 4 || s.kind === 6;
+      const dull = s.kind === 3 || s.kind === 4;
       if (this.lightAt && (dull || (s.kind === 1 && isDust(s)))) {
         this.lightAt(s.ax, s.ay, s.az, lit);
         // Dust is added to what is behind it, so by day it may not be more

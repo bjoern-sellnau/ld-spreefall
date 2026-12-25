@@ -17,7 +17,8 @@
 //   shafts        the sun in the air, at a quarter
 //   air           reflections, haze and shafts laid over it
 //   looking back  this frame on top of the last ones, at the screen's size
-//   over          sparks, smoke, rain: once each, never remembered
+//   smoke         what hangs in the air, at half the size (render/smoke.js)
+//   over          sparks, rain: once each, never remembered
 //   glow, eye, finish
 //
 // The picture is drawn smaller than the screen, seven tenths of it at the
@@ -108,6 +109,7 @@ export class NextPipeline {
       actors: r.actors.buildSet(toGBuffer, toNext),
     };
     r.setUpWorld(this.set.world);
+    r.smoke.order();
     // The words over the shops: src/render/next/signs.js.
     this.signs = signTexture(gl);
     this.set.world.first((p) => p.int('uSigns', 8));
@@ -237,6 +239,7 @@ export class NextPipeline {
       this.past = [0, 1].map(() => tex(gl.RGBA16F, gl.RGBA, half, outW, outH, gl.LINEAR));
       this.look = this.past.map((p) => keep(new Target(gl, outW, outH, [p, this.shown])));
       this.over = keep(new Target(gl, outW, outH, [this.shown]));
+      this.smoke = null;
       this.glow = [];
       let bw = outW, bh = outH;
       for (let i = 0; i < LEVELS; i++) {
@@ -250,7 +253,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + this.sky.bytes + this.signs.bytes + this.woods.bytes + this.lawn.bytes;
+    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + (this.smoke ? this.smoke.width * this.smoke.height * 8 : 0) + this.sky.bytes + this.signs.bytes + this.woods.bytes + this.lawn.bytes;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -382,12 +385,17 @@ export class NextPipeline {
     const haveAo = ao === r.white ? 0 : bounce ? 2 : 1;
 
     const near = r.shadowNear, s0 = r.shadowFbo[0], s1 = r.shadowFbo[1];
+    const smoky = r.drawActors && r.options.smoke && r.options.shadows && r.smoke.shade(eye, r.keyDir, q.veil), veil = r.smoke.veil;
+    gl.bindVertexArray(r.emptyVao);
     this.light.bind();
     this._space(this._give(this.progLight.use(), {
       uDepth: this.depth, uG0: this.g0, uG1: this.g1, uG2: this.g2, uAo: ao,
       uShadow0: s0.depth, uShadow1: s1.depth, uShadowN: near.depth,
-      uShadow0Raw: [s0.depth, this.plain], uShadowNRaw: [near.depth, this.plain], ...sky,
+      uShadow0Raw: [s0.depth, this.plain], uShadowNRaw: [near.depth, this.plain], uVeil: smoky ? veil.tex : r.white, ...sky,
     }))
+      .vec4('uVeilAt', veil.at[0], veil.at[1], veil.at[2], smoky ? veil.half : 0)
+      .vec4('uVeilRight', veil.right[0], veil.right[1], veil.right[2], veil.deep)
+      .vec4('uVeilUp', veil.up[0], veil.up[1], veil.up[2], 0)
       .mat4('uNearMat', r.nearMat)
       .vec4('uNearInfo', r.nearInfo[0], r.nearInfo[1], r.nearInfo[2], r.nearInfo[3])
       .vec4('uSoft', q.shadowTaps, 1, r.softInfo[0], r.softInfo[1])
@@ -482,6 +490,7 @@ export class NextPipeline {
     // Drawn where the camera really is, not where it was held.
     r.setCamera(camera.viewProj);
     r.camBlock.upload();
+    this._smoke(camera, sky, s0.depth, s1.depth);
     this.over.bind();
     this._give(this.progFinish, {});
     gl.activeTexture(gl.TEXTURE7);
@@ -547,7 +556,8 @@ export class NextPipeline {
       .float('uSharp', w < outW ? 0.8 : 0.45)
       .vec2('uFilm', r.film[0], r.film[1])
       .float('uGrain', r.options.grain ? 0.014 : 0)
-      .float('uFringe', r.options.grain ? 0.005 : 0)
+      // Not in the rain: of a thread as thin as that it leaves a red and a blue one.
+      .float('uFringe', r.options.grain && !(r.cam[116] > 0.02) ? 0.005 : 0)
       .float('uVignette', 0.42)
       .float('uSlow', r.reflex || 0)
       .float('uFlash', r.flash || 0)
@@ -559,6 +569,75 @@ export class NextPipeline {
     for (let k = 0; k < this._units; k++) gl.bindSampler(k, null);
     gl.depthMask(true);
     gl.bindVertexArray(null);
+  }
+
+  /**
+   * What hangs in the air: into a target of its own that is half as wide as
+   * the screen or less, because it is layer upon layer and has no edges worth
+   * more, and from there over the picture.
+   */
+  _smoke(camera, sky, shadow0, shadow1) {
+    const gl = this.gl, r = this.r, q = r.q, S = r.smoke;
+    this.stats.smoke = 0;
+    if (!r.drawActors || !r.options.smoke) return;
+    // Its size first, for how much of it there may be depends on that. It gives
+    // way with the rest of the picture when the machine cannot keep up.
+    const { outW, outH } = this, ease = r.dynamicEnabled ? r.dynamicScale : 1, dots = q.smokePixels * ease * ease;
+    const k = Math.max(2, Math.sqrt(outW * outH / dots));
+    const w = Math.ceil(outW / k), h = Math.ceil(outH / k);
+    const n = S.gather(camera, Math.min(q.layers * 2, q.layers * dots / (w * h)));
+    this.stats.smoke = n;
+    if (!n && !(S.murk[3] > 0)) return;
+    if (!this.smoke || this.smoke.width !== w || this.smoke.height !== h) {
+      if (this.smoke) {
+        const gone = [this.smoke.colours[0], this.smoke];
+        this.large = this.large.filter((x) => !gone.includes(x));
+        this._drop(gone);
+      }
+      const tex = this._tex(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, w, h, gl.NEAREST);
+      this.smoke = new Target(gl, w, h, [tex]);
+      this.large.push(tex, this.smoke);
+    }
+    const T = this.smoke, sx = this.shake[0] / this.width, sy = this.shake[1] / this.height;
+    T.bind();
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+    // Only where there is any: the rest of the screen is not asked.
+    const all = S.murk[3] > 0 || !n, b = S.box, m = 3;
+    const cut = (W, H) => {
+      const x = Math.max(0, Math.floor(b[0] * W) - m), y = Math.max(0, Math.floor(b[1] * H) - m);
+      gl.scissor(x, y, Math.max(1, Math.min(W, Math.ceil(b[2] * W) + m) - x), Math.max(1, Math.min(H, Math.ceil(b[3] * H) + m) - y));
+    };
+    gl.enable(gl.BLEND);
+    if (n) {
+      const p = S.give(S.next.use());
+      const bind = (unit, name, tex) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.bindSampler(unit, null);
+        p.int(name, unit);
+      };
+      bind(3, 'uSceneDepth', this.depth);
+      bind(4, 'uShadow0', shadow0);
+      bind(5, 'uShadow1', shadow1);
+      bind(6, 'uShadeMap', sky.uShadeMap);
+      bind(7, 'uSkyMap', sky.uSkyMap);
+      p.int('uCloudOld', 7).int('uCloudNew', 7);
+      gl.activeTexture(gl.TEXTURE0);
+      p.vec4('uSoftLens', camera.near, camera.far, 1 / w, 1 / h).vec2('uSoftShake', sx, sy);
+      this.sky.give(p, camera.position);
+      S.draw();
+      this.stats.passes++;
+    }
+    this.over.bind();
+    if (!all) { gl.enable(gl.SCISSOR_TEST); cut(outW, outH); }
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(r.emptyVao);
+    this._give(S.over.use(), { uSmoke: T.colours[0], uSceneDepth: this.depth, uKinds: this.g1 })
+      .vec4('uSoftLens', camera.near, camera.far, 1 / outW, 1 / outH).vec2('uSoftShake', sx, sy)
+      .vec4('uMurk', S.murk[0], S.murk[1], S.murk[2], S.murk[3]);
+    this._full();
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
   }
 
   dispose() {

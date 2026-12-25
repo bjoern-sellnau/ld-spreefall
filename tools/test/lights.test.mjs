@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { MAT, FACADE_FLAG, POS_SCALE, HEIGHT_SCALE, VERTEX_STRIDE } from '../../src/shared/constants.js';
-import { Lamps, lanternsIn, isDust, reachOf, LANTERN, MAX_NEAR } from '../../src/render/lights.js';
+import { Lamps, lanternsIn, isDust, fireOf, reachOf, LANTERN, MAX_NEAR } from '../../src/render/lights.js';
 
 /** A tile's mesh with these boxes in it, `[x, y, z, material, flags, height]`. */
 function boxes(list) {
@@ -71,11 +71,34 @@ test('a fire of three hundred sparks is a light or two, not three hundred', () =
   assert.ok(got.data[4] > got.data[6] * 3, 'and it is the colour of the fire');
 });
 
+test('what burns in the air is a light, as strong as it is hot and wide, and what has cooled is none', () => {
+  const puff = (o) => ({ alive: true, wait: 0, x: 4, y: 2, z: -10, size: 1.5, heat: 1, tinted: false, ...o });
+  const hot = fireOf(puff(), [0, 0, 0]), half = fireOf(puff({ heat: 0.5 }), [0, 0, 0]);
+  assert.ok(hot[0] > hot[1] && hot[1] > hot[2] && hot[2] >= 0, `the colour of a fire: ${hot}`);
+  assert.ok(half[0] < hot[0] / 5 && half[1] / half[0] < hot[1] / hot[0], 'at half the heat much less, and redder');
+  assert.deepEqual(fireOf(puff({ heat: 0 }), [9, 9, 9]), [0, 0, 0]);
+  const own = fireOf(puff({ tinted: true, gr: 0.1, gg: 1, gb: 0.4 }), [0, 0, 0]);
+  assert.ok(own[1] > own[0] * 5, 'unless it has a colour of its own');
+  const shine = (list, max = 48) => {
+    const L = new Lamps(null);
+    L.sources.air = { list };
+    const got = L.gather(eye, max, night);
+    return { n: got.count, much: got.count ? got.data[4] : 0 };
+  };
+  assert.equal(shine([puff({ heat: 0.05 }), puff({ alive: false }), puff({ wait: 1 })]).n, 0);
+  const one = shine([puff()]), wide = shine([puff({ size: 3 })]), cool = shine([puff({ heat: 0.5 })]);
+  assert.ok(one.n === 1 && Math.abs(wide.much / one.much - 4) < 0.1 && cool.much < one.much / 5, JSON.stringify({ one, wide, cool }));
+  // The two lower tiers have a dimmer noon and an eye that does not close: a
+  // large fire at night must not wash their picture out.
+  const plain = shine([puff()], MAX_NEAR), large = shine([puff({ size: 20 })], MAX_NEAR);
+  assert.ok(plain.much < one.much * 0.5 && large.much <= 520 && shine([puff({ size: 20 })]).much > 1500, JSON.stringify({ plain, large }));
+});
+
 test('smoke, dust and blood give no light, and take what there is', () => {
   const grey = { r: 0.42, g: 0.395, b: 0.355 }, ember = { r: 1, g: 0.55, b: 0.2 };
   assert.ok(isDust(grey) && !isDust(ember));
   const L = new Lamps(null);
-  L.sources.effects = [1, 3, 4, 6].map((kind) => ({ alive: true, kind, ax: 5, ay: 1, az: -5, ...grey, size: 1, life: 1, maxLife: 1 }));
+  L.sources.effects = [1, 3, 4].map((kind) => ({ alive: true, kind, ax: 5, ay: 1, az: -5, ...grey, size: 1, life: 1, maxLife: 1 }));
   assert.equal(L.gather(eye, 48, night).count, 0);
   L.sources.effects = null;
   L.sources.more = [{ x: 0, y: 1, z: -10, r: 1, g: 0.5, b: 0.1, power: 60 }];

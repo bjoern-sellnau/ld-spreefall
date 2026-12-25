@@ -20,6 +20,7 @@
 import { MAT, FACADE_FLAG, POS_SCALE, HEIGHT_SCALE, VERTEX_STRIDE } from '../shared/constants.js';
 import { tileMesh } from '../engine/world.js';
 import { clamp } from '../engine/math.js';
+import { glowOf } from '../engine/puffmaps.js';
 
 /** How many can be handed over in one frame. */
 export const MAX_LAMPS = 96;
@@ -111,11 +112,45 @@ class Lamp {
   }
 }
 
-/** Whether a spark is dust and not an ember: grey, too dim to glow, or gas. */
+/** Whether a spark only takes light and gives none: grey, too dim to glow, or a drop of poison. */
 export function isDust(s) {
   const top = Math.max(s.r, s.g, s.b);
   return top < 0.55 || Math.max(top - s.r, top - s.g, top - s.b) < 0.18 || (s.g === top && top < 0.7);
 }
+
+// What burns is soot, and it glows by how hot it is: from the red of a coal at
+// fifteen hundred kelvin to the yellow of a flame at two thousand seven hundred
+// and beyond. Both the colour and how much of it there is follow from that, so
+// a fire that cools does not fade, it goes out: at half the heat a fifteenth of
+// the light is left.
+const WARM = Array.from({ length: 34 }, (_, i) => {
+  const c = glowOf(1500 + 1250 * (i / 32) * 1.3), much = 11 * c.power / glowOf(2750).power;
+  return [c.r * much, c.g * much, c.b * much];
+});
+
+/**
+ * The light of a puff that burns, a white wall in the noon sun being about
+ * three: how bright by how hot, and what colour, unless it has one of its own.
+ */
+export function fireOf(p, out) {
+  if (!(p.heat > 0.01)) { out[0] = out[1] = out[2] = 0; return out; }
+  const h = Math.min(1.3, p.heat);
+  if (p.tinted) {
+    const much = 11 * Math.pow(h, 2.4);
+    out[0] = p.gr * much; out[1] = p.gg * much; out[2] = p.gb * much;
+    return out;
+  }
+  const at = h / 1.3 * 32, i = Math.floor(at), t = at - i, a = WARM[i], b = WARM[i + 1];
+  out[0] = a[0] + (b[0] - a[0]) * t; out[1] = a[1] + (b[1] - a[1]) * t; out[2] = a[2] + (b[2] - a[2]) * t;
+  return out;
+}
+
+/**
+ * What a fire may give on the two lower tiers. Their noon is two fifths of the
+ * other two's, and their eye does not get used to the light: a car going up at
+ * night would leave nothing but white.
+ */
+const PLAIN_FIRE = { share: 0.4, most: 520 };
 
 /** How far a lamp of this power is worth following, down to this much light. */
 export const reachOf = (power, least) => clamp(Math.sqrt(power / least), 1.5, 95);
@@ -126,10 +161,11 @@ export class Lamps {
   constructor(tiles) {
     this.tiles = tiles;
     /** What the game keeps anyway, by reference, or null. */
-    this.sources = { effects: null, shots: null, vehicles: null, pads: null, signals: null, muzzle: null, more: null };
+    this.sources = { effects: null, air: null, shots: null, vehicles: null, pads: null, signals: null, muzzle: null, more: null };
     this.data = new Float32Array(MAX_LAMPS * 12);
     this.count = 0;
     this.haze = 0;
+    this._fire = [0, 0, 0];
     this.enabled = true;
     this._pool = [];
     this._n = 0;
@@ -185,9 +221,23 @@ export class Lamps {
     }
   }
 
-  /** Explosions, fires, sparks and the columns of light, out of one pool. */
+  /**
+   * What burns in the air, which is the fire itself: a ball of it gives as
+   * much as it is bright and wide. Half of that, because in a heap of them
+   * each stands in front of another.
+   */
+  _fromAir(list, eye) {
+    for (const p of list) {
+      if (!p.alive || p.heat < 0.12 || p.wait > 0) continue;
+      const dx = p.x - eye[0], dz = p.z - eye[2];
+      if (dx * dx + dz * dz > 700 * 700) continue;
+      const c = fireOf(p, this._fire), top = Math.max(c[0], c[1], c[2]);
+      this._burn(p.x, p.y, p.z, c[0] / top, c[1] / top, c[2] / top, top * p.size * p.size * 0.5);
+    }
+  }
+
+  /** Explosions, sparks and the columns of light, out of one pool. */
   _fromEffects(list, eye, least) {
-    for (const c of this._cell) c.live = false;
     for (const s of list) {
       if (!s.alive) continue;
       const k = s.kind;
@@ -210,10 +260,14 @@ export class Lamps {
           clamp(s.size * s.size, 0.2, 40) * 16 * Math.min(top, 2), true);
       }
     }
+  }
+
+  /** And every box with fire in it is a light. */
+  _light(least) {
     for (const c of this._cell) {
       if (!c.live || c.p < 0.25) continue;
       const w = 1 / c.w;
-      const p = Math.min(c.p, 6000);
+      const p = this._few ? Math.min(c.p * PLAIN_FIRE.share, PLAIN_FIRE.most) : Math.min(c.p, 6000);
       this.bulb(c.x * w, c.y * w + 0.25, c.z * w, c.r * w, c.g * w, c.b * w, p, reachOf(p, least), 0.25);
     }
   }
@@ -296,7 +350,10 @@ export class Lamps {
     // by night until it no longer shows at all.
     const dark = clamp(sky.night, 0, 1);
     const least = 0.45 * (1 - dark) + 0.06 * dark;
+    for (const c of this._cell) c.live = false;
+    if (S.air) this._fromAir(S.air.list, eye);
     if (S.effects) this._fromEffects(S.effects, eye, least);
+    this._light(least);
     if (S.shots) {
       for (const b of S.shots) {
         if (b.alive === false) continue;
@@ -358,9 +415,9 @@ export class Lamps {
 
   /**
    * What the lamps of this frame, or of the last one if it has not been asked
-   * for yet, put on a puff of smoke: from all round, because it has no side
-   * that faces them, and never more than it takes to turn it the colour of
-   * the fire it stands over.
+   * for yet, put on a drop of blood or poison in the air: from all round,
+   * because it has no side that faces them, and never more than it takes to
+   * turn it the colour of the fire beside it. Smoke has sides: see `toward`.
    */
   onSmoke(x, y, z, out) {
     const n = Math.min(this._few ? 6 : 24, this._picked.length);
@@ -382,6 +439,38 @@ export class Lamps {
     const top = Math.max(r, g, b, 1e-6);
     const hold = Math.min(1, 2.6 / top);
     out[0] += r * hold; out[1] += g * hold; out[2] += b * hold;
+    return out;
+  }
+
+  /**
+   * What the lamps put on a place in the air, and which way most of it comes
+   * from: a cloud beside a fire is lit on the side of the fire.
+   * @param {Float32Array|number[]} out the light in the first three, the way to it in the next
+   * @param {number} [size] how far it is from the middle to the edge of what is
+   *   lit: a lamp in the middle of a large cloud lights the bit round itself
+   */
+  toward(x, y, z, out, size = 0) {
+    const n = Math.min(this._few ? 6 : 24, this._picked.length), wide = size * size * 0.5;
+    let r = 0, g = 0, b = 0, ax = 0, ay = 0, az = 0;
+    for (let i = 0; i < n; i++) {
+      const l = this._picked[i];
+      const dx = l.x - x, dy = l.y - y, dz = l.z - z;
+      const d2 = dx * dx + dy * dy + dz * dz, R2 = l.reach * l.reach;
+      if (d2 >= R2) continue;
+      const d = Math.sqrt(d2 + 1e-4);
+      let k = 1 - (d2 * d2) / (R2 * R2);
+      // A fire is no point: from inside it, it is all round.
+      k = k * k / (d2 + 3 + l.reach * 0.12 + wide);
+      if (l.edge > -1.5) k *= clamp((-(dx * l.ax + dy * l.ay + dz * l.az) / d - l.edge) / ((1 - l.edge) * 0.45), 0, 1);
+      if (k <= 0) continue;
+      const w = (l.r + l.g + l.b) * k / d;
+      r += l.r * k; g += l.g * k; b += l.b * k;
+      ax += dx * w; ay += dy * w; az += dz * w;
+    }
+    // Never more than the fire itself is bright.
+    const hold = 1 / (1 + Math.max(r, g, b) * (this._few ? 0.12 / PLAIN_FIRE.share : 0.12));
+    out[0] = r * hold; out[1] = g * hold; out[2] = b * hold;
+    out[3] = ax; out[4] = ay; out[5] = az;
     return out;
   }
 

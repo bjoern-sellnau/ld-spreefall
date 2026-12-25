@@ -11,6 +11,7 @@
 import { VERSION, CAMERA_BLOCK, NOISE, FULLSCREEN_VS } from './common.js';
 import { GBUFFER_IN } from './gbuffer.js';
 import { SKY_PARTS, SKY_NEXT } from './clouds.js';
+import { VEIL_IN } from './smoke.js';
 
 export { FULLSCREEN_VS };
 
@@ -390,6 +391,7 @@ uniform sampler2D uG0;
 uniform sampler2D uG1;
 uniform sampler2D uG2;
 uniform sampler2D uAo;
+${VEIL_IN}
 uniform vec4 uContact;     // x steps, y metres
 uniform vec2 uFull;
 uniform float uDrawSky;
@@ -468,7 +470,7 @@ void main() {
   if (ndl > 0.0 || kind == 2) {
     shadow = sunShadow(world, n, dist, turn);
     if (shadow > 0.01 && kind != 3 && (kind != 2 || n.y > 0.7)) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
-    shadow *= cloudShade(world);
+    shadow *= cloudShade(world) * veil(rel);
   }
   vec4 near = kind == 3 || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
   float seen = g0.a * near.a;
