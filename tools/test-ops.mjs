@@ -90,7 +90,7 @@ async function run() {
       }
     }
     // The line is drawn with the frame, not the step.
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     return { n: sites.length, minGap: Math.round(minGap), boxed, budget: s.soldiers.budget + s.drones.budget + s.jets.budget,
       first: sites[0] ? { id: sites[0].id, x: sites[0].x, z: sites[0].z } : null,
       hud: document.getElementById('ops').textContent };
@@ -105,7 +105,7 @@ async function run() {
   // --- the compass, a mark of your own, and the order at the top ------------
   const compass = await page.evaluate(async () => {
     const s = window.spreefall;
-    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const frame = () => s.frames(2);
     const site = s.campaign.allSites()[0];
     // Facing the first camp: it is on the bar, in the middle.
     s.teleport(site.x + 300, site.z);
@@ -160,7 +160,7 @@ async function run() {
   await page.waitForTimeout(300);
   const toMark = await page.evaluate(async () => {
     const s = window.spreefall;
-    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const frame = () => s.frames(2);
     const w = s.state.waypoint;
     if (!w) return null;
     // Face it, and it is in the middle of the bar.
@@ -416,7 +416,7 @@ async function run() {
       if (run.alarm) alarm = i / 60;
     }
     s.combat.hurt = hurt;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     return { behind: +behind.toFixed(2), half: +half.toFixed(1), sure: +sure.toFixed(1), alarm: +alarm.toFixed(1),
       alertAll: run.guards.every((x) => x.post.alert), hud: document.getElementById('opsalert').textContent,
       siren: s.tactics.drawList(s.player.x, s.player.z).some((c) => c.alarm) };
@@ -900,7 +900,7 @@ async function run() {
     s.look(Math.atan2(-fx, -fz) * 180 / Math.PI, -10);
     s.camera.update(16 / 10);
     const offered = s.takedownTarget() === g;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const hint = document.getElementById('ridehintname').textContent;
     window.T = { g, run };
     return { offered, hint };
@@ -921,11 +921,11 @@ async function run() {
     s.weapon.select('marksman');
     s.setAim(true);
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const on = !document.getElementById('scope').classList.contains('hidden');
     s.setAim(false);
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const off = document.getElementById('scope').classList.contains('hidden');
     return { on, off };
   });
@@ -1430,13 +1430,13 @@ async function run() {
     // In the air: not in the hand, and the world slowed while it flies.
     s.fixedForTest(1 / 60);
     const slowed = s.state.timeScale <= 0.41;
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const empty = s.renderer.viewmodel === null;
     for (let i = 0; i < 60 * 8 && s.weapon.carried.shieldsaw.ammo !== 1; i++) s.fixedForTest(1 / 60);
     s.fixedForTest(1 / 60);
     const out = { thrown, slowed, empty, after: +s.state.timeScale.toFixed(2),
       both: a.health < a.maxHealth && b.health < b.maxHealth, back: s.weapon.carried.shieldsaw.ammo === 1 };
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     out.inHand = !!s.renderer.viewmodel;
     // Where the disc is on the screen: its middle and its edge nearest the
     // middle, from the pose and the viewmodel's own 55 degree lens, as
@@ -1456,7 +1456,7 @@ async function run() {
     const before = s.combat.health + s.combat.shield;
     s.setAim(true);
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     out.up = onScreen();
     const eye = { x: s.player.x, y: s.player.y + 1.2, z: s.player.z };
     s.projectiles.launch('fireball', { x: eye.x + f.x * 12, y: eye.y, z: eye.z + f.z * 12,

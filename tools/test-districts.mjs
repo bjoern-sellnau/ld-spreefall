@@ -127,7 +127,7 @@ async function run() {
     const mid = (home.bounds.minZ + home.bounds.maxZ) / 2;
     // Start in the middle, where the far edge is further off than the reach.
     s.teleport((home.bounds.minX + home.bounds.maxX) / 2, mid);
-    for (let i = 0; i < 60; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(60);
     const west = s.world.idAt(home.bounds.minX - 40, mid);
     const fromMiddle = s.world.loadedIds.slice();
     // Then walk at the western boundary, the way a player gets there.
@@ -136,13 +136,13 @@ async function run() {
     let card = false;
     for (let i = 0; i < 300; i++) {
       s.player.step(1 / 60, -5.2, 0, false);
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.crossingShown()) card = true;
     }
     const atEdge = s.world.loadedIds.slice();
     // And over it, which is where the card used to be.
     s.teleport(home.bounds.minX - 60, mid);
-    for (let i = 0; i < 40; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(40);
     return {
       west, fromMiddle, atEdge, card,
       cardOver: s.crossingShown(),
@@ -187,7 +187,7 @@ async function run() {
     s.world.unloadDistrict(home.id);
     const back = s.crossInto(cx, cz);
     // Read the screen while it is still up, then let the load finish.
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     window.__crossBack = back;
     const line = document.getElementById('crosssightline');
     const shown = {
@@ -397,7 +397,7 @@ async function run() {
         const wasDown = !!(s.state.death || (down && !down.classList.contains('hidden')));
         if (wasDown) {
           document.getElementById('downbtn').click();
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
         }
         const home = s.world.entryFor(s.world.home);
         const hx = (home.bounds.minX + home.bounds.maxX) / 2;
@@ -425,7 +425,7 @@ async function run() {
         // has gone is a crash on the next frame rather than on this one.
         for (let i = 0; i < 90; i++) {
           s.player.step(1 / 60, 2, 0, false);
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
         }
         let onCard = 0;
         for (let j = 0; j < homeTiles.nz; j++) {
@@ -465,7 +465,7 @@ async function run() {
     // zoom that comes to is worked out on the next draw, against the canvas
     // it has once it is enlarged. So it is measured after it has been drawn,
     // and measured in metres, which is what the opening is written in.
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const v = s.minimap._view;
     const span = v ? Math.round(s.minimap.canvas.width / v.scale) : 0;
     s.minimap.zoom = 1; s.minimap.openSpan = 0; s.minimap.centre = null;
@@ -541,7 +541,7 @@ async function run() {
       let card = 0, overBuilt = 0, overNothing = 0, sawCoarse = 0, peakMB = 0;
       const holes = [];
       for (let i = 0; i < 1800; i++) {
-        await new Promise((r) => requestAnimationFrame(r));
+        await window.spreefall.frames();
         if (s.crossingShown()) card++;
         const c = s.camera.position;
         const under = s.world.entryAt(c[0], c[2]);
@@ -568,7 +568,7 @@ async function run() {
       }
       // And a moment of standing still afterwards, so the walking streamer
       // has run at least once before this is asked what is held.
-      for (let i = 0; i < 60; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(60);
       return {
         started,
         loadedAtStart,
@@ -599,12 +599,12 @@ async function run() {
     const modeAtStart = s.state.mode;
     await s.crossInto(81, 0);
     s.teleport(81, 0);
-    for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(30);
     // The simulation only steps on foot. On the live city the blast here did
     // nothing three runs running, nor did anything after it that needs the
     // walk mode, so wait for it, and say what it was if it never comes.
     for (let i = 0; i < 600 && s.state.mode !== 'walk'; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const modeAtBlast = s.state.mode;
     s.demolition.reset();
@@ -651,7 +651,7 @@ async function run() {
     s.teleport(fx, fz);
     // It is let go on the streamer's next pass rather than the instant you
     // arrive, so give it a few.
-    for (let i = 0; i < 120; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(120);
     // A deploy with three districts built has nothing beyond the drop
     // distance: every built district is next door to the middle, and the one
     // you came from is held behind you, as it should be. What this is about is
@@ -667,7 +667,7 @@ async function run() {
     }
     await s.crossInto(x, z);
     s.teleport(x, z);
-    for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(30);
     return {
       scars: s.world.scarCount,
       gone,

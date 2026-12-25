@@ -89,7 +89,7 @@ async function run() {
   });
   await page.waitForTimeout(4000);
 
-  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const frame = () => page.evaluate(() => window.spreefall.frames(2));
   const set = (kind) => page.evaluate((k) => {
     const s = window.spreefall;
     s.weather.setOff(false);
@@ -103,7 +103,8 @@ async function run() {
     const w = s.weatherNow();
     const c = s.renderer.cam;
     return { kind: w.kind, rain: w.rain, snow: w.snow, visibility: w.visibility, extinction: w.extinction,
-      drawn: s.precipDrawn(), uWeather: [...c.slice(c.length - 4)],
+      // Where uWeather is in the camera block of src/shaders/common.js.
+      drawn: s.precipDrawn(), uWeather: [...c.slice(112, 116)],
       sight: s.soldiers.sightScale, wet: s.weather.wet, cover: s.weather.cover };
   });
   const fogUniform = () => page.evaluate(() => {
@@ -156,7 +157,7 @@ async function run() {
     let told = 0;
     s.weather.onStrike = (e) => { s.weather.onStrike = orig; told = e.strokes; orig({ ...e, bearing: fwd, distance: 1500, delay: 1500 / 343 }); };
     s.weather.strikeIn = 0;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const bolt = s.effects.list.filter((p) => p.alive && p.kind === 0 && p.size > 1);
     // Held still for the picture: the strokes are gone in a quarter second.
     s.effects._update = s.effects.update;
@@ -242,7 +243,7 @@ async function run() {
     out.lightning = s.weather.lightning;
     s.weather.strikeIn = 0;
     const before = s.state.strikes || 0;
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     out.struck = (s.state.strikes || 0) - before;
     document.querySelector('#cheatweathervalues button[data-wx=lightning]').click();
     chip('random').click();
@@ -304,7 +305,7 @@ async function run() {
     const s = window.spreefall, sh = window.wx.sh;
     const dx = sh.x - s.player.x, dz = sh.z - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, pitch);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
   }, pitch);
 
   const shelters = await page.evaluate(() => {
@@ -399,7 +400,7 @@ async function run() {
     const car = s.vehicles.spawn('car', window.wx.at(-8, -12).x, window.wx.at(-8, -12).z, sh.yaw);
     s.ionStrike(car.x, car.z);
     s.ionStrike(sh.x, sh.z);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     return { outside: outside.alive && outside.health > 0, charred: outside.charred, inside: inside.alive && inside.health > 0,
       broken: sh.broken, car: +(car.health / car.maxHealth).toFixed(2), strikes: s.state.ionStrikes || 0 };
   });
@@ -443,7 +444,7 @@ async function run() {
     for (let t = 0; t < 8 && Math.hypot(e.fx - s.player.x, e.fz - s.player.z) > 55; t += 1 / 30) s.fixedForTest(1 / 30);
     const dx = e.fx - s.player.x, dz = e.fz - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, 16);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
   });
   await page.screenshot({ path: path.join(SHOTS, 'extreme-03-tornado.png') });
   const twister = await page.evaluate(() => {
@@ -469,7 +470,7 @@ async function run() {
     s.extreme.announce('fire', sh.x, sh.z, Math.random, 0);
     const hp = s.combat.health + s.combat.shield, lit = s.state.treesLit || 0;
     for (let t = 0; t < 12; t += 1 / 30) s.fixedForTest(1 / 30);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     return { inside: inside.alive && inside.health > 0, outside: outside.alive && outside.health > 0, charred: outside.charred,
       lit: (s.state.treesLit || 0) - lit, drawn: s.precipDrawn(), lost: +(hp - s.combat.health - s.combat.shield).toFixed(1) };
   });
@@ -523,7 +524,7 @@ async function run() {
   const gateDry = await page.evaluate(async () => {
     const s = window.spreefall;
     s.look(-62, 24);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const dry = s.renderer.weather && s.renderer.weather.dry;
     const tag = document.getElementById('wxcover');
     return { dry: dry ? dry.map((v) => +v.toFixed(1)) : null, ground: +s.world.groundHeight(s.player.x, s.player.z).toFixed(1),

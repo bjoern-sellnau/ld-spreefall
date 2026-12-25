@@ -6761,6 +6761,71 @@ any tier, hour and weather, for comparing two states of a shader.
 - Screenshot: [light from a shop window at night](screenshots/v2-05-shop-light.png).
 - Checks: lights.test.mjs has one more, for the traffic lights and the gas.
 
+## 154. v2: what a wet street shows
+
+- The two upper tiers now find reflections in the picture itself: a puddle
+  shows the house behind it, the Spree shows its far bank, and at night a wet
+  road pulls the shop windows out into streaks.
+- One ray a pixel at half the size. Which way it goes is drawn at random from
+  the ways the tiny facets of a surface that rough really lie, which is what
+  makes the streaks long towards you and narrow across. Then every pixel asks
+  its neighbours for what their rays found, and the last frames for what
+  theirs did ([Stachowiak 2015](https://www.ea.com/news/stochastic-screen-space-reflections),
+  with [slides](https://www.slideshare.net/slideshow/stochastic-screenspace-reflections/51840375)).
+- What a mirror shows does not stand where the mirror is but behind it, as far
+  as it stands in front of it. The last frame is looked up at that place, or
+  every reflection would smear as you walk
+  ([Stingray's write up](https://bitsquid.blogspot.com/2017/06)).
+- Wet things are darker and shine more, because water fills the pores: the
+  city's shaders did that already ([Jensen, Legakis and Dorsey 1999](https://graphics.cs.yale.edu/publications/rendering-wet-materials),
+  [Lagarde on wet surfaces](https://www.fxguide.com/?p=42356)). New is that
+  something can be seen in them.
+- Three things that went wrong with the river, for the next time:
+  - Waves threw rays down into the water. Off a flat surface such a ray now
+    comes back up, as light between waves does.
+  - At a flat angle one pixel is six metres of river, and a ray found the very
+    pixel it had started from. A hit on the ray's own plane no longer counts.
+  - The baked shade of the embankment lay over the water as well and halved
+    what it mirrored. Water now sees the whole sky.
+- Rain is thin again: 7 mm wide and never under a pixel, fainter instead, gone
+  within arm's reach of the eye, and lit by the eight lamps nearest to you, so
+  it glitters under a lantern and not in the dark between two.
+- Screenshots: [a wet street at night](screenshots/v2-06-wet-night.png),
+  [the Spree](screenshots/v2-07-spree.png).
+
+### Fixed on the way: 443 frames in front of the card
+
+- The city and the machines suites had been getting slower with every phase
+  and now stood still for minutes. It was not the new renderer: on the state
+  before it, run side by side, the same check failed.
+- After twenty buildings had come down, Chromium with a card made of software
+  had **443 finished frames waiting, the oldest for 62 seconds**, and the
+  graphics process grew by 8 MB a second, because every waiting frame keeps
+  its own copy of the buffers written for it. Nothing in the page noticed. The
+  dynamic resolution, which goes by the time between frames, saw nothing
+  either.
+- `src/engine/gate.js` puts a fence behind every frame. With three of them
+  still standing the game lets the browser's callback go by, and the next
+  frame is as long as the wait was. Measured again the same way: at most 5
+  waiting, the oldest for 0.3 seconds, and 322 MB instead of 1,127 and rising.
+  With a slow real card the same gate is what keeps the picture from lagging
+  behind the mouse.
+- The checks used to count the browser's callbacks. They now count the game's
+  own frames, `await spreefall.frames(4)`, 140 places in eleven suites. A
+  suite takes between 23 seconds and three and a half minutes now, with two of
+  them side by side; some had taken ten minutes and more alone.
+- Two checks had only passed because the game's clock ran behind the wall's.
+  One waited for a burning wreck in real time. The other found a real fault:
+  putting the parked cars back left the ones on fire in their queue, and they
+  went up afterwards out of a car with nothing wrong with it.
+- A second one: the white piece of a health bar, the part a shot just took,
+  began to drain in the very frame of the hit. On a slow machine it was gone
+  before it had been drawn once. It is whole in that frame now.
+- And a check that had never been able to pass with the whole city built: it
+  looked at the district with the most streets, which lies off the map. It
+  takes the busiest one that is on it.
+- Checks: gate.test.mjs, five of them.
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

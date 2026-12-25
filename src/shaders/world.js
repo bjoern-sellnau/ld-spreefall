@@ -801,14 +801,15 @@ Surface water() {
   float gone = smoothstep(0.05, 1.6, foot);
   slope *= 1.0 - gone * 0.86;
   if (uNext.x > 0.01) {
-    slope += rainRings(p, t) * 0.20 * min(uNext.x, 1.0) * (1.0 - smoothstep(0.02, 0.12, foot));
+    slope += rainRings(p, t) * 0.14 * min(uNext.x, 1.0) * (1.0 - smoothstep(0.010, 0.05, foot));
   }
   vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
   s.normal = n;
   vec3 deep = vec3(0.022, 0.040, 0.040);
 #ifdef GBUFFER
   s.albedo = deep;
-  s.roughness = mix(0.035, 0.22, gone);
+  // Rings too small to be drawn roughen it as well.
+  s.roughness = mix(0.035, 0.22, max(gone, 0.45 * min(uNext.x, 1.0) * smoothstep(0.010, 0.05, foot)));
 #else
   vec3 view = normalize(uCamPos.xyz - vWorld);
   vec3 refl = reflect(-view, n);
@@ -1218,9 +1219,10 @@ void main() {
         // rings where the rain lands in it.
         vec3 flat_ = vec3(0.0, 1.0, 0.0);
         if (uNext.x > 0.01) {
-          vec2 ring = rainRings(vWorld.xz, uCamPos.w) * 0.22 * min(uNext.x, 1.0)
-            * (1.0 - smoothstep(0.012, 0.07, groundFootprint()));
+          float tiny = smoothstep(0.008, 0.035, groundFootprint());
+          vec2 ring = rainRings(vWorld.xz, uCamPos.w) * 0.13 * min(uNext.x, 1.0) * (1.0 - tiny);
           flat_ = normalize(vec3(-ring.x, 1.0, -ring.y));
+          s.roughness = mix(s.roughness, 0.14 * min(uNext.x, 1.0), pool * tiny * 0.8);
         }
         n = normalize(mix(n, flat_, pool));
 #endif
@@ -1241,7 +1243,7 @@ void main() {
   float seen = max(inside, smoothstep(0.3, 0.8, vFall));
   s.albedo *= mix(0.09, 1.0, seen);
   s.emissive *= mix(0.09, 1.0, seen);
-  writeSurface(s.albedo, mix(0.55, 1.0, vAo), n, s.roughness,
+  writeSurface(s.albedo, m == ${MAT.WATER}u ? 1.0 : mix(0.55, 1.0, vAo), n, s.roughness,
     s.metallic > 0.5 ? 1.0 : 0.0, s.emissive);
 #else
   vec3 diffuse = s.albedo * (direct + ambient + lampLight(vWorld - uCamPos.xyz, n));

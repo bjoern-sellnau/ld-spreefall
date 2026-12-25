@@ -187,7 +187,7 @@ async function run() {
     }
     const d = window.T.park(off[0], off[1], off[2]);
     window.T.aimAt(d);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const before = d.health;
     const holstered = s.weapon.holstered;
     s.weapon.update(1 / 60, true, { x: s.player.x, y: s.player.y + 1.7, z: s.player.z },
@@ -275,11 +275,7 @@ async function run() {
     `${keepOut.insideEver} of ${keepOut.frames} frames inside`);
 
   // --- a bar over what is trying to kill you --------------------------------
-  const frames = (n) => page.evaluate((k) => new Promise((done) => {
-    let i = 0;
-    const step = () => (++i >= k ? done() : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  }), n);
+  const frames = (n) => page.evaluate((k) => window.spreefall.frames(k), n);
   await page.evaluate(() => {
     const s = window.spreefall;
     s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.soldiers.reset();
@@ -312,7 +308,7 @@ async function run() {
     s.weapon.spread = 0;
     s.shoot();
   });
-  await frames(2);
+  await frames(1);
   const hit = await readBars();
   await page.evaluate(() => {
     const s = window.spreefall;

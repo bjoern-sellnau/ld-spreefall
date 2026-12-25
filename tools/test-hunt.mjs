@@ -53,7 +53,7 @@ async function run() {
     s.startOps();
     s.state.opsTravel = false;
     for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     return { lit, note, mode: s.campaign.mode, sites: s.campaign.allSites().length, camps: s.tactics.enabled,
       weapon: s.weapon.id, kit: s.weapon.kit && s.weapon.kit.join(' '), hud: document.getElementById('ops').textContent,
       suit: !document.getElementById('suit').classList.contains('hidden') };
@@ -97,7 +97,7 @@ async function run() {
     s.combat.hurt = () => false;
     for (let i = 0; i < 60 * 6; i++) s.fixedForTest(1 / 60);
     // The edge of the screen is drawn with the frame.
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const out = { cloak: s.suit.cloak, hidden: s.suit.hidden, suspicion: +g.suspicion.toFixed(2), spotted: run.spotted,
       fx: document.getElementById('suitfx').className };
     // Walking straight into him, he knows.
@@ -370,7 +370,7 @@ async function run() {
     // The scan counts at most a tenth of a second a frame, so on a slow
     // renderer it is frames that have to pass, not a second and a half.
     for (let i = 0; i < 240 && !s.visor.tags.has(window.huntGuard.g); i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const out = { up: s.visor.up, fov: s.camera.fov, tags: s.visor.tags.size, tagged: s.visor.tags.has(window.huntGuard.g),
       drawn: s.visor.last ? s.visor.last.drawnTags : 0 };
@@ -383,7 +383,7 @@ async function run() {
     // Nothing in sight anywhere: the tag is still drawn over him.
     const los = s.world.lineOfSight;
     s.world.lineOfSight = () => false;
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const out = { up: s.visor.up, drawn: s.visor.last ? s.visor.last.drawnTags : 0 };
     s.world.lineOfSight = los;
     return out;
@@ -397,7 +397,7 @@ async function run() {
   const nano = await page.evaluate(async () => {
     const s = window.spreefall;
     // Frames rather than a wait on the clock, for the same reason as the scan.
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     const out = { on: s.suit.nano, filtered: document.getElementById('view').classList.contains('nano'),
       warm: s.visor.last ? s.visor.last.warm : 0, energy: Math.round(s.suit.energy) };
     return out;
@@ -452,7 +452,7 @@ async function run() {
     s.cheatMenu(true);
     document.querySelector('[data-bowhold="upright"]').click();
     s.cheatMenu(false);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await window.spreefall.frames(3);
     const uprightX = +s.renderer.viewmodel.x.toFixed(3);
     s.cheatMenu(true);
     document.querySelector('[data-bowhold="flat"]').click();
@@ -670,7 +670,7 @@ async function run() {
     s.mechs.reset();
     for (const site of s.campaign.allSites()) if (site.state !== 1) s.campaign.free(site, { quiet: true });
     for (let i = 0; i < 60 * 4; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const card = document.getElementById('opsend');
     return { shown: !card.classList.contains('hidden'), title: document.getElementById('opsendtitle').textContent,
       stats: document.getElementById('opsendstats').textContent };

@@ -297,7 +297,7 @@ async function run() {
     // nothing can arrive afterwards.
     for (let i = 0; i < 3; i++) {
       s.input.takeLook();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.input.takeLook();
     s.teleport(420, -40); s.look(-88, 3); s.setTime(12.25);
@@ -459,7 +459,7 @@ async function run() {
     const el = document.getElementById('streetname');
     const settle = async () => {
       for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     };
     // Unter den Linden, which this city has by name whether it was built from
     // the live map or from the fallback.
@@ -477,7 +477,7 @@ async function run() {
     const moved = { text: el.textContent, fresh: el.classList.contains('fresh') };
     // And the bright version goes out again, leaving the faint one up.
     for (let i = 0; i < 60 * 5; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const settled = { text: el.textContent, up: !el.classList.contains('hidden'),
       fresh: el.classList.contains('fresh') };
     return { skip: false, linden, other: other.n, moved, settled };

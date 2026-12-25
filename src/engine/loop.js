@@ -27,7 +27,10 @@ export class Loop {
     this._fpsAcc = 0;
     this._fpsFrames = 0;
     this._raf = null;
+    // Asked before a frame: true lets this callback of the browser go by.
+    this.hold = null;
     this._tick = this._tick.bind(this);
+    this._turn = this._turn.bind(this);
   }
 
   start() {
@@ -38,7 +41,7 @@ export class Loop {
     // frame began, and switching the loop on in the middle of a slow frame
     // put `last` a long way ahead of the stamp that came after it.
     this.last = 0;
-    this._raf = requestAnimationFrame(this._tick);
+    this._raf = requestAnimationFrame(this._turn);
   }
 
   stop() {
@@ -47,9 +50,16 @@ export class Loop {
     this._raf = null;
   }
 
+  /** A callback of the browser: a frame, unless the card is not ready for one. */
+  _turn(now) {
+    if (!this.running) return;
+    if (this.hold && this.hold()) this._raf = requestAnimationFrame(this._turn);
+    else this._tick(now);
+  }
+
   _tick(now) {
     if (!this.running) return;
-    this._raf = requestAnimationFrame(this._tick);
+    this._raf = requestAnimationFrame(this._turn);
     if (!this.last) this.last = now;
     let elapsed = (now - this.last) / 1000;
     this.last = now;

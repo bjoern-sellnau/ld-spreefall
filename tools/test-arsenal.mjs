@@ -745,7 +745,7 @@ async function run() {
     const kinds = ['ammo', 'health', 'quad', 'ultra', 'overload'];
     kinds.forEach((k, i) => s.dropPickup(k, 8 + i * 3, 4));
     s.look(90, -6);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const counts = {};
     let tris = 0;
     for (const k of kinds) {
@@ -827,11 +827,7 @@ async function run() {
     `${shots.pistol.first50} dB against the rifle's ${shots.rifle.first50}`);
 
   // --- the grenade's arc, and a harder throw on the right button -------------------
-  const frames = (n) => page.evaluate((k) => new Promise((done) => {
-    let i = 0;
-    const st = () => (++i >= k ? done() : requestAnimationFrame(st));
-    requestAnimationFrame(st);
-  }), n);
+  const frames = (n) => page.evaluate((k) => window.spreefall.frames(k), n);
   await page.evaluate(() => {
     const s = window.spreefall;
     s.soldiers.reset();

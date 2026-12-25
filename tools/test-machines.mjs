@@ -221,7 +221,7 @@ async function run() {
     const eye = { x: m.x, y: m.y + m.spec.eye, z: m.z };
     s.look(near.yaw * 180 / Math.PI, 0);
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const out = Math.hypot(s.camera.position[0] - eye.x,
       s.camera.position[1] - eye.y, s.camera.position[2] - eye.z);
     // Where the wall is now that the torso has turned onto it.
@@ -444,7 +444,7 @@ async function run() {
     // On his feet before the clock starts: he arrives in a sphere and comes
     // up out of the street, and a second of that is a second of pouring
     // flame over the pavement he is still under.
-    while (sd.rise > 0) await new Promise((r) => requestAnimationFrame(r));
+    while (sd.rise > 0) await window.spreefall.frames();
     const t0 = s.loop.simTime;
     const wall = performance.now();
     // Held where he was put. He is a live soldier with somewhere better to
@@ -460,7 +460,7 @@ async function run() {
       sd.x = stood.x;
       sd.z = stood.z;
       s.holdFire(true);
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const seconds = s.loop.simTime - t0;
     s.holdFire(false);
@@ -472,7 +472,7 @@ async function run() {
     while (sd.health > 0 && s.loop.simTime - t2 < 8 && performance.now() - wall < 150000) {
       sd.x = stood.x;
       sd.z = stood.z;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const burntFor = +(s.loop.simTime - t0).toFixed(1);
     return {
@@ -512,7 +512,7 @@ async function run() {
     let pools = 0;
     let fires = 0;
     for (let i = 0; i < 150; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       const w = s.fireWalls.active[0];
       if (w) furthest = Math.max(furthest, w.travelled);
       pools = Math.max(pools, s.burningGround.length);
@@ -536,7 +536,7 @@ async function run() {
     const x = s.player.x + 26, z = s.player.z + 6;
     s.explode(x, s.world.groundHeight(x, z) + 1, z,
       { radius: 11, damage: 70 }, { weapon: 'incendiary' });
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const pools = s.burningGround.length - before;
     // And they go out on their own rather than burning for the session.
     const last = s.burningGround[s.burningGround.length - 1];
@@ -610,7 +610,7 @@ async function run() {
     }
     const x = s.player.x + 8, z = s.player.z;
     s.explode(x, s.world.groundHeight(x, z) + 1, z, { radius: 6, damage: 14 }, { weapon: 'emp' });
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const stunned = near.filter((m) => m.stunLeft > 0);
     // A stunned machine does not walk. Measured in simulation steps rather
     // than in frames: the software rasteriser this runs on manages a few
@@ -630,7 +630,7 @@ async function run() {
   // what it lands among.
   const launcher = await page.evaluate(async () => {
     const s = window.spreefall;
-    if (window.standUp()) await new Promise((r) => requestAnimationFrame(r));
+    if (window.standUp()) await window.spreefall.frames();
     s.projectiles.clear();
     // The street first: the mode keeps twenty two machines walking and the
     // pool holds twenty four, so there is no room to stand a group of four
@@ -837,13 +837,13 @@ async function run() {
     // going round the body (phase 120) and not looking where this looks, so
     // the run is picked up off the floor first.
     const revived = window.standUp();
-    if (revived) await new Promise((r) => requestAnimationFrame(r));
+    if (revived) await window.spreefall.frames();
     s.setCheat('godmode', true);
     s.setTime(13);
     // A bite out of the frontage down the street, then stand back and look in.
     s.teleport(0, 0);
     s.look(90, -4);
-    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(6);
     // Find a frontage the camera is actually pointing at, rather than
     // guessing a distance down the street and hoping. Without this the blast
     // sometimes lands in the open and there is no bite in the picture to
@@ -865,10 +865,10 @@ async function run() {
     s.effects.clear();
     s.gibs.clear();
     for (let i = 0; i < 40 && s.effects.list.length; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       s.effects.clear();
     }
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     const armed = s.renderer.scarredTiles.size;
     // Nothing may move between the two frames, or this measures the city
     // rather than the pass.
@@ -937,7 +937,7 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.mechs.reset();
     // Half the district has been on fire since the flamethrower checks, and a
@@ -1152,7 +1152,7 @@ async function run() {
     }
     s.look(mine.torso * 180 / Math.PI, 0);
     for (let i = 0; i < 4; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       skip: false,
       arms: s.mechLoadout.length,
@@ -1179,7 +1179,7 @@ async function run() {
     const s = window.spreefall;
     const m = s.state.inMech;
     // One frame, so the readout has been drawn since the key was pressed.
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       arm: m ? m.arm : -1,
       id: m ? s.mechLoadout[m.arm].id : '',
@@ -1196,7 +1196,7 @@ async function run() {
   const wheeled = await page.evaluate(async () => {
     const s = window.spreefall;
     const m = s.state.inMech;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return { id: m ? s.mechLoadout[m.arm].id : '' };
   });
   check('and the wheel moves one along, not two',
@@ -1214,13 +1214,13 @@ async function run() {
     v.x = m.x + 0.4; v.z = m.z + 0.3; v.y = m.y;
     const kills = s.combat.kills;
     for (let i = 0; i < 8 && v.health > 0; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const out = { down: v.health <= 0, credited: s.combat.kills - kills };
     // And somebody standing clear is not touched by the same step.
     const w = s.spawnSoldier(9, 0);
     if (w) { w.x = m.x + 9; w.z = m.z; w.y = m.y; }
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     out.bystander = w ? w.health > 0 : null;
     s.soldiers.reset();
     return out;
@@ -1244,11 +1244,11 @@ async function run() {
   await page.keyboard.press('KeyV');
   const travelKey = await page.evaluate(async () => {
     const s = window.spreefall;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const open = !!s.state.targeting
       || !document.getElementById('nuketarget').classList.contains('hidden');
     s.closeTargeting(true);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return open;
   });
   check('and V still opens the travel map in there', travelKey);
@@ -1277,7 +1277,7 @@ async function run() {
     const m = s.state.inMech;
     if (!m) return { skip: true };
     s.selectArm(0);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const inside = Math.hypot(s.camera.position[0] - m.x, s.camera.position[2] - m.z);
     const cp = Math.cos(s.camera.pitch);
     const f = {
@@ -1295,7 +1295,7 @@ async function run() {
     // must not put the crosshair off the shot either.
     s.look(m.torso * 180 / Math.PI, -24);
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const cp2 = Math.cos(s.camera.pitch);
     const f2 = {
       x: -Math.sin(s.camera.yaw) * cp2,
@@ -1311,10 +1311,10 @@ async function run() {
     s.look(m.torso * 180 / Math.PI, 0);
     const chase = s.toggleCockpit() === false;
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const back = Math.hypot(s.camera.position[0] - m.x, s.camera.position[2] - m.z);
     s.toggleCockpit();
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       skip: false, chase,
       inside: Number(inside.toFixed(1)),
@@ -1339,7 +1339,7 @@ async function run() {
     const s = window.spreefall;
     const m = s.state.inMech;
     if (!m) return { skip: true };
-    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const frame = () => s.frames();
     if (!s.state.cockpit) s.toggleCockpit();
     const foe = s.spawnMech('reaper', 60);
     s.look(m.torso * 180 / Math.PI, -2);
@@ -1449,7 +1449,7 @@ async function run() {
   await page.evaluate(async () => {
     const s = window.spreefall;
     s.selectArm(0);
-    for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(20);
   });
   await page.screenshot({ path: path.join(SHOTS, 'mech-05-cockpit.png') });
 
@@ -1530,7 +1530,7 @@ async function run() {
     const was = s.state.inMech;
     if (s.state.inMech) s.toggleVehicle();
     // Out of it, the machine you were sitting in is drawn again.
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const drawn = s.renderer.actors.mechStats.count;
     const live = s.mechs.active.filter((x) => x.alive).length;
     const shown = !document.getElementById('cockpithud').classList.contains('hidden');
@@ -1739,7 +1739,7 @@ async function run() {
     // the picture has the flash and the sparks in it rather than the rocket.
     let after = 0;
     for (let f = 0; f < 300; f++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (!s.projectiles.count) after++;
       if (after > 2) break;
     }
@@ -1907,7 +1907,7 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.burningGround.length = 0;
     s.fires.reset();
@@ -1930,7 +1930,7 @@ async function run() {
     // takes its time over both.
     for (let i = 0; i < 30; i++) {
       call.left = 7.5;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     // The pool is five hundred and twelve pieces of smoke, flame and dust,
     // and by this point in the suite it is full of the district burning: the
@@ -1940,7 +1940,7 @@ async function run() {
     s.effects.clear();
     for (let i = 0; i < 4; i++) {
       call.left = 7.5;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     call.left = 7.5;
   });
@@ -1959,7 +1959,7 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.burningGround.length = 0;
     s.fires.reset();
@@ -2227,7 +2227,7 @@ async function run() {
     const s = window.spreefall;
     const mine = s.mechs.active.find((m) => m.mine);
     if (mine) { s.teleport(mine.x + 4, mine.z); s.look(mine.torso * 180 / Math.PI + 160, -6); }
-    for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(20);
   });
   await page.screenshot({ path: path.join(SHOTS, 'mech-03-pair.png') });
 

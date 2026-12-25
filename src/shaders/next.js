@@ -46,6 +46,15 @@ float dither(vec2 px, float n) {
   px += 5.588238 * mod(uNext.w, 64.0) + n * 17.13;
   return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
 }
+// Two of them that have nothing to do with each other. The same noise a few
+// pixels on is the same noise plus a constant: used for both sides of a square
+// it only ever draws the square's diagonal. So the second is the pattern lying
+// on its side, and the two move on by different steps every frame.
+vec2 dither2(vec2 px, float n) {
+  vec2 a = px + n * 17.13, b = px.yx + n * 31.7 + 23.0;
+  vec2 v = fract(52.9829189 * fract(vec2(dot(a, vec2(0.06711056, 0.00583715)), dot(b, vec2(0.06711056, 0.00583715)))));
+  return fract(v + mod(uNext.w, 64.0) * vec2(0.7548777, 0.5698403));
+}
 `;
 
 const BRDF = `
@@ -159,8 +168,8 @@ void main() {
   }
   vec3 back = vec3(0.0);
 
-  float turn = dither(gl_FragCoord.xy, 0.0);
-  float start = dither(gl_FragCoord.xy, 3.0);
+  vec2 toss = dither2(gl_FragCoord.xy, 0.0);
+  float turn = toss.x, start = toss.y;
   int slices = int(uAoShape.y), steps = int(uAoShape.z);
   float seen = 0.0;
   for (int s = 0; s < slices; s++) {
@@ -646,6 +655,7 @@ uniform sampler2D uLit;
 uniform vec2 uFull;
 uniform vec4 uSsr;         // x steps, y how rough it may be, z metres
 layout(location = 0) out vec4 outColour;
+layout(location = 1) out float outReach;   // how far the ray went, 0 if nowhere
 
 vec2 onScreen(vec3 v) { return v.xy / (uLens.xy * v.z) * 0.5 + 0.5; }
 
@@ -656,22 +666,34 @@ void main() {
   vec4 g = texelFetch(uG1, px, 0);
   float rough = roughOf(g);
   outColour = vec4(0.0);
+  outReach = 0.0;
   if (d >= 1.0 || rough > uSsr.y || kindOf(g) > 1) return;
   float z = linearZ(d);
   vec3 P = vec3((uv * 2.0 - 1.0) * uLens.xy * z, z);
   vec3 N = mat3(uView) * octDecode(g.xy);
   N.z = -N.z;
-  float n0 = dither(gl_FragCoord.xy, 7.0), n1 = dither(gl_FragCoord.xy, 11.0);
-  // A rough surface throws the ray a little to one side.
-  float a = rough * rough * 1.4;
-  float phi = n1 * 6.2831853;
-  vec3 side = normalize(cross(N, vec3(0.31, 0.95, 0.12)));
-  N = normalize(N + (side * cos(phi) + cross(N, side) * sin(phi)) * a * sqrt(n0));
   vec3 I = normalize(P);
-  vec3 R = reflect(I, N);
-  if (dot(R, N) < 0.0) return;
-  // To the end of the ray, or to where it would pass behind the eye.
-  float len = uSsr.z;
+  // Which way one of the little mirrors a rough surface is made of throws it:
+  // drawn as often as they lie that way, which is what draws a light out into
+  // a streak on a wet street. Not the rarest of them, those are only noise.
+  vec2 toss = dither2(gl_FragCoord.xy, 7.0);
+  float a = rough * rough;
+  float u = toss.x * 0.88;
+  float ct = sqrt((1.0 - u) / (1.0 + (a * a - 1.0) * u)), st = sqrt(max(1.0 - ct * ct, 0.0));
+  float phi = toss.y * 6.2831853;
+  vec3 side = normalize(cross(N, abs(N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 H = normalize((side * cos(phi) + cross(N, side) * sin(phi)) * st + N * ct);
+  vec3 R = reflect(I, H);
+  if (dot(R, N) <= 0.01) { R = reflect(I, N); if (dot(R, N) <= 0.0) return; }
+  // Off the side of a wave and down into the next one: it comes back up from
+  // there, so for what lies flat no ray ends in the floor it started from.
+  vec3 U = vec3(uView[1][0], uView[1][1], -uView[1][2]);
+  float lift = dot(R, U);
+  if (lift < 0.0 && dot(N, U) > 0.7) R = normalize(R - U * (2.0 * lift - 0.004));
+  float fade = 1.0 - smoothstep(uSsr.y * 0.6, uSsr.y, rough);
+  // To the end of the ray, or to where it would pass behind the eye. Over
+  // smooth water it is worth going as far as the other bank.
+  float len = mix(700.0, uSsr.z, smoothstep(0.05, 0.25, rough));
   if (R.z < 0.0) len = min(len, (P.z - 0.3) / -R.z * 0.98);
   if (len <= 0.05) return;
   vec3 Q = P + R * len;
@@ -682,17 +704,24 @@ void main() {
   vec2 room = vec2(dir.x > 0.0 ? 1.0 - a0.x : a0.x, dir.y > 0.0 ? 1.0 - a0.y : a0.y);
   float cut = min(1.0, min(room.x / max(abs(dir.x), 1e-5), room.y / max(abs(dir.y), 1e-5)));
   int steps = int(uSsr.x);
+  float start = dither(gl_FragCoord.xy, 11.0);
   float before = 0.0;
   float found = -1.0;
+  // The plane it starts from. At a flat angle one pixel of a river is six
+  // metres of it, and a ray that has gone two of them would find itself
+  // under the water it has just left.
+  vec3 own = dot(N, U) > 0.7 ? U : N;
+  float ownAt = dot(own, P);
   for (int i = 0; i < steps; i++) {
-    float t = (float(i) + 0.35 + 0.65 * n0) / float(steps);
+    float t = (float(i) + 0.35 + 0.65 * start) / float(steps);
     t = t * mix(t, 1.0, 0.35) * cut;
     vec2 q = a0 + dir * t;
     float rz = 1.0 / mix(k0, k1, t);
     float sz = linearZ(textureLod(uDepth, q, 0.0).r);
     float gap = rz - sz;
     float thick = 0.35 + abs(rz - 1.0 / mix(k0, k1, before)) * 1.3 + rz * 0.02;
-    if (gap > 0.02 + rz * 0.002 && gap < thick) {
+    float off = dot(own, vec3((q * 2.0 - 1.0) * uLens.xy * sz, sz)) - ownAt;
+    if (gap > 0.02 + rz * 0.002 && gap < thick && off > 0.03 + sz * 0.003) {
       float lo = before, hi = t;
       for (int j = 0; j < 5; j++) {
         float m = (lo + hi) * 0.5;
@@ -704,17 +733,112 @@ void main() {
     }
     before = t;
   }
-  if (found < 0.0) return;
-  vec2 hit = a0 + dir * found;
-  // Not off the back of something, and fading out towards the picture's edge.
-  vec4 hg = textureLod(uG1, hit, 0.0);
-  if (hg.a > 0.9) return;
-  vec3 hn = mat3(uView) * octDecode(hg.xy);
-  hn.z = -hn.z;
-  if (dot(hn, R) > 0.25) return;
+  vec2 hit;
+  if (found < 0.0) {
+    // Nothing in the way. If the ray ends in a piece of sky that is in the
+    // picture, clouds and all, that is what it sees.
+    if (R.z < 0.02) return;
+    hit = onScreen(R);
+    if (hit.x < 0.0 || hit.y < 0.0 || hit.x > 1.0 || hit.y > 1.0 || textureLod(uDepth, hit, 0.0).r < 1.0) return;
+    outReach = 2000.0;
+  } else {
+    hit = a0 + dir * found;
+    // Not off the back of something.
+    vec4 hg = textureLod(uG1, hit, 0.0);
+    if (hg.a > 0.9) return;
+    vec3 hn = mat3(uView) * octDecode(hg.xy);
+    hn.z = -hn.z;
+    if (dot(hn, R) > 0.25) return;
+    float hz = 1.0 / mix(k0, k1, found);
+    outReach = min(length(vec3((hit * 2.0 - 1.0) * uLens.xy * hz, hz) - P), 2000.0);
+  }
+  // Fading out towards the picture's edge.
   vec2 e = min(hit, 1.0 - hit);
-  float sure = smoothstep(0.0, 0.07, min(e.x, e.y)) * (1.0 - smoothstep(uSsr.y * 0.6, uSsr.y, rough));
-  outColour = vec4(min(textureLod(uLit, hit, 0.0).rgb, vec3(40.0)) * sure, sure);
+  float sure = smoothstep(0.0, 0.07, min(e.x, e.y)) * fade;
+  vec3 c = textureLod(uLit, hit, 0.0).rgb;
+  outColour = vec4(c * min(1.0, 24.0 / max(max(c.r, c.g), max(c.b, 1e-4))) * sure, sure);
+}
+`;
+
+// One ray a pixel says little. The neighbours' rays landed as far apart as the
+// surface is rough, so they are asked as well, and so are the frames before.
+// What a mirror shows is not where the mirror is: it stands behind it as far
+// as it is in front of it, and that is the place looked up in the past.
+
+export const SSR_REST_FS = `${HEAD}
+${DEPTH}
+${DITHER}
+${GBUFFER_IN}
+in vec2 vUv;
+uniform sampler2D uG1;
+uniform sampler2D uRay;
+uniform sampler2D uReach;
+uniform sampler2D uPast;
+uniform mat4 uRelNow;
+uniform mat4 uRelPast;
+uniform vec3 uMoved;
+uniform vec2 uFull;
+uniform vec4 uSsr;         // x how many neighbours, y how rough it may be, z 1 when there is no past
+layout(location = 0) out vec4 outColour;
+
+// Bright rays count for less while they are averaged, or one lamp caught by
+// one ray in twenty is a white dot that jumps about.
+vec4 squash(vec4 c) { return vec4(c.rgb / (1.0 + 0.2 * max(c.r, max(c.g, c.b))), c.a); }
+vec4 unsquash(vec4 c) { return vec4(c.rgb / max(1.0 - 0.2 * max(c.r, max(c.g, c.b)), 0.02), c.a); }
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  ivec2 end = ivec2(uFull) - 1, last = textureSize(uRay, 0) - 1;
+  ivec2 at = min(px * 2 + 1, end);
+  float d = texelFetch(uDepth, at, 0).r;
+  vec4 g = texelFetch(uG1, at, 0);
+  float rough = roughOf(g);
+  outColour = vec4(0.0);
+  if (d >= 1.0 || rough > uSsr.y || kindOf(g) > 1) return;
+  float z = linearZ(d);
+  vec3 n = octDecode(g.xy);
+  vec3 rel = placeAt((vec2(at) + 0.5) / uFull, d);
+  float dist = length(rel);
+  float reach = texelFetch(uReach, px, 0).r;
+  float ahead = reach > 0.0 ? reach / (dist + reach) : 0.5;
+  float wide = min(rough * rough * ahead / (2.0 * uLens.y) * uFull.y * 0.55, 18.0);
+  float walk = max(wide, 1.4);
+  vec4 mid = squash(texelFetch(uRay, px, 0));
+  vec4 sum = mid, m1 = mid, m2 = mid * mid;
+  float all = 1.0, count = 1.0;
+  float far = reach, fars = reach > 0.0 ? 1.0 : 0.0;
+  float turn = dither(gl_FragCoord.xy, 2.0) * 6.2831853;
+  int taps = int(uSsr.x);
+  for (int i = 0; i < taps; i++) {
+    float r = sqrt((float(i) + 0.7) / float(taps));
+    float a = float(i) * 2.3999632 + turn;
+    ivec2 q = clamp(px + ivec2(round(vec2(cos(a), sin(a)) * r * walk)), ivec2(0), last);
+    ivec2 qf = min(q * 2 + 1, end);
+    vec4 gq = texelFetch(uG1, qf, 0);
+    float rq = roughOf(gq);
+    if (rq > uSsr.y || kindOf(gq) > 1) continue;
+    float zq = linearZ(texelFetch(uDepth, qf, 0).r);
+    float like = exp(-abs(zq - z) * 8.0 / (z * 0.8 + 1.0) - abs(rq - rough) * 14.0)
+      * pow(max(dot(n, octDecode(gq.xy)), 0.0), 40.0);
+    vec4 c = squash(texelFetch(uRay, q, 0));
+    m1 += c * like; m2 += c * c * like; count += like;
+    float w = like * exp(-0.7 * r * r * walk * walk / max(wide * wide, 0.12));
+    sum += c * w; all += w;
+    float rr = texelFetch(uReach, q, 0).r;
+    if (rr > 0.0) { far += rr * like; fars += like; }
+  }
+  vec4 now = sum / all;
+  // Where that stood a frame ago.
+  float behind = fars > 0.0 ? far / fars * (1.0 - smoothstep(0.12, 0.40, rough)) : 0.0;
+  vec3 virt = rel * (1.0 + behind / max(dist, 0.01));
+  vec4 a = uRelNow * vec4(rel, 1.0), b = uRelPast * vec4(virt + uMoved, 1.0);
+  vec2 uvPast = b.w > 0.01 ? vUv + (b.xy / b.w - a.xy / a.w) * 0.5 : vec2(-1.0);
+  if (uSsr.z > 0.5 || uvPast.x < 0.0 || uvPast.y < 0.0 || uvPast.x > 1.0 || uvPast.y > 1.0) { outColour = unsquash(now); return; }
+  vec4 mean = m1 / count;
+  vec4 dev = sqrt(max(m2 / count - mean * mean, vec4(0.0))) * 1.5 + 0.004;
+  vec4 old = clamp(squash(textureLod(uPast, uvPast, 0.0)), min(mean - dev, now), max(mean + dev, now));
+  float speed = length((uvPast - vUv) * uFull);
+  outColour = unsquash(mix(old, now, mix(0.09, 0.25, clamp(speed / 30.0, 0.0, 1.0))));
 }
 `;
 
@@ -820,6 +944,28 @@ vec3 upsample(sampler2D tex, float every, float z) {
   return sum / max(all, 1e-5);
 }
 
+// The reflections are half the size as well, and a window pane must not take
+// its answer from the plaster next to it.
+vec4 mirrorAt(float z, vec3 n, float rough) {
+  vec2 at = (gl_FragCoord.xy - 1.5) * 0.5;
+  ivec2 base = ivec2(floor(at)), last = textureSize(uSsrTex, 0) - 1, end = ivec2(uFull) - 1;
+  vec2 f = at - vec2(base);
+  vec4 sum = vec4(0.0);
+  float all = 1e-5;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    ivec2 q = clamp(base + o, ivec2(0), last), qf = min(q * 2 + 1, end);
+    vec4 g = texelFetch(uG1, qf, 0);
+    float zq = linearZ(texelFetch(uDepth, qf, 0).r);
+    float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y) + 0.02;
+    w *= pow(max(dot(n, octDecode(g.xy)), 0.0), 12.0) + 0.001;
+    w /= (0.03 + abs(zq - z) / (z * 0.05 + 0.1)) * (0.02 + abs(roughOf(g) - rough));
+    sum += texelFetch(uSsrTex, q, 0) * w;
+    all += w;
+  }
+  return sum / all;
+}
+
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   float d = texelFetch(uDepth, px, 0).r;
@@ -841,9 +987,10 @@ void main() {
   vec3 f0 = kind == 1 ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
   vec2 share = envShare(rough, nv);
   vec3 R = reflect(-V, n);
+  if (n.y > 0.7) R.y = abs(R.y);
   vec3 seenThere = skyBehind(R, rough);
   if (uHave.x > 0.5 && rough < 0.45 && kind != 3) {
-    vec4 hit = texture(uSsrTex, vUv);
+    vec4 hit = mirrorAt(z, n, rough);
     seenThere = seenThere * (1.0 - hit.a) + hit.rgb;
   }
   float occ = kind == 3 ? 1.0 : (uHave.w > 0.5 ? texture(uAo, vUv).a : 1.0) * g0.a;

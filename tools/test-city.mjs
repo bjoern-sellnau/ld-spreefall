@@ -72,23 +72,21 @@ async function run() {
         // anything, so the streaming is given as long as it needs.
         let quiet = 0;
         for (let i = 0; i < 400 && quiet < 4; i++) {
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
           quiet = s.tiles.stats.uploads === 0 ? quiet + 1 : 0;
         }
         const y = w.groundHeight(x, z) + 220;
         s.state.mode = 'cinema';
         for (let i = 0; i < 12; i++) {
           s.state.dronePose = { x, y, z, yaw: 0, pitch: -Math.PI / 2 + 0.001 };
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
         }
         const gl = s.renderer.gl;
         const bw = gl.drawingBufferWidth, bh = gl.drawingBufferHeight;
         const buf = new Uint8Array(bw * bh * 4);
-        await new Promise((r) => requestAnimationFrame(() => {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-          r();
-        }));
+        await window.spreefall.frames();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
         let black = 0, seen = 0;
         for (let i = 0; i < buf.length; i += 4) {
           seen++;
@@ -131,11 +129,9 @@ async function run() {
       const gl = s.renderer.gl;
       const bw = gl.drawingBufferWidth, bh = gl.drawingBufferHeight;
       const buf = new Uint8Array(bw * bh * 4);
-      await new Promise((r) => requestAnimationFrame(() => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-        r();
-      }));
+      await window.spreefall.frames();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       let black = 0, total = 0;
       for (let i = 0; i < buf.length; i += 4) {
         total++;
@@ -156,7 +152,7 @@ async function run() {
       s.state.mode = 'cinema';
       for (let i = 0; i < 10; i++) {
         s.state.dronePose = { x, y, z, yaw: 0, pitch: -Math.PI / 2 + 0.001 };
-        await new Promise((r) => requestAnimationFrame(r));
+        await window.spreefall.frames();
       }
     };
     await hold();
@@ -655,7 +651,7 @@ async function run() {
     const seen = [];
     const t0 = performance.now() / 1000;
     for (let i = 0; i < 60; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       const p = s.state.dronePose;
       if (s.state.mode !== 'travel' || !p) break;
       seen.push({ t: performance.now() / 1000 - t0, y: p.y, phase: p.phase, pitch: p.pitch });
@@ -676,7 +672,7 @@ async function run() {
   const arrived = await page.evaluate(async () => {
     const s = window.spreefall;
     for (let i = 0; i < 900; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.state.mode === 'walk') break;
     }
     return {
@@ -764,7 +760,7 @@ async function run() {
     // Two frames: the hint is set in the draw, and the first frame after a
     // teleport can be one the loop spent on something else.
     const frames = async () => {
-      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(2);
     };
     s.teleport(jeep.x + 400, jeep.z);
     await frames();
@@ -1046,13 +1042,15 @@ async function run() {
     s.vehicles.damage(jeep, 99999);
     return { skip: false, was, caught: (s.state.wrecksCaught || 0) - was.caught, blownAtOnce: (s.state.wrecksBlown || 0) - was.blown };
   });
-  await page.waitForTimeout(1500);
-  if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-06-vehicle-burning.png') });
-  const went = await page.evaluate(() => {
+  // A second and a bit on the game's own clock, and looked at before the
+  // picture is taken: taking it can last longer than the fire does.
+  const went = await page.evaluate(async () => {
     const s = window.spreefall;
-    const early = s.state.wrecksBlown || 0;
-    return { early };
+    const t0 = s.loop.simTime;
+    while (s.loop.simTime - t0 < 1.2) await s.frames();
+    return { early: s.state.wrecksBlown || 0 };
   });
+  if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-06-vehicle-burning.png') });
   await page.waitForTimeout(2600);
   if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-07-vehicle-blast.png') });
   const after = await page.evaluate(() => {
@@ -1148,7 +1146,7 @@ async function run() {
         ? '' : document.getElementById('vehiclewarn').textContent,
       shown: !document.getElementById('vehicle').classList.contains('hidden'),
     });
-    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const frame = () => s.frames();
     s.vehicles.reset();
     // The fire the wrecks before this left on the street (phase 118) is put
     // out, or the tank drives through it and the panel is right to say so.
@@ -1556,7 +1554,7 @@ async function run() {
   await page.evaluate(async () => {
     const s = window.spreefall;
     for (let i = 0; i < 900; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.state.mode === 'walk') break;
     }
     s.teleport(81, 0);
@@ -1578,9 +1576,7 @@ async function run() {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       return { buf, w, h };
     };
-    const frame = () => new Promise((r) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => r(grab())));
-    });
+    const frame = () => s.frames(2).then(grab);
     s.demolition.reset();
     s.renderer.clearCollapses();
     s.renderer.scarredTiles.clear();
@@ -1723,13 +1719,17 @@ async function run() {
     let shots = 0;
     const blownBefore = s.state.carsBlown || 0;
     while (!car.dead && shots < 40) { s.hitCarForTest(car.x, car.z, 12); shots++; }
-    // It burns before it goes.
-    for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
+    // It burns before it goes, by the world's clock: a step of the game is a
+    // good deal less than that while a blast is being looked at slowly.
+    const lit = s.state.time;
+    let steps = 0;
+    const until = (sec) => { for (; s.state.time - lit < sec && steps < 6000; steps++) s.fixedForTest(1 / 60); };
+    until(1);
     const atOneSecond = (s.state.carsBlown || 0) - blownBefore;
-    for (let i = 0; i < 60 * 3; i++) s.fixedForTest(1 / 60);
+    until(4);
     const atFour = (s.state.carsBlown || 0) - blownBefore;
     return {
-      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour,
+      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour, steps,
       tallBefore: Math.round(tallBefore * 100) / 100,
       tallAfter: Math.round(s.world.tallestNear(car.x, car.z, 1.2) * 100) / 100,
     };
@@ -1739,7 +1739,7 @@ async function run() {
     car.skip ? car.why : `${car.shots} rounds, ${car.before} to ${car.after} standing`);
   check('and it burns for a couple of seconds before it goes up',
     car.skip || (car.atOneSecond === 0 && car.atFour >= 1),
-    car.skip ? car.why : `${car.atOneSecond} gone after a second, ${car.atFour} after four`);
+    car.skip ? car.why : `${car.atOneSecond} gone after a second, ${car.atFour} after four, in ${car.steps} steps`);
   check('and what is left of it is a knee high wreck rather than a car',
     car.skip || (car.tallBefore > 1.2 && car.tallAfter > 0.2 && car.tallAfter < 1.0),
     car.skip ? car.why : `${car.tallBefore} m before, ${car.tallAfter} m after`);

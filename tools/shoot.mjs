@@ -92,6 +92,9 @@ async function run() {
   const act = arg('act', '');
   const ask = arg('ask', '');
   const move = arg('move', '');
+  // Anywhere else: --views=at --at=x,z,yaw,pitch,hour, and metres up if asked.
+  const [x, z, yaw, pitch, hr, up] = arg('at', '0,0,0,0,12').split(',').map(Number);
+  const at = { x, z, yaw, pitch, hour: hr, up: up || 0 };
   const tag = arg('tag', tier);
   fs.mkdirSync(out, { recursive: true });
   const t0 = Date.now();
@@ -147,18 +150,19 @@ async function run() {
       return performance.now() - a;
     };
   });
-  if (weather) await page.evaluate((k) => window.spreefall.setWeather(k), weather);
   if (script) await page.evaluate(script);
   for (const name of names) {
-    const v = VIEWS[name];
+    const v = name === 'at' ? at : VIEWS[name];
     if (!v) { console.log(`no view called ${name}`); continue; }
-    await page.evaluate(([vp, hr]) => {
+    await page.evaluate(([vp, hr, sky]) => {
       const s = window.spreefall;
       s.setQuality('low');
       s.teleport(vp.x, vp.z);
       s.look(vp.yaw, vp.pitch);
       s.setTime(hr === '' ? vp.hour : parseFloat(hr));
-    }, [v, hour]);
+      if (sky) { s.weather.setOff(false); s.weather.choose(sky); s.weather.snap(); }
+      window.eachFrame = vp.up ? () => { s.player.y = vp.up; s.player.vy = 0; } : null;
+    }, [v, hour, weather]);
     // Cheap frames until the city round the view has arrived and is on the
     // card at the radius the tier being looked at asks for.
     let quiet = 0;

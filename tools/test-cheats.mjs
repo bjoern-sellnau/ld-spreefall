@@ -407,7 +407,7 @@ async function run() {
     }
     for (let i = 0; i < 180; i++) { s.gibs.update(1 / 60); s.effects.update(1 / 60); }
     const live = s.effects.list.filter((p) => p.alive);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const pools = live.filter((p) => p.kind === 4);
     // A pool lies flat at the surface clearance rather than at the wound.
     const flat = pools.every((p) => Math.abs(p.ay - (s.world.groundHeight(p.ax, p.az) + 0.14)) < 0.01);
@@ -460,7 +460,7 @@ async function run() {
     // blood in the air that is still going up, which is the fountain and not
     // the drops falling off the pieces.
     s.effects.clear();
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const high = s.effects.list.filter((p) => p.alive && p.kind === 3 && p.vy > 4).length;
     s.cheats.reset(); s.soldiers.reset(); s.gibs.clear(); s.effects.clear();
     return { ultra, top, shown, stop, high, streak };
@@ -818,16 +818,16 @@ async function run() {
     const before = s.demolition.damageAt(x, z);
     const off = !document.getElementById('buildinfo').classList.contains('hidden');
     s.setCheat('showDamage', true);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const shown = document.getElementById('buildinfo').textContent;
     // Put some damage into that cell and ask again.
     s.demolition.blast(x, s.world.groundHeight(x, z), z, 9, 300);
     for (let i = 0; i < 60; i++) s.demolition.update(1 / 60);
     const after = s.demolition.damageAt(x, z);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const shownAfter = document.getElementById('buildinfo').textContent;
     s.setCheat('showDamage', false);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const hiddenAgain = document.getElementById('buildinfo').classList.contains('hidden');
     s.demolition.reset(); s.renderer.clearCollapses();
     return {
@@ -874,8 +874,8 @@ async function run() {
       }
       const slow = s.state.killSlow;
       // And what the world actually did with it, which is the point of it.
-      await new Promise((r) => requestAnimationFrame(r));
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
+      await window.spreefall.frames();
       const scale = s.state.timeScale;
       s.cheats.reset(); s.soldiers.reset(); s.weapon.reset();
       s.state.killSlow = 0; s.state.killRest = 0;
@@ -914,7 +914,7 @@ async function run() {
     // Budgets as a fight would set them. The mode has to take them back.
     s.soldiers.budget = 8; s.drones.budget = 6; s.jets.budget = 2;
     const t0 = s.loop.simTime;
-    while (s.loop.simTime - t0 < 12) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t0 < 12) await window.spreefall.frames();
     // The people who live here do not count: they are not sent after you,
     // they were here first.
     const sent = s.soldiers.active.filter((v) => !v.civilian).length
@@ -925,7 +925,7 @@ async function run() {
     const up = s.drones.active.length;
     const where = s.drones.active.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join('|');
     const t1 = s.loop.simTime;
-    while (s.loop.simTime - t1 < 3) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t1 < 3) await window.spreefall.frames();
     const moved = s.drones.active.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join('|') !== where;
     const stillUp = s.drones.active.length;
 
@@ -956,7 +956,7 @@ async function run() {
     // there, and then let the city run.
     for (let t = 0; t <= 4; t++) if (s.combat.onTier) s.combat.onTier(t);
     const t0 = s.loop.simTime;
-    while (s.loop.simTime - t0 < 10) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t0 < 10) await window.spreefall.frames();
     const out = {
       jets: s.jets.active.length, drones: s.drones.active.length,
       budgets: [s.jets.budget, s.drones.budget, s.soldiers.budget],
@@ -980,7 +980,7 @@ async function run() {
     s.soldiers.enabled = true;
     const t0 = s.loop.simTime;
     while (s.loop.simTime - t0 < 14 && s.soldiers.civilianCount < 6) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const out = { count: s.soldiers.civilianCount };
     const who = s.soldiers.active.filter((v) => v.civilian);
@@ -988,7 +988,7 @@ async function run() {
     // They walk: a stretch of simulation moves them about the place.
     const before = who.map((v) => `${v.x.toFixed(1)},${v.z.toFixed(1)}`);
     const t1 = s.loop.simTime;
-    while (s.loop.simTime - t1 < 2) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t1 < 2) await window.spreefall.frames();
     out.moved = who.filter((v, i) => `${v.x.toFixed(1)},${v.z.toFixed(1)}` !== before[i]).length;
 
     // And a shot sends them running away from it rather than towards it.
@@ -1023,7 +1023,7 @@ async function run() {
     out.scared = near.filter((v) => v.panicLeft > 0).length;
     out.heard = near.length;
     const t2 = s.loop.simTime;
-    while (s.loop.simTime - t2 < 2.5) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t2 < 2.5) await window.spreefall.frames();
     out.further = near.filter((v, i) =>
       Math.hypot(v.x - s.player.x, v.z - s.player.z) > away0[i] + 1.5).length;
 
@@ -1060,7 +1060,7 @@ async function run() {
     const sphere = s.effects.list.filter((p) => p.alive && p.kind === 1).length;
     const under = Number((ground - v.y).toFixed(2));
     const t0 = s.loop.simTime;
-    while (s.loop.simTime - t0 < 1.4) await new Promise((r) => requestAnimationFrame(r));
+    while (s.loop.simTime - t0 < 1.4) await window.spreefall.frames();
     const standing = Number(Math.abs(v.y - s.world.groundHeight(v.x, v.z)).toFixed(2));
     s.soldiers.enabled = was;
     s.soldiers.reset(); s.effects.clear();
@@ -1125,7 +1125,7 @@ async function run() {
     s.spawnWave('reapers', 2);
     const randoms = s.mechs.active.map((m) => m.type);
     // Every one of them is drawn, by the mesh of its own chassis.
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const drawn = s.renderer.actors.mechStats.count;
     const live = s.mechs.active.filter((m) => m.alive).length;
     s.mechs.reset();
@@ -1209,7 +1209,7 @@ async function run() {
     let slowest = 1;
     let highest = 0;
     for (let i = 0; i < 900; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.state.mode !== 'cinema') break;
       if (s.state.dronePose) phases.add(s.state.dronePose.phase);
       slowest = Math.min(slowest, s.state.timeScale);
@@ -1424,28 +1424,24 @@ async function run() {
     const built = (s.world.catalogue || []).filter((d) => d.built !== false
       && !s.world.loaded(d.id) && d.sketch);
     if (!built.length) { s.closeTargeting(); return { skip: true }; }
-    // The one with the most in its sketch, which is the one a reader would
-    // look at first.
-    built.sort((a, b) => b.sketch.roads.length - a.sketch.roads.length);
-    const d = built[0];
-    const r = c.getBoundingClientRect();
-    // The district's rectangle in canvas pixels, pulled in a little so the
+    // A district's rectangle in canvas pixels, pulled in a little so the
     // border of the box itself is not counted.
-    const corner = (x, z) => {
+    const boxOf = (d) => {
       const v = s.targetMap._view;
-      return {
-        px: (c.width / 2 + (x - v.originX) * v.scale),
-        py: (c.height / 2 + (z - v.originZ) * v.scale),
-      };
+      const px = (x) => c.width / 2 + (x - v.originX) * v.scale;
+      const py = (z) => c.height / 2 + (z - v.originZ) * v.scale;
+      const x0 = Math.max(0, px(d.bounds.minX) + 3), x1 = Math.min(c.width, px(d.bounds.maxX) - 3);
+      const z0 = Math.max(0, py(d.bounds.minZ) + 3), z1 = Math.min(c.height, py(d.bounds.maxZ) - 3);
+      return { x0, z0, w: Math.round(x1 - x0), h: Math.round(z1 - z0) };
     };
-    const a = corner(d.bounds.minX, d.bounds.minZ);
-    const b = corner(d.bounds.maxX, d.bounds.maxZ);
-    const x0 = Math.max(0, Math.min(a.px, b.px) + 3);
-    const x1 = Math.min(c.width, Math.max(a.px, b.px) - 3);
-    const z0 = Math.max(0, Math.min(a.py, b.py) + 3);
-    const z1 = Math.min(c.height, Math.max(a.py, b.py) - 3);
-    const w = Math.round(x1 - x0), h = Math.round(z1 - z0);
-    if (w < 8 || h < 8) { s.closeTargeting(); return { skip: true }; }
+    // The one with the most in its sketch, which is the one a reader would
+    // look at first, of those that are on the map: with the whole city built
+    // the ones out at the edge are off it.
+    const shown = built.filter((d) => { const q = boxOf(d); return q.w >= 8 && q.h >= 8; });
+    if (!shown.length) { s.closeTargeting(); return { skip: true }; }
+    shown.sort((a, b) => b.sketch.roads.length - a.sketch.roads.length);
+    const d = shown[0];
+    const { x0, z0, w, h } = boxOf(d);
     const data = ctx.getImageData(Math.round(x0), Math.round(z0), w, h).data;
     // The box is filled with a flat dark colour. Anything brighter than that
     // is something the sketch drew.
@@ -1930,11 +1926,7 @@ async function run() {
   // --- crazy reality: the glass gets dirty ---------------------------------------
   const grime = await page.evaluate(async () => {
     const s = window.spreefall;
-    const frames = (n) => new Promise((done) => {
-      let i = 0;
-      const step = () => (++i >= n ? done() : requestAnimationFrame(step));
-      requestAnimationFrame(step);
-    });
+    const frames = (n) => s.frames(n);
     s.cheats.reset(); s.gibs.clear(); s.effects.clear(); s.soldiers.reset(); s.projectiles.clear();
     s.teleport(81, 0); s.look(90, -2);
     for (let i = 0; i < 5; i++) s.fixedForTest(1 / 60);
@@ -1980,11 +1972,7 @@ async function run() {
   // are not, and nothing lands on them.
   const mechGrime = await page.evaluate(async () => {
     const s = window.spreefall;
-    const frames = (n) => new Promise((done) => {
-      let i = 0;
-      const step = () => (++i >= n ? done() : requestAnimationFrame(step));
-      requestAnimationFrame(step);
-    });
+    const frames = (n) => s.frames(n);
     s.mechs.reset();
     s.teleport(81, 0);
     for (let i = 0; i < 5; i++) s.fixedForTest(1 / 60);

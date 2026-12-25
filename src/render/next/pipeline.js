@@ -12,7 +12,8 @@
 //                 back to it off the rest, at half the size
 //   light         the sun with its shadows, the sky, what glows
 //   lamps         every other light, a box round each, added on
-//   reflections   for what is smooth, at half the size
+//   reflections   for what is smooth, at half the size, one ray a pixel and
+//                 then what the neighbours and the last frames found
 //   shafts        the sun in the air, at a quarter
 //   air           reflections, haze and shafts laid over it
 //   looking back  this frame on top of the last ones, at the screen's size
@@ -35,7 +36,7 @@ import { TREE_VS, TREE_FS } from '../../shaders/trees.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
   FULLSCREEN_VS, AO_FS, AO_BLUR_FS, BOUNCE_BLUR_FS, LIGHT_FS, LAMP_VS, LAMP_FS, SSR_FS,
-  SHAFT_FS, AIR_FS, TAA_FS, DOWN_FS, UP_FS, EYE_FS, FINISH_FS,
+  SSR_REST_FS, SHAFT_FS, AIR_FS, TAA_FS, DOWN_FS, UP_FS, EYE_FS, FINISH_FS,
 } from '../../shaders/next.js';
 
 /** The weapon in your hands gets this much of the depth buffer to itself. */
@@ -113,6 +114,7 @@ export class NextPipeline {
     this.progLight = pass(LIGHT_FS, 'light');
     this.progLamp = pass(LAMP_FS, 'lamps', LAMP_VS);
     this.progSsr = pass(SSR_FS, 'reflections');
+    this.progSsrRest = pass(SSR_REST_FS, 'reflections.rest');
     this.progShaft = pass(SHAFT_FS, 'shafts');
     this.progAir = pass(AIR_FS, 'air');
     this.progTaa = pass(TAA_FS, 'lookback');
@@ -149,6 +151,8 @@ export class NextPipeline {
     this.small = [];      // what has to go when the small picture changes size
     this.large = [];      // and when the screen does
     this.turn = 0;        // which of the two histories is written next
+    this.mirrorTurn = 0;  // and which of the two of the reflections
+    this.mirrorFresh = true;
     this.fresh = true;    // nothing to look back at
     this.eyeFresh = true;
     this.shake = [0, 0];
@@ -203,7 +207,10 @@ export class NextPipeline {
       this.light = keep(new Target(gl, w, h, [this.lit]));
       const hw = (w + 1) >> 1, hh = (h + 1) >> 1;
       this.ao = [0, 1].map(() => keep(new Target(gl, hw, hh, [tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.LINEAR)])));
-      this.ssr = keep(new Target(gl, hw, hh, [tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.LINEAR)]));
+      this.ssr = keep(new Target(gl, hw, hh, [
+        tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.NEAREST), tex(gl.R16F, gl.RED, half, hw, hh, gl.NEAREST)]));
+      this.mirror = [0, 1].map(() => keep(new Target(gl, hw, hh, [tex(gl.RGBA16F, gl.RGBA, half, hw, hh, gl.LINEAR)])));
+      this.mirrorFresh = true;
       const every = 3;
       const qw = Math.ceil(w / every), qh = Math.ceil(h / every);
       this.shaftEvery = every;
@@ -231,7 +238,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 8) + px / 9 * 4 + out * 24 + out * 4 / 3;
+    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -399,7 +406,19 @@ export class NextPipeline {
       this._space(this._give(this.progSsr.use(), { uDepth: this.depth, uG1: this.g1, uLit: this.lit }))
         .vec4('uSsr', q.ssrSteps, 0.45, 60, 0);
       this._full();
+      const mt = this.mirrorTurn;
+      this.mirror[mt].bind();
+      this._space(this._give(this.progSsrRest.use(), {
+        uDepth: this.depth, uG1: this.g1, uRay: this.ssr.colours[0], uReach: this.ssr.colours[1],
+        uPast: this.mirror[1 - mt].colours[0],
+      }))
+        .mat4('uRelNow', this.rel).mat4('uRelPast', this.relPast).vec3('uMoved', mx, my, mz)
+        .vec4('uSsr', q.ssrTaps, 0.45, this.fresh || this.mirrorFresh ? 1 : 0, 0);
+      this._full();
+      this.mirrorTurn = 1 - mt;
     }
+    this.mirrorFresh = !ssr;
+    const mirrored = this.mirror[1 - this.mirrorTurn].colours[0];
 
     const shafts = q.shaftSteps > 0 && r.options.shafts && r.cam[59] > 0.02;
     if (shafts) {
@@ -414,7 +433,7 @@ export class NextPipeline {
     gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
     this._space(this._give(this.progAir.use(), {
       uDepth: this.depth, uG0: this.g0, uG1: this.g1, uAo: ao,
-      uSsrTex: this.ssr.colours[0], uShaftTex: this.shaft.colours[0],
+      uSsrTex: mirrored, uShaftTex: this.shaft.colours[0],
     })).vec4('uHave', ssr ? 1 : 0, shafts ? 1 : 0, this.shaftEvery, haveAo);
     this._full();
     gl.disable(gl.BLEND);
@@ -446,9 +465,14 @@ export class NextPipeline {
     gl.bindTexture(gl.TEXTURE_2D, this.depth);
     gl.bindSampler(7, null);
     gl.activeTexture(gl.TEXTURE0);
-    r.drawOver((p) => p.int('uSceneDepth', 7)
-      .vec4('uSoftLens', camera.near, camera.far, 1 / outW, 1 / outH)
-      .vec2('uSoftShake', this.shake[0] / w, this.shake[1] / h));
+    r.lamps.toNear();
+    r.drawOver((p) => {
+      p.int('uSceneDepth', 7)
+        .vec4('uSoftLens', camera.near, camera.far, 1 / outW, 1 / outH)
+        .vec2('uSoftShake', this.shake[0] / w, this.shake[1] / h)
+        .float('uPixel', 2 * this.lens[1] / outH);
+      r.lamps.give(gl, p);
+    });
     r.actors.useSet(null);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);

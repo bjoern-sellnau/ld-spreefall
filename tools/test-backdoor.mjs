@@ -52,7 +52,7 @@ async function run() {
     s.setQuality('low');
     s.teleport(81, 0); s.look(90, -4); s.setTime(15.4);
     for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     return { lit, note, budget: s.soldiers.civilianBudget, peaceful: s.state.peaceful,
       phone: !document.getElementById('phone').classList.contains('hidden'),
       money: document.getElementById('phmoney').textContent };
@@ -80,7 +80,7 @@ async function run() {
     }, 0);
     window.unpinned = false;
     s.look(90, -2);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     return true;
   });
 
@@ -88,7 +88,7 @@ async function run() {
   await stand();
   const seen = await page.evaluate(async () => {
     const s = window.spreefall;
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const t = s.hackTarget;
     const p = s.profileOf(window.who);
     const card = document.getElementById('hackcard');
@@ -106,10 +106,10 @@ async function run() {
   const away = await page.evaluate(async () => {
     const s = window.spreefall;
     s.look(0, -2);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const out = { target: !!s.hackTarget, card: !document.getElementById('hackcard').classList.contains('hidden') };
     s.look(90, -2);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     return out;
   });
   check('and nothing when it is pointed at nobody', !away.target && !away.card, JSON.stringify(away));
@@ -138,7 +138,7 @@ async function run() {
   await stand();
   const bank = await page.evaluate(async () => {
     const s = window.spreefall;
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const p = s.profileOf(window.who);
     const had = p.bank;
     s.phone.battery = 100;
@@ -163,12 +163,12 @@ async function run() {
   await stand();
   const lost = await page.evaluate(async () => {
     const s = window.spreefall;
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     s.phone.battery = 100;
     const money = s.phone.money;
     const ok = s.hackKey(1);
     s.look(0, -2);
-    for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(8);
     return { ok, job: !!s.phone.job, same: s.phone.money === money, bat: s.phone.battery };
   });
   check('looked away half way, the hack is lost and the battery stays spent',
@@ -177,7 +177,7 @@ async function run() {
   const empty = await page.evaluate(async () => {
     const s = window.spreefall;
     s.look(90, -2);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     s.phone.battery = 4;
     const refused = !s.hackKey(0);
     const toast = (document.getElementById('toast') || {}).textContent || '';
@@ -251,7 +251,7 @@ async function run() {
     const aim = async () => {
       const dx = v.x - s.player.x, dz = v.z - s.player.z, dy = v.y + h - (s.player.y + 1.7);
       s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(4);
     };
     await aim();
     // Something on the pavement in the way (a parked car, a lamp, a tree in
@@ -437,7 +437,7 @@ async function run() {
     window.pinO = setInterval(() => { o.x = X; o.z = Z; }, 0);
     const dx = o.x - s.player.x, dz = o.z - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, -2);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     return { on: !!s.hackTarget && s.hackTarget.ref === o, rec: document.getElementById('hcrec').textContent,
       mark: !document.getElementById('crimemark').classList.contains('hidden'),
       line: document.getElementById('phcrime').textContent };
@@ -480,7 +480,7 @@ async function run() {
     const o = window.live.o;
     const dx = o.x - s.player.x, dz = o.z - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, -2);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     s.phone.battery = 100;
     const rep = s.crimes.rep;
     const rang = s.hackKey(0);
@@ -583,7 +583,7 @@ async function run() {
       if (a === 'green' && b === 'green') both.push(i);
     }
     window.keepClear([]);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const masts = s.signalMasts(80).filter((k) => k.j === j);
     return { names: j.names, legs: j.legs.length, r: +j.r.toFixed(1), masts: masts.length,
       drawn: s.renderer.actors.signal.instanceCount, seq: seq.join('>'), both: both.length, wrong,
@@ -603,7 +603,7 @@ async function run() {
     const y = s.world.groundHeight(m.x, m.z) + 2.9;
     const dx = m.x - s.player.x, dz = m.z - s.player.z, dy = y - (s.player.y + 1.7);
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const t = s.hackTarget;
     return { on: !!t && t.kind === 'signal' && t.ref === window.junction, card: document.getElementById('hcname').textContent,
       job: document.getElementById('hcjob').textContent, fact: document.getElementById('hcfact').textContent,
@@ -750,7 +750,7 @@ async function run() {
           for (let i = 0; i < 3; i++) s.fixedForTest(1 / 60);
           const dx = p.x - s.player.x, dz = p.z - s.player.z, dy = s.world.groundHeight(p.x, p.z) + 0.1 - (s.player.y + 1.7);
           s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-          for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames(4);
           const t = s.hackTarget;
           return { count: list.length, drawn: s.renderer.actors.cover.instanceCount,
             on: !!t && t.kind === 'pipe' && t.ref === p, card: document.getElementById('hcname').textContent,
@@ -815,7 +815,7 @@ async function run() {
     for (let i = 0; i < 3; i++) s.fixedForTest(1 / 60);
     const dx = p.x - s.player.x, dz = p.z - s.player.z, dy = s.world.groundHeight(p.x, p.z) + 0.1 - (s.player.y + 1.7);
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     return out;
   });
   check('Q vents steam across the road, and a car stops short of it until it stops',
@@ -843,7 +843,7 @@ async function run() {
       high = Math.max(high, v.y - s.world.groundHeight(v.x, v.z));
       if (c.state === 4) floored = true;
       if (i === Math.round(60 * 1.45)) {
-        for (let k = 0; k < 2; k++) await new Promise((r) => requestAnimationFrame(r));
+        await window.spreefall.frames(2);
         window.shotNow = true;
       }
     }
@@ -865,7 +865,7 @@ async function run() {
     s.phone.battery = s.backdoorSpec.battery.most;
     s.hackKey(1);
     for (let i = 0; i < 60 * 1.35; i++) { s.fixedForTest(1 / 60); for (const o of [...s.vehicles.active]) if (o !== v) s.vehicles.remove(o); }
-    for (let k = 0; k < 2; k++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(2);
   });
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-05-steam.png') });
 
@@ -873,7 +873,8 @@ async function run() {
   // At night, looking down the street at the windows: B, and the light goes.
   const lum = () => page.evaluate(() => new Promise((res) => {
     const s = window.spreefall;
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    // Straight after a frame: what was drawn is only there until the browser takes it.
+    s.frames(2).then(() => {
       const gl = s.renderer.gl;
       const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
       const buf = new Uint8Array(w * h * 4);
@@ -888,7 +889,7 @@ async function run() {
         }
       }
       res(sum / n);
-    }));
+    });
   }));
   await page.evaluate(async () => {
     const s = window.spreefall;
@@ -903,7 +904,7 @@ async function run() {
   for (let yaw = 0; yaw < 360; yaw += 45) {
     await page.evaluate(async (yaw) => {
       window.spreefall.look(yaw, 6);
-      for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(3);
     }, yaw);
     const l = await lum();
     if (l > lit) { lit = l; facing = yaw; }
@@ -911,7 +912,7 @@ async function run() {
   const before = await page.evaluate(async (yaw) => {
     const s = window.spreefall;
     s.look(yaw, 6);
-    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(6);
     return { night: +s.renderer.night.toFixed(2), out: s.renderer.blackout, facing: yaw };
   }, facing);
   lit = await lum();
@@ -921,7 +922,7 @@ async function run() {
     s.phone.battery = s.backdoorSpec.battery.most;
     const ok = s.blackoutKey();
     for (let i = 0; i < 20; i++) s.fixedForTest(1 / 60);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const j = s.junctions()[0];
     return { ok, out: +s.renderer.blackout.toFixed(2), light: j ? s.lightAt(j, 0) : null,
       masts: s.signalMasts(200).every((m) => m.light === 4),
@@ -950,7 +951,7 @@ async function run() {
   await page.evaluate(async () => {
     const s = window.spreefall;
     s.look(270, 6);
-    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(6);
   });
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-06-night.png') });
   await page.evaluate(async () => {
@@ -958,7 +959,7 @@ async function run() {
     s.phone.battery = s.backdoorSpec.battery.most;
     s.blackoutKey();
     for (let i = 0; i < 20; i++) s.fixedForTest(1 / 60);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
   });
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-07-blackout.png') });
 
@@ -984,7 +985,7 @@ async function run() {
           for (let i = 0; i < 2; i++) s.fixedForTest(1 / 60);
           const dx = x - s.player.x, dz = z - s.player.z, dy = y - (s.player.y + 1.7);
           s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-          for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames(4);
           // The same one, or the one standing in its place if the street was
           // worked out again since.
           const t = s.hackTarget;
@@ -1109,7 +1110,7 @@ async function run() {
         for (let i = 0; i < 2; i++) s.fixedForTest(1 / 60);
         const dx = f.x - s.player.x, dz = f.z - s.player.z, dy = y - (s.player.y + 1.7);
         s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
-        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+        await window.spreefall.frames(4);
         const t = s.hackTarget;
         if (t && t.kind === 'atm' && Math.abs(t.ref.x - f.x) < 0.3 && Math.abs(t.ref.z - f.z) < 0.3) { a = t.ref; break; }
       }
@@ -1122,7 +1123,7 @@ async function run() {
     const ok = s.hackKey(0);
     // It takes a moment, with the phone kept on it.
     const t0 = performance.now();
-    while (s.phone.job && performance.now() - t0 < 30000) await new Promise((r) => requestAnimationFrame(r));
+    while (s.phone.job && performance.now() - t0 < 30000) await window.spreefall.frames();
     const got = s.phone.money - money;
     const empty = a.empty > 0;
     // And the next one: spray it, with people about: out in front of it, on
@@ -1245,7 +1246,7 @@ async function run() {
     const high = { holes: v.holes[side], broke: v.broke, dent: +v.dent[side].toFixed(2), share: +(v.health / v.maxHealth).toFixed(2),
       panes: s.state.panesBroken || 0 };
     for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
-    for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res));
+    await window.spreefall.frames(3);
     return { low, high, side, pane, smoke: s.effects.list.filter((p) => p.alive && p.kind === 6).length };
   });
   check('rounds into a car make holes in the side they went into, and only above the waistline take the glass with them',
@@ -1287,7 +1288,7 @@ async function run() {
     // it, or a slow machine burns the car out while the picture is taken.
     for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
     s.state.paused = true;
-    for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res));
+    await window.spreefall.frames(3);
     return { stages, shots, lit: +v.health.toFixed(1) };
   });
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-10-burning-car.png') });
@@ -1363,7 +1364,7 @@ async function run() {
       row.left = 12;
       for (let t = 0; t < 2 && !(v.airborne && v.lift < 1.5); t += 1 / 60) s.fixedForTest(1 / 60);
       s.state.paused = true;
-      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(4);
     }, thrown.row);
     await page.screenshot({ path: path.join(SHOTS, 'backdoor-11-thrown-car.png') });
     await page.evaluate(() => { window.spreefall.state.paused = false; });
@@ -1385,7 +1386,7 @@ async function run() {
     s.hackKey(0);
     for (let i = 0; i < 64 && !(b.spent > 0); i++) s.fixedForTest(1 / 60);
     s.state.paused = true;
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
   });
   await page.screenshot({ path: path.join(SHOTS, 'backdoor-08-power-box.png') });
   await page.evaluate(() => { window.spreefall.state.paused = false; });

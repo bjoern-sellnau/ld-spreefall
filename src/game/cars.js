@@ -31,6 +31,7 @@ export class Cars {
     this.wrecked = new Map();
     this.onDestroyed = null;        // fn(car) for the blast, the fire and the noise
     this.onFlatten = null;          // fn(car) to rewrite the tiles it sits in
+    this.onReset = null;            // fn() when every one of them is whole again
   }
 
   _key(x, z) {
@@ -149,6 +150,7 @@ export class Cars {
   reset() {
     for (const car of this.list) { car.dead = false; car.health = CAR_HEALTH; }
     this.wrecked.clear();
+    if (this.onReset) this.onReset();
   }
 
   get alive() {

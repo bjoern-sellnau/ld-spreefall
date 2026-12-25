@@ -7,6 +7,7 @@ import { Camera } from './engine/camera.js';
 import { Input } from './engine/input.js';
 import { CharacterController } from './engine/controller.js';
 import { Loop } from './engine/loop.js';
+import { FrameGate } from './engine/gate.js';
 import { clamp } from './engine/math.js';
 import { Renderer, QUALITY } from './render/renderer.js';
 import { startTier, afterFrames, medianMs, JUDGE } from './render/tiers.js';
@@ -2156,6 +2157,10 @@ async function main() {
     effects.flame(car.x, y + 0.7, car.z, 1.8, 1);
     feed('<i>car</i> on fire');
   };
+
+  // Whole again means not on fire either: what was burning when the street was
+  // put back used to go up all the same, out of a car with nothing wrong with it.
+  cars.onReset = () => { carBlasts.length = 0; hurtCars.clear(); };
 
   function updateCarBlasts(dt = 1 / 60) {
     for (let i = carBlasts.length - 1; i >= 0; i--) {
@@ -12168,7 +12173,7 @@ async function main() {
       const ts = tiles.stats;
       el.debug.textContent =
         `fps        ${loop.stats.fps.toFixed(1)}\n`
-        + `frame      ${loop.stats.frameMs.toFixed(2)} ms cpu, ${loop.stats.intervalMs.toFixed(1)} ms wall\n`
+        + `frame      ${loop.stats.frameMs.toFixed(2)} ms cpu, ${loop.stats.intervalMs.toFixed(1)} ms wall, ${gate.waiting.length} waiting\n`
         + `draw calls ${s.drawCalls} (+${s.shadowDraws} shadow)\n`
         + `triangles  ${s.triangles.toLocaleString()}\n`
         + `tiles      ${ts.visible} visible, ${ts.resident} resident\n`
@@ -12189,7 +12194,14 @@ async function main() {
   }
 
   // Paused, the world does not move; a check's own steps still do.
-  const loop = new Loop({ hz: 60, onFixed: (dt) => { if (!state.paused) fixed(dt); }, onRender: render });
+  // And no more than three frames are ever waiting for the card.
+  const gate = new FrameGate(gl);
+  const loop = new Loop({
+    hz: 60,
+    onFixed: (dt) => { if (!state.paused) fixed(dt); },
+    onRender: (alpha, elapsed) => { render(alpha, elapsed); gate.mark(); },
+  });
+  loop.hold = () => gate.full();
 
   el.loading.classList.add('hidden');
   el.title.classList.remove('hidden');
@@ -12197,6 +12209,15 @@ async function main() {
 
   // Expose a small handle for the headless checks and for the curious.
   window.spreefall = {
+    /** Settles once the game has drawn n more frames of its own. */
+    frames(n = 1) {
+      const until = loop.frame + n;
+      return new Promise((done) => {
+        const look = () => { if (loop.frame >= until) done(); else requestAnimationFrame(look); };
+        requestAnimationFrame(look);
+      });
+    },
+    gate,
     weather,
     weatherNow: () => weather.now(),
     extreme, extremeStep: (dt) => extremeStep(dt), ionStrike: (x, z) => ionStrike(x, z),
