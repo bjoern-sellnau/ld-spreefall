@@ -42,10 +42,11 @@
       in WebGL2 and the Web Audio API, with no game engine and no 3D library.</p>
       <div class="playbuttons">
         <button id="newgame" class="play">Neues Spiel</button>
+        <button id="titlegfx" class="play quiet">Grafik</button>
       </div>
       <p class="hint hidden" id="homehint">On an iPhone the page cannot have the whole screen:
       Share, then <b>Add to Home Screen</b>, and it opens from there with no browser round it.</p>
-      <p class="buildline" id="buildline">build</p>
+      <p class="buildline">Version 2.0 | <span id="buildline">build</span></p>
     </section>
 
     <!-- Which game. -->
@@ -132,6 +133,7 @@
     <div class="wordmark">SPREE<span>|</span>FALL<span class="dot">.</span></div>
     <div class="pausekicker">Pause</div>
     <button class="pitem resume" id="pauseresume">Weiter</button>
+    <button class="pitem" id="pausegfx">Grafik</button>
     <div class="pausehead">Spiel wechseln</div>
     <nav id="pausemodes" aria-label="Spiel wechseln">
       <button class="pitem" data-mode="berlin">Berlin Phototour</button>
@@ -146,6 +148,10 @@
     <p class="hint"><b>Esc</b> weiter</p>
   </div>
 </div>
+
+<!-- How it is drawn, opened from the title and from the pause. The page is made
+     in src/ui/graphicspage.js, and beside it the city is drawn as it is set. -->
+<div id="gfx" class="hidden" role="dialog" aria-label="Grafik" lang="de"></div>
 
 <!-- Changing district. One district is in memory at a time, so crossing a
      boundary is a short wait, and a wait should say where you are going. -->

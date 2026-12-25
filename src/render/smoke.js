@@ -21,6 +21,17 @@ const FLOATS = 24;
 const toFine = (src) => src.replace('#version 300 es\n', '#version 300 es\n#define FINE 1\n');
 export const MOST_PUFFS = 1600;
 
+/** What harms you, and so is there to be seen whatever has been switched off. */
+const HARMS = new Set(['gas', 'steam']);
+
+/**
+ * How much of a puff is left with smoke and dust switched off, nought to one.
+ * All of what burns, which goes as it cools, all of the gas and the steam out
+ * of a burst pipe, of a tornado and of the head of a warhead's cloud: nobody
+ * should walk into those because of a box that was not ticked.
+ */
+export const leftBare = (p) => (HARMS.has(p.kind) || p.ring || p.whirl ? 1 : Math.min(1, p.heat * 5));
+
 export class Smoke {
   /**
    * @param {WebGL2RenderingContext} gl
@@ -31,6 +42,8 @@ export class Smoke {
     this.lamps = lamps;
     /** The puffs themselves: set by the game. */
     this.source = null;
+    /** Whether smoke and dust are switched off, on the graphics page. */
+    this.bare = false;
     /** What the sun gives, for the light in a cloud the eye is in. */
     this.sun = new Float32Array(3);
     /** The light from above, from round about and from the street, worked out by the renderer. */
@@ -119,11 +132,13 @@ export class Smoke {
     const src = this.source;
     if (!this.ready() || !src || !src.count) return 0;
     const L = src.list, eye = camera.position, m = camera.viewProj, keys = this._keys;
-    const wide = camera.proj[0], tall = camera.proj[5];
+    const wide = camera.proj[0], tall = camera.proj[5], bare = this.bare;
     let n = 0, x0 = 1, y0 = 1, x1 = -1, y1 = -1, murk = 0, mr = 0, mg = 0, mb = 0;
     for (let i = 0; i < L.length && n < MOST_PUFFS; i++) {
       const p = L[i];
       if (!p.alive || p.wait > 0) continue;
+      const left = bare ? leftBare(p) : 1;
+      if (left < 0.02) continue;
       const w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15], R = p.size * Math.max(1, p.tall);
       if (w < -R) continue;
       const x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
@@ -134,7 +149,7 @@ export class Smoke {
       const dx = p.x - eye[0], dy = p.y - eye[1], dz = p.z - eye[2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (d < p.size && p.kind !== 'tongue') {
         // The eye is in it: what a square cannot show is put over everything.
-        const k = p.thick * 2.2 / p.size * (1 - (d * d) / (p.size * p.size)) * (1 - p.age * p.age);
+        const k = left * p.thick * 2.2 / p.size * (1 - (d * d) / (p.size * p.size)) * (1 - p.age * p.age);
         murk += k;
         const sky = 0.5 * p.sky, sun = 0.30 * p.sun;
         mr += k * p.r * (this.top[0] * sky + this.side[0] * 0.35 + this.sun[0] * sun);
@@ -171,7 +186,7 @@ export class Smoke {
       const p = L[order[i] % 2048];
       D[o] = p.x; D[o + 1] = p.y; D[o + 2] = p.z; D[o + 3] = p.size;
       D[o + 4] = p.turn; D[o + 5] = p.tall; D[o + 6] = p.tile + p.seed * 0.999; D[o + 7] = p.floor;
-      D[o + 8] = p.r; D[o + 9] = p.g; D[o + 10] = p.b; D[o + 11] = p.thick;
+      D[o + 8] = p.r; D[o + 9] = p.g; D[o + 10] = p.b; D[o + 11] = bare ? p.thick * leftBare(p) : p.thick;
       const fire = fireOf(p, this._fire);
       D[o + 12] = fire[0]; D[o + 13] = fire[1]; D[o + 14] = fire[2]; D[o + 15] = p.age;
       lit[0] = lit[1] = lit[2] = lit[3] = lit[4] = lit[5] = 0;
@@ -210,7 +225,7 @@ export class Smoke {
     const rx = l > 1e-3 ? sun[2] / l : 1, rz = l > 1e-3 ? -sun[0] / l : 0;
     const ux = sun[1] * rz, uy = sun[2] * rx - sun[0] * rz, uz = -sun[1] * rx;
     let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, w0 = Infinity, w1 = -Infinity;
-    const L = src.list, counts = (p) => p.alive && p.wait <= 0 && p.size > 0.5 && p.kind !== 'tongue'
+    const L = src.list, bare = this.bare, counts = (p) => p.alive && p.wait <= 0 && p.size > 0.5 && p.kind !== 'tongue' && (!bare || leftBare(p) > 0.3)
       && p.thick * (1 - p.age) > 0.03 && (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 < 810000;
     for (const p of L) {
       if (!counts(p)) continue;

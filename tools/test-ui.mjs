@@ -110,6 +110,28 @@ async function run() {
     start.main && !start.modes && start.button === 'Neues Spiel' && start.word === 'SPREE|FALL.'
       && /^build \S+( \| \d{2}\.\d{2}\.\d{4} um \d{2}:\d{2})?$/.test(start.build), JSON.stringify(start));
 
+  // Grafik, from here: over the city and not over the title, and Enter is not
+  // the start of a game while it is open.
+  await page.click('#titlegfx');
+  const drawn = await page.evaluate(() => ({
+    page: !document.getElementById('gfx').classList.contains('hidden'),
+    title: getComputedStyle(document.getElementById('title')).visibility,
+    tiers: [...document.querySelectorAll('.gfxtier')].map((b) => b.textContent),
+    on: document.querySelector('.gfxtier.on').dataset.tier,
+    now: (document.querySelector('.gfxtier.now') || { dataset: {} }).dataset.tier,
+    tier: window.spreefall.renderer.quality,
+    boxes: document.querySelectorAll('#gfx [data-option]').length,
+  }));
+  await page.screenshot({ path: path.join(SHOTS, 'ui-01c-graphics.png') });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  const shut = await page.evaluate(() => ({ page: !document.getElementById('gfx').classList.contains('hidden'),
+    title: getComputedStyle(document.getElementById('title')).visibility, mode: window.spreefall.state.mode }));
+  check('Grafik opens over the city, with the tier measured and marked, and Esc goes back to the title',
+    drawn.page && drawn.title === 'hidden' && drawn.tiers.join() === 'Automatisch,Niedrig,Mittel,Hoch,Ultra' && drawn.on === 'auto'
+      && drawn.now === drawn.tier && drawn.boxes === 10 && !shut.page && shut.title === 'visible' && shut.mode === 'title',
+    JSON.stringify([drawn, shut]));
+
   // Neues Spiel: the games, one under another, and the way back.
   await page.click('#newgame');
   const modes = await page.evaluate(() => ({
@@ -591,6 +613,58 @@ async function run() {
   await page.waitForTimeout(300);
   check('and so does Weiter', await page.evaluate(() => !window.spreefall.state.paused
     && document.getElementById('pause').classList.contains('hidden')));
+
+  // The graphics page, from the pause. What it sets can be seen beside it at
+  // once, the game stands still all the while, and Esc is one step back.
+  const look = () => page.evaluate(async () => {
+    await window.spreefall.frames(3);
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 36;
+    const g = c.getContext('2d');
+    g.drawImage(document.getElementById('view'), 0, 0, 64, 36);
+    return [...g.getImageData(0, 0, 64, 36).data];
+  });
+  const apart = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  await page.evaluate(() => window.spreefall.openPause());
+  await page.click('#pausegfx');
+  const lit = await look();
+  await page.click('#gfx [data-option=shadows]');
+  const unlit = await look();
+  await page.evaluate(() => { const f = document.querySelector('#gfx input[type=range]'); f.value = 50; f.dispatchEvent(new Event('input')); });
+  const set = await page.evaluate(() => {
+    const { renderer: r } = window.spreefall, row = (id) => document.querySelector(`#gfx [data-option=${id}]`);
+    return { on: document.querySelector('.gfxtier.on').dataset.tier, tier: r.quality, shadows: r.options.shadows, smoke: r.options.smoke,
+      wide: r.width / document.getElementById('view').width, clouds: row('clouds').disabled, says: row('clouds').previousSibling.textContent,
+      line: document.querySelector('.gfxline').textContent, paused: window.spreefall.state.paused };
+  });
+  check('Grafik in the pause: a box taken out can be seen in the picture, the slider makes it smaller, and what this tier has none of says so',
+    set.on === 'low' && set.tier === 'low' && !set.shadows && set.smoke && apart(lit, unlit) > 0.5 && set.wide > 0.3 && set.wide < 0.4
+      && set.clouds && set.says === 'ab Hoch' && /^[\d,]+ Bilder pro Sekunde, gerechnet mit \d+ mal \d+ Punkten, gezeigt mit/.test(set.line) && set.paused,
+    `${apart(lit, unlit).toFixed(2)} of 255 apart; ${JSON.stringify(set)}`);
+  await page.click('.gfxtier[data-tier=medium]');
+  await page.screenshot({ path: path.join(SHOTS, 'ui-10-graphics.png') });
+  await page.keyboard.press('Escape');
+  const stepped = await page.evaluate(() => ({ tier: window.spreefall.renderer.quality, page: window.document.body.classList.contains('gfxup'),
+    paused: window.spreefall.state.paused, menu: getComputedStyle(document.getElementById('pause')).visibility }));
+  check('another tier is there as soon as it is picked, and Esc goes back to the pause and not into the game',
+    stepped.tier === 'medium' && !stepped.page && stepped.paused && stepped.menu === 'visible', JSON.stringify(stepped));
+  // And the next visit starts the way this one was left.
+  const again = await context.newPage();
+  await again.goto(URL_BASE, { waitUntil: 'load', timeout: 90000 });
+  await again.waitForFunction(() => !!window.spreefall, null, { timeout: 90000 });
+  const state = () => again.evaluate(() => { const { renderer: r, state: s } = window.spreefall;
+    return { tier: r.quality, off: Object.keys(r.options).filter((k) => !r.options[k]).join(), fineness: r.fineness, measured: !s.autoQualityDone }; });
+  const left = await state();
+  await again.click('#titlegfx');
+  await again.click('#gfxreset');
+  const fresh = await state();
+  await again.close();
+  check('the next visit starts with what was picked, and Zurücksetzen has it measured again with everything on',
+    left.tier === 'medium' && left.off === 'shadows' && left.fineness === 0.5 && !left.measured
+      && fresh.off === '' && fresh.fineness === 1 && fresh.measured, JSON.stringify([left, fresh]));
+  await page.evaluate(() => { const s = window.spreefall; s.renderer.options.shadows = true; s.renderer.fineness = 1; s.setQuality('low'); });
+  await page.click('#pauseresume');
+  await page.waitForTimeout(300);
 
   // Another game from the pause starts where you stand, with no title and no
   // flight in.

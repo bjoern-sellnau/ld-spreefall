@@ -1,6 +1,6 @@
 {
   "name": "spreefall",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "A walkable first person reconstruction of central Berlin in raw WebGL2, with no engine and no 3D library.",

@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { AIR, Puffs, SORTS, through } from '../../src/game/puffs.js';
+import { leftBare } from '../../src/render/smoke.js';
 
 /** Chance that is the same every time. */
 function dice(seed = 7) {
@@ -260,4 +261,36 @@ test('while the game stands still so does the smoke', () => {
   const was = live(A).map((p) => [p.x, p.y, p.z, p.size, p.life, p.heat]);
   A.update(0);
   assert.deepEqual(live(A).map((p) => [p.x, p.y, p.z, p.size, p.life, p.heat]), was);
+});
+
+test('with smoke and dust switched off, whatever can hurt is still there to be seen', () => {
+  const kinds = (A) => live(A).filter((p) => p.wait <= 0);
+  const A = air();
+  A.dust(0, 1, 0, 6); A.crush(20, 1, 0, 2, 4); A.smoke(40, 1, 0, 0, 1);
+  run(A, 1.5);
+  assert.ok(kinds(A).length > 5, `${kinds(A).length} of dust and smoke`);
+  for (const p of kinds(A)) assert.ok(leftBare(p) < 0.02, `${p.kind} is still there with ${leftBare(p)}`);
+
+  const gas = air();
+  gas.gas(0, 1, 0, 6); gas.steam(30, 1, 0, 1);
+  run(gas, 1);
+  assert.ok(live(gas, 'gas').length && live(gas, 'steam').length);
+  for (const p of live(gas)) assert.equal(leftBare(p), 1, p.kind);
+
+  const war = air(), storm = air(), at = { fx: 0, fz: 0 };
+  war.mushroom(0, 1, 0, 60);
+  run(war, 6);
+  run(storm, 2, (dt) => { storm.funnel(at, 0, 14, 1, dt); });
+  const cap = live(war).filter((p) => p.ring), funnel = live(storm).filter((p) => p.whirl);
+  assert.ok(cap.length > 10 && funnel.length > 10, `${cap.length} in the cap, ${funnel.length} in the funnel`);
+  for (const p of cap.concat(funnel)) assert.equal(leftBare(p), 1);
+
+  // Fire is there for as long as it burns, and goes without a jump.
+  const fire = air(), left = [];
+  const f = fire.add('fire', 0, 1, 0, 1.5, 0, 1, 0, 3);
+  assert.equal(leftBare(f), 1);
+  run(fire, 2.9, () => { if (f.alive) left.push(leftBare(f)); });
+  const steps = left.slice(1).map((v, i) => left[i] - v);
+  assert.ok(left[left.length - 1] < 0.02, `it still burns at ${left[left.length - 1]}`);
+  assert.ok(Math.max(...steps) < 0.08, `a step of ${Math.max(...steps)}`);
 });

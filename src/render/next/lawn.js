@@ -127,7 +127,7 @@ export class Lawn {
    * a target of its own.
    */
   chart(eye, q) {
-    const reach = this.r.options.grass === false ? 0 : q.lawnReach || 0;
+    const reach = this.r.options.grass ? q.lawnReach || 0 : 0;
     this.on = false;
     // From a roof or a cockpit nobody sees a blade.
     if (!reach) return;

@@ -11,6 +11,8 @@ import { FrameGate } from './engine/gate.js';
 import { clamp } from './engine/math.js';
 import { Renderer, QUALITY } from './render/renderer.js';
 import { startTier, afterFrames, medianMs, JUDGE } from './render/tiers.js';
+import { Graphics } from './render/graphics.js';
+import { GraphicsPage } from './ui/graphicspage.js';
 import { Landmarks } from './game/landmarks.js';
 import { Minimap } from './game/minimap.js';
 import { Audio } from './game/audio.js';
@@ -122,6 +124,7 @@ const el = {
   modeNote: $('modenote'), timePick: $('timepick'),
   newGame: $('newgame'), buildLine: $('buildline'), modeName: $('modename'), diffBlock: $('diffblock'),
   pause: $('pause'), pauseResume: $('pauseresume'), pauseMenu: $('pausemenu'),
+  gfx: $('gfx'), titleGfx: $('titlegfx'), pauseGfx: $('pausegfx'),
   cheatTod: $('cheattod'), cheatTodLabel: $('cheattodlabel'),
   weatherChips: $('weatherchips'), weatherLabel: $('weatherlabel'),
   extremeChips: $('extremechips'), extremeLabel: $('extremelabel'),
@@ -260,12 +263,17 @@ async function main() {
     : '';
 
   const tiles = new TileManager(gl, world);
+  // What was set on the graphics page the last time.
+  let kept = null;
+  try { kept = window.localStorage; } catch { /* a browser that keeps nothing */ }
+  const graphics = new Graphics(kept);
+  // A phone starts a tier or two down, a strong card at the top; the first
+  // seconds of frames take it lower if they are slow, anywhere.
+  const firstTier = () => startTier({ card: caps.renderer, touch: isTouch, phone: TOUCH.phone.quality, chosen: graphics.known(caps.renderer) });
   let renderer;
   try {
-    // A phone starts a tier or two down, a strong card at the top; the first
-    // seconds of frames take it lower if they are slow, anywhere.
-    renderer = new Renderer(gl, caps, world, tiles,
-      startTier({ card: caps.renderer, touch: isTouch, phone: TOUCH.phone.quality }));
+    renderer = new Renderer(gl, caps, world, tiles, firstTier());
+    graphics.tell(renderer);
   } catch (err) {
     fatal('A shader failed to build.', err.message);
     return;
@@ -554,7 +562,7 @@ async function main() {
     nukeRainTimer: 4,
     flash: 0,
     flashTint: null,
-    autoQualityDone: false,
+    autoQualityDone: !!graphics.tier,
     frameSamples: [],
     frameWatch: 0,
     lastGround: true,
@@ -10518,6 +10526,30 @@ async function main() {
     beginWalk(true);
     toast(modeLabel(mode));
   }
+  // The graphics page lies where the menu was that it was opened from, and
+  // the city beside it is the one that is being drawn.
+  const gfx = new GraphicsPage(el.gfx, graphics, {
+    tier(name) {
+      if (name) { setQuality(name); return; }
+      // Measured again from the top, by the first seconds from here on.
+      graphics.pick(null);
+      state.autoQualityDone = false;
+      state.frameSamples.length = 0;
+      state.frameWatch = 0;
+      const first = firstTier();
+      if (first !== renderer.quality) setQuality(first, false);
+    },
+    change() { graphics.tell(renderer); resize(); },
+    close() { (state.mode === 'title' ? el.titleGfx : el.pauseGfx).focus(); },
+    now: () => ({
+      tier: renderer.quality, q: renderer.q, nextFailed: renderer.nextFailed,
+      width: renderer.width, height: renderer.height, wide: el.canvas.width, high: el.canvas.height,
+      fps: loop.stats.fps,
+    }),
+  });
+  el.titleGfx.addEventListener('click', () => gfx.enter());
+  el.pauseGfx.addEventListener('click', () => gfx.enter());
+
   el.pauseResume.addEventListener('click', () => closePause(true));
   el.pauseMenu.addEventListener('click', () => { location.reload(); });
   for (const b of pauseItems) b.addEventListener('click', () => switchGame(b.dataset.mode));
@@ -10930,6 +10962,12 @@ async function main() {
       if (code === 'Digit2') { choose('remote'); return; }
       if (code === 'Digit3' || code === 'Escape') { choose(null); return; }
     }
+    // On the graphics page Esc goes back to where it was opened, and of the
+    // rest of the keys only those of the tiers do anything.
+    if (gfx.open) {
+      if (code === 'Escape') gfx.hide();
+      if (!['F1', 'F2', 'F3', 'F8'].includes(code)) return;
+    }
     if (code === 'Escape') {
       // The pause: Esc again carries on, and Esc with nothing else up opens it.
       if (state.paused) { closePause(false); return; }
@@ -10956,7 +10994,11 @@ async function main() {
       releaseNuke();
       return;
     }
-    if (state.mode === 'title') { if (code === 'Enter' || code === 'Space') beginWalk(); return; }
+    if (state.mode === 'title' && !gfx.open) {
+      // On the button to the graphics page Enter is that button's.
+      if ((code === 'Enter' || code === 'Space') && document.activeElement !== el.titleGfx) beginWalk();
+      return;
+    }
     if (state.mode === 'intro') { skipIntro(); return; }
     // In a mech of your own, some of these keys belong to the mech. The
     // number row chooses out of its loadout rather than out of what the pilot
@@ -11102,12 +11144,12 @@ async function main() {
     state.recoilApplied.yaw = weapon.recoilYaw;
   }
 
-  /** @param {boolean} [byHand] picked, so nothing takes it back. */
+  /** @param {boolean} [byHand] picked, so nothing takes it back, and it is so the next time too. */
   function setQuality(name, byHand = true) {
-    if (byHand) state.autoQualityDone = true;
+    if (byHand) { state.autoQualityDone = true; graphics.pick(name); }
     renderer.setQuality(name);
     resize();
-    toast(`quality: ${name}`);
+    if (gfx.open) gfx.show(); else toast(`quality: ${name}`);
   }
 
   function showCompletion(seconds, metres) {
@@ -12069,8 +12111,11 @@ async function main() {
         const to = afterFrames(renderer.quality, medianMs(state.frameSamples));
         state.frameSamples.length = 0;
         state.frameWatch = 0;
-        if (to === renderer.quality) state.autoQualityDone = true;
-        else setQuality(to, false);
+        if (to === renderer.quality) {
+          state.autoQualityDone = true;
+          // And the next visit starts there, on the same card, for a while.
+          graphics.measured(to, caps.renderer);
+        } else setQuality(to, false);
       }
     }
 

@@ -359,6 +359,7 @@ export class NextPipeline {
     gl.bindVertexArray(r.emptyVao);
 
     this.sky.blow(dt, r.cam[117], r.windYaw);
+    this.sky.clouds = r.options.clouds;
     this.sky.draw(eye, q);
     const sky = this.sky.textures();
 
@@ -385,7 +386,7 @@ export class NextPipeline {
     const haveAo = ao === r.white ? 0 : bounce ? 2 : 1;
 
     const near = r.shadowNear, s0 = r.shadowFbo[0], s1 = r.shadowFbo[1];
-    const smoky = r.drawActors && r.options.smoke && r.options.shadows && r.smoke.shade(eye, r.keyDir, q.veil), veil = r.smoke.veil;
+    const smoky = r.drawActors && r.options.shadows && r.smoke.shade(eye, r.keyDir, q.veil), veil = r.smoke.veil;
     gl.bindVertexArray(r.emptyVao);
     this.light.bind();
     this._space(this._give(this.progLight.use(), {
@@ -579,7 +580,7 @@ export class NextPipeline {
   _smoke(camera, sky, shadow0, shadow1) {
     const gl = this.gl, r = this.r, q = r.q, S = r.smoke;
     this.stats.smoke = 0;
-    if (!r.drawActors || !r.options.smoke) return;
+    if (!r.drawActors) return;
     // Its size first, for how much of it there may be depends on that. It gives
     // way with the rest of the picture when the machine cannot keep up.
     const { outW, outH } = this, ease = r.dynamicEnabled ? r.dynamicScale : 1, dots = q.smokePixels * ease * ease;

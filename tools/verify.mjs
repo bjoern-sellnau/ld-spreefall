@@ -17,6 +17,8 @@ const URL_BASE = process.env.SPREEFALL_URL || 'http://localhost:8080/';
 const VIEW_W = parseInt(process.env.SPREEFALL_WIDTH || '1600', 10);
 const VIEW_H = parseInt(process.env.SPREEFALL_HEIGHT || '900', 10);
 const QUALITY_TIER = process.env.SPREEFALL_QUALITY || '';
+// Only some of the viewpoints, by how their names begin: "01,09".
+const ONLY = (process.env.SPREEFALL_VIEWS || '').split(',').filter(Boolean);
 
 // Fixed viewpoints, so a screenshot can be compared across builds.
 // x and z are metres in the local plane, yaw and pitch in degrees.
@@ -97,6 +99,11 @@ async function run() {
     s.state.holstered = true;
     s.drones.enabled = false;
     s.drones.reset();
+    // Nor does anybody shoot: where a processor draws this takes minutes, and
+    // the red of being hit lies over the whole picture.
+    s.soldiers.enabled = false;
+    s.soldiers.reset();
+    s.cheats.godmode = true;
     if (tier) s.setQuality(tier);
   }, QUALITY_TIER);
   await page.waitForTimeout(1200);
@@ -142,7 +149,7 @@ async function run() {
   });
 
   const results = [];
-  for (const v of VIEWPOINTS) {
+  for (const v of VIEWPOINTS.filter((w) => !ONLY.length || ONLY.some((o) => w.name.startsWith(o)))) {
     await page.evaluate((vp) => {
       const s = window.spreefall;
       s.teleport(vp.x, vp.z);
@@ -153,12 +160,19 @@ async function run() {
     }, v);
     // Let the tiles stream in and the shadow cascades settle.
     await page.waitForTimeout(2600);
+    // The second renderer puts a picture together out of the last dozen, and
+    // two seconds are not a dozen of them where a processor draws.
+    await page.evaluate(async () => {
+      const s = window.spreefall, from = s.loop.frame;
+      while (s.renderer.q.next && s.loop.frame < from + 14) await new Promise((r) => setTimeout(r, 60));
+    });
     const shot = path.join(SHOTS, `${v.name}.png`);
     // A software rasteriser drawing four hundred thousand triangles can take
     // most of a minute to produce a frame the shutter is willing to keep, so
     // the default thirty seconds is not enough on a CI runner.
     await page.screenshot({ path: shot, timeout: 180000 });
     const stats = await page.evaluate(() => ({
+      tier: window.spreefall.renderer.quality,
       fps: window.spreefall.loop.stats.fps,
       frameMs: window.spreefall.loop.stats.frameMs,
       tris: window.spreefall.renderer.stats.triangles,
@@ -202,8 +216,12 @@ async function run() {
 
   await browser.close();
 
-  fs.writeFileSync(path.join(SHOTS, 'index.json'), JSON.stringify({
-    renderer: info.renderer, totals: info.totals, results, walk,
+  // With only some of them taken again, the others stay as they are.
+  const file = path.join(SHOTS, 'index.json');
+  const before = ONLY.length && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).results : [];
+  const all = VIEWPOINTS.map((v) => results.find((r) => r.name === v.name) || before.find((r) => r.name === v.name)).filter(Boolean);
+  fs.writeFileSync(file, JSON.stringify({
+    renderer: info.renderer, totals: info.totals, results: all, walk,
     capturedAt: new Date().toISOString(),
   }, null, 2));
 

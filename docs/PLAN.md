@@ -7250,6 +7250,81 @@ any tier, hour and weather, for comparing two states of a shader.
   six seconds ago, [before](screenshots/v2-28-car-before.png) and
   [after](screenshots/v2-29-car-low.png).
 
+## 159. v2: a page for all of it, and version 2.0
+
+- There were four tiers and a key to go through them, F3, and nobody who had
+  not read the README knew. Now there is a button "Grafik" on the title and in
+  the pause, and behind it a bar at the left edge with the game going on
+  beside it, so that one sees at once what a switch does.
+  `src/render/graphics.js` says what can be set and keeps it,
+  `src/ui/graphicspage.js` is the page, and the renderer has a field of the
+  same name for each of the ten switches.
+- **Automatic stays the default.** The game still measures its first three
+  seconds and takes the tier that runs smoothly. New is that it remembers what
+  that came to, for this card and for two weeks, so the next visit does not
+  stutter through it again. A tier picked by hand is not measured and not
+  changed. F3 picks by hand too.
+- **A switch is only there where it does something.** Below `high` the page
+  says "ab Hoch" beside what only the second renderer has, and it asks the
+  quality table and not the name, because a card that cannot run the second
+  renderer draws the upper tiers with the first.
+- What came up while building it:
+  - "Shadows off" had only ever switched off the shadows of lamps; the sun's
+    maps were still drawn, and at `high` they are a third of the frame, which
+    makes them the one switch that is worth something on every machine.
+  - "Smoke off" hid the flames of a flamethrower, poison gas, steam and
+    tornadoes, which is to say everything one has to run from. Those stay, and
+    what burns stays for as long as it burns.
+  - A page over a running game has to keep the keys to itself. Escape closes
+    it and only the F keys go through, and Enter on the button on the title
+    does not also start the game.
+  - `npm run verify` waited two seconds a picture, which is one frame of the
+    second renderer on a processor, and that one puts a picture together out of
+    a dozen. It counts frames now, and `SPREEFALL_VIEWS=01,09` takes only some
+    of the thirteen.
+  - The number of pictures a second never went below four. It was counted by
+    what the simulation is given of a frame, and that is a quarter of a second
+    at most. It goes by the clock now, with a test.
+- What each switch is worth at `high`, at 640 by 360 on the processor, on a
+  street at a quarter past five, where a frame takes 470 ms. The second number
+  is how far the picture moves, in steps of 255 a point on average, and 0.92 of
+  it is what two frames of the same thing differ by:
+
+  | off | ms | moves |
+  |---|---|---|
+  | shadows | 151 | 8.7 |
+  | smoke and dust | 39 | 1.9 |
+  | clouds | 31 | 2.0 |
+  | light shafts | 29 | 2.8 |
+  | dark corners | 20 | 4.0 |
+  | grass | 18 | 1.5 |
+  | film grain and lens | 18 | 1.9 |
+  | glow | 5 | 1.7 |
+  | reflections | 2 | 1.5 |
+  | light off walls | none | 2.4 |
+
+  A graphics card shares its time out differently, so the page gives no such
+  numbers and shows the pictures a second instead.
+- The version is 2.0.0, and `v2` is checked like `master` but not deployed:
+  the live site stays as it is until somebody decides otherwise.
+- Tried on the second renderer because nobody had: the scope by day and at
+  night, slow motion, the white of a flash, photo mode, the smallest picture
+  the automatic sizing goes down to, and rain without clouds. All as they
+  should be, and no error from WebGL.
+- Checks: tools/test/graphics.test.mjs, seven of them; one more in
+  puffs.test.mjs, that whatever can hurt is still to be seen with smoke off;
+  four more in the ui suite, which open the page from the title and from the
+  pause, move everything on it and come back in a new tab to see whether it was
+  kept.
+  `npm test`: 356 of 356. The twelve browser suites, on one frozen copy: arsenal
+  92, backdoor 54, cheats 141, city 98, combat 18, districts 34, hunt 38,
+  machines 68, mobile 31, ops 95, ui 53, weather 35, all of them passed.
+- Screenshots: [the page over a street](screenshots/v2-30-graphics.png), whose
+  number of pictures a second is that of a processor, and
+  [its lower end on a phone](screenshots/v2-31-graphics-phone.png). The
+  thirteen fixed viewpoints have been taken again at `ultra`,
+  [Pariser Platz](screenshots/01-pariser-platz.png) for one.
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

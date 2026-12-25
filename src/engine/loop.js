@@ -63,6 +63,9 @@ export class Loop {
     if (!this.last) this.last = now;
     let elapsed = (now - this.last) / 1000;
     this.last = now;
+    // What the simulation is given of a slow frame is not how long it took:
+    // counted by that, a second a picture read as four pictures a second.
+    this._fpsAcc += Math.max(0, elapsed);
     if (elapsed > this.maxFrame) elapsed = this.maxFrame;
     // A frame cannot have taken less than no time, and one that says it did
     // used to be believed: the accumulator went seconds into the red and the
@@ -94,7 +97,6 @@ export class Loop {
     this.stats.intervalMs = this.stats.intervalMs * 0.9 + Math.min(500, elapsed * 1000) * 0.1;
     this.stats.simSteps = steps;
     this.stats.frameMs = this.stats.frameMs * 0.9 + (t1 - t0) * 0.1;
-    this._fpsAcc += elapsed;
     this._fpsFrames++;
     if (this._fpsAcc >= 0.5) {
       this.stats.fps = this._fpsFrames / this._fpsAcc;

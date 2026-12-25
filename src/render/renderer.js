@@ -93,8 +93,10 @@ export class Renderer {
     // that never does should not wait for its shaders.
     this.next = null;
     this.nextFailed = !NextPipeline.possible(caps);
-    // What the upper tiers may leave out, from the graphics page.
-    this.options = { occlusion: true, bounce: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true, smoke: true };
+    // What may be left out, from the graphics page (src/render/graphics.js).
+    this.options = {
+      shadows: true, smoke: true, bloom: true, clouds: true, reflections: true, shafts: true, occlusion: true, bounce: true, grass: true, grain: true,
+    };
     // How bright the picture is held, and how far the eye may go to hold it.
     this.eyeKey = 0.22;
     this.eyeRange = [0.42, 3.2];
@@ -213,6 +215,8 @@ export class Renderer {
     this.bloomFbo = [];
     this.width = 1; this.height = 1;
     this.renderScale = 1;
+    // And of that so much, from the same page.
+    this.fineness = 1;
     // Dynamic resolution. The scene is drawn into a target that shrinks when
     // frames get expensive and grows back when they are cheap, while the
     // interface stays at native size because text at 62 per cent looks broken
@@ -343,8 +347,13 @@ export class Renderer {
     return true;
   }
 
+  /**
+   * How much smaller than the screen the city is drawn, each way: what the
+   * tier has it at, what the page takes off, and what the frame rate does.
+   * With less than a third there is nothing left to make a picture of.
+   */
   get effectiveScale() {
-    return this.renderScale * (this.dynamicEnabled ? this.dynamicScale : 1);
+    return Math.max(0.35, this.renderScale * this.fineness * (this.dynamicEnabled ? this.dynamicScale : 1));
   }
 
   /**
@@ -503,10 +512,13 @@ export class Renderer {
     this.cssWidth = cssWidth;
     this.cssHeight = cssHeight;
     this.dpr = dpr;
-    const scale = this.renderScale * (this.dynamicEnabled ? this.dynamicScale : 1);
+    const scale = this.effectiveScale;
     this.width = Math.max(2, Math.round(cssWidth * dpr * scale));
     this.height = Math.max(2, Math.round(cssHeight * dpr * scale));
   }
+
+  /** Whether the first renderer puts a glow round what is bright. */
+  get hasBloom() { return !!this.q.bloom && this.options.bloom; }
 
   _dropForward() {
     if (this.sceneFbo) this.sceneFbo.dispose();
@@ -520,7 +532,7 @@ export class Renderer {
     const gl = this.gl;
     const w = this.width, h = this.height;
     if (this.sceneFbo && this.sceneFbo.width === w && this.sceneFbo.height === h
-      && this.bloomFbo.length === (this.q.bloom ? 2 : 0)) return;
+      && this.bloomFbo.length === (this.hasBloom ? 2 : 0)) return;
     this._dropForward();
     const halfFloat = this.caps.colourBufferHalfFloat || this.caps.colourBufferFloat;
     this.sceneFbo = new Framebuffer(gl, w, h, {
@@ -530,7 +542,7 @@ export class Renderer {
       depthBuffer: true,
     });
     this.bloomFbo = [];
-    if (this.q.bloom) {
+    if (this.hasBloom) {
       const bw = Math.max(2, w >> 2), bh = Math.max(2, h >> 2);
       for (let i = 0; i < 2; i++) {
         this.bloomFbo.push(new Framebuffer(gl, bw, bh, {
@@ -668,7 +680,7 @@ export class Renderer {
     c[OFF.sunColour] = this.sunCol[0];
     c[OFF.sunColour + 1] = this.sunCol[1];
     c[OFF.sunColour + 2] = this.sunCol[2];
-    c[OFF.sunColour + 3] = this.shadowsEnabled && this.q.shadows ? clamp(this.keyAltitude * 6, 0, 1) * shadowShare : 0;
+    c[OFF.sunColour + 3] = this.shadowsEnabled && this.options.shadows && this.q.shadows ? clamp(this.keyAltitude * 6, 0, 1) * shadowShare : 0;
     c[OFF.skyZenith] = zen[0]; c[OFF.skyZenith + 1] = zen[1]; c[OFF.skyZenith + 2] = zen[2];
     c[OFF.skyZenith + 3] = night;
     c[OFF.skyHorizon] = hor[0]; c[OFF.skyHorizon + 1] = hor[1]; c[OFF.skyHorizon + 2] = hor[2];
@@ -784,7 +796,7 @@ export class Renderer {
   renderShadows(camera) {
     const gl = this.gl;
     const maps = this.shadowNear ? [...this.shadowFbo, this.shadowNear] : this.shadowFbo;
-    if (!this.q.shadows || !this.shadowsEnabled || this.keyAltitude < 0.02) {
+    if (!this.q.shadows || !this.shadowsEnabled || !this.options.shadows || this.keyAltitude < 0.02) {
       // Still clear so the sampler reads as fully lit.
       for (const f of maps) {
         f.bind();
@@ -1117,7 +1129,7 @@ export class Renderer {
 
   /** Smoke, dust and fire, as the first renderer draws them: against the depth buffer. */
   drawSmoke(camera) {
-    if (!this.drawActors || !this.options.smoke || !this.smoke.gather(camera, this.q.layers)) return;
+    if (!this.drawActors || !this.smoke.gather(camera, this.q.layers)) return;
     this.stats.drawCalls += this.smoke.drawPlain(this.shadowFbo[0].depth, this.shadowFbo[1].depth);
     this.gl.enable(this.gl.CULL_FACE);
   }
@@ -1161,7 +1173,7 @@ export class Renderer {
     gl.bindVertexArray(this.emptyVao);
 
     let bloomTex = this.sceneFbo.colour;
-    if (this.q.bloom && this.bloomFbo.length === 2) {
+    if (this.hasBloom && this.bloomFbo.length === 2) {
       const [a, b] = this.bloomFbo;
       a.bind();
       this.progBright.use().float('uThreshold', 1.02).float('uKnee', 0.55).int('uScene', 0);
@@ -1192,14 +1204,14 @@ export class Renderer {
       .float('uSlow', this.reflex || 0)
       .float('uFlash', this.flash || 0)
       .vec3('uFlashTint', this.flashTint[0], this.flashTint[1], this.flashTint[2])
-      .float('uBloomAmount', this.q.bloom ? 0.62 : 0)
+      .float('uBloomAmount', this.hasBloom ? 0.62 : 0)
       .float('uVignette', 0.34)
       .float('uFxaa', this.q.fxaa && !this.debugMode ? 1 : 0)
       .float('uRaw', this.debugMode ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.sceneFbo.colour);
     gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.q.bloom ? bloomTex : this.sceneFbo.colour);
+    gl.bindTexture(gl.TEXTURE_2D, this.hasBloom ? bloomTex : this.sceneFbo.colour);
     gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -1210,6 +1222,7 @@ export class Renderer {
     this.frameIndex++;
     this.updateSky(camera, time);
     this.wreck.update();
+    this.smoke.bare = !this.options.smoke;
     // The debug views are the first renderer's: they show a shader's own
     // numbers, and there is nothing to light.
     if (this.q.next && this.next && !this.debugMode) {

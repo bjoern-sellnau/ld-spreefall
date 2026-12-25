@@ -12,6 +12,9 @@ on:
       - main
       - master
       - 'claude/**'
+      # Checked like the rest, but not deployed: pages.yml does not know it, so
+      # a push there leaves the site that is out there alone.
+      - v2
     paths:
       - 'src/**'
       - 'tools/**'

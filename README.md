@@ -16,7 +16,7 @@ the sound and the data pipeline are all written from scratch.
 
 | | |
 |---|---|
-| Rendering | raw WebGL2, own shaders, own matrix maths, own scene graph |
+| Rendering | raw WebGL2, own shaders, own matrix maths, own scene graph; two renderers, one that a phone can run and one with weather in the sky, light that bounces and wet streets that mirror (see [Graphics](#graphics)) |
 | Physics | own capsule character controller against a 2D segment world |
 | Combat | own hitscan raycasting against the same world, own flight AI |
 | Audio | raw Web Audio API, every sound synthesised at run time |
@@ -71,10 +71,10 @@ district by hand. A comparison of the same street at either tier is in
 
 ## The title
 
-The start page is the name, a line on what this is, **Neues Spiel**, and
-the build it is (`build 263 | 24.10.2026 um 01:30`, Berlin time: the run
-number and the time of the Pages build, or `dev` and the last commit on a
-local server). Neues Spiel lists the seven games (Berlin Phototour, Rise of
+The start page is the name, a line on what this is, **Neues Spiel**,
+**Grafik**, and the version and build it is (`Version 2.0 | build 263 |
+24.10.2026 um 01:30`, Berlin time: the run number and the time of the Pages
+build, or `dev` and the last commit on a local server). Neues Spiel lists the seven games (Berlin Phototour, Rise of
 the Machines, Just a Walk, Tactics, Slayer, The Hunt, .BACKDOOR); picking one
 opens its page with what it is, what can be set for it (the time of day it
 starts at and the weather for every game, the difficulty where anybody is
@@ -83,8 +83,9 @@ always one page back. The time of day and the weather can be set in the
 cheat menu as well, at any time.
 
 **Esc** in the street pauses: the world stops and a bar runs down the left
-edge with **Weiter**, all seven games (one click starts it where you stand,
-with no title and no flight in) and **Hauptmenü**. Esc again carries on.
+edge with **Weiter**, **Grafik**, all seven games (one click starts it where
+you stand, with no title and no flight in) and **Hauptmenü**. Esc again
+carries on.
 
 ## Controls
 
@@ -127,7 +128,7 @@ with no title and no flight in) and **Hauptmenü**. Esc again carries on.
 | ^ (left of 1), or B on a pad | a kick; in the air, a flying kick |
 
 | `spreefall.debugMode(n)` in the console | 1 material, 2 normals, 3 uv, 4 world position, 5 material id, 6 detail fade, 7 view distance |
-| F1 F2 F3 F8 | quality tier: low, medium, high, ultra |
+| F1 F2 F3 F8 | quality tier: low, medium, high, ultra; it stays that way the next time (see [Graphics](#graphics)) |
 
 ### On a phone
 
@@ -171,6 +172,52 @@ name and a sentence of history. Find all eleven and you get a completion screen
 with the time taken and the distance walked. The URL always carries your
 position, heading and time of day, so a link opens exactly the view you were
 looking at.
+
+## Graphics
+
+There are two renderers in here. The first is the one this game was built
+with: it draws every surface with its light on it, once, and a phone can do
+that. The second came with version 2. It writes down first what every point of
+the picture is made of, and works out the light afterwards, in two dozen passes
+over the screen, which is how it can afford clouds that throw their shadow over
+the city, light that goes on bouncing off a pale wall, a wet street that mirrors
+the shop across it and sixty lamps at once.
+
+| Tier | Key | What draws | Meant for |
+|---|---|---|---|
+| Niedrig | F1 | the first renderer, at 0.72 of the screen each way | phones and old machines |
+| Mittel | F2 | the first renderer at 0.9, with smooth edges, a glow round what is bright, more lamps and more trees | tablets and older laptops |
+| Hoch | F3 | the second renderer at 0.7, put together to the full size out of several frames | laptops |
+| Ultra | F8 | the second renderer at the full size, with grass twice as far out, more smoke, finer shadows and a shadow from every lamp | a strong card |
+
+**Automatisch** is where it starts: a phone at medium, a browser that has to
+draw with the processor at low, a card known to be strong at ultra, anything
+else at high. Then the first seconds are measured, and a tier that is too slow
+is given up for a lower one. What it came to counts for two weeks on that
+card, so the next visit does not stutter through it again. A tier picked by
+hand, on the page or with its key, is never taken back.
+
+**Grafik**, on the title and in the pause, opens all of it down the left edge,
+with the city beside it drawn as it is set at that moment: the tiers, the
+resolution from half to all of what the tier has, whether the picture may be
+drawn smaller for a while when it stutters, and a box for each of these.
+
+| Box | Without it | From tier |
+|---|---|---|
+| Schatten | nothing throws a shadow of the sun or the moon | low |
+| Rauch und Staub | dust, smoke and the clouds of a blast are gone; fire, poison gas, steam, tornadoes and the cloud of a warhead stay, because one has to see those | low |
+| Schein um helles Licht | lamps and fires end where they end | medium |
+| Wolken | the sky is only air | high |
+| Spiegelungen | wet streets, windows and the Spree show the sky and not the city | high |
+| Lichtstrahlen im Dunst | the sun comes through no gaps, and lamps have no halo | high |
+| Dunkle Ecken und Fugen | every corner has all of the sky | high |
+| Licht, das Wände zurückwerfen | shade has only the colour of the sky | high |
+| Gras | lawns are painted on | high |
+| Filmkorn und Linse | no grain and no fringe of colour at the rim | high |
+
+A card or a driver that will not take the second renderer draws the upper
+tiers with the first, as well as that can. How it all works, and where every
+formula is from, is in [docs/PLAN.md](docs/PLAN.md), 151 to 158.
 
 ## Staying alive
 
@@ -1612,7 +1659,10 @@ src/
   shared/            constants the pipeline and the runtime both import
   engine/            maths, GL plumbing, tile streaming, controller, input, loop,
                      and the world raycast the shooting is built on
-  render/            renderer, sun position, drones, sparks and the viewmodel
+  render/            the first renderer, sun position, drones, sparks, smoke, the
+                     lamps, the tiers and what the graphics page sets
+  render/next/       the second renderer: its passes, the sky and its weather,
+                     trees, grass and the signs over the shops
   shaders/           all GLSL, as JS template strings
   game/              landmarks, minimap, audio, photo mode, intro, URL state,
                      and the shooter: drones, weapon, combat rules, effects
@@ -1683,22 +1733,32 @@ roughly two orders of magnitude slower than any real graphics chip. They are
 reported because they are what was actually measured, and because they set a
 floor: everything below is what a pure software rasteriser managed.
 
-| Viewpoint | triangles in view | draw calls |
-|---|---|---|
-| Pariser Platz | 31,459 | 125 |
-| Through the Gate | 64,800 | 162 |
-| Unter den Linden | 21,508 | 79 |
-| Inside the stelae field | 39,274 | 46 |
-| The Reichstag across the lawn | 33,521 | 75 |
-| Under the Fernsehturm | 7,468 | 42 |
-| Gendarmenmarkt | 16,845 | 53 |
+Triangles in view, and draw calls, on each of the four [tiers](#graphics):
 
-Software rasteriser, 1600 by 900: 3 to 5 fps.
+| Viewpoint | low | medium | high | ultra |
+|---|---|---|---|---|
+| Pariser Platz | 28,216 in 65 | 36,426 in 104 | 39,530 in 164 | 38,930 in 164 |
+| Through the Gate | 55,080 in 94 | 69,617 in 120 | 102,206 in 182 | 101,426 in 185 |
+| Unter den Linden | 40,612 in 76 | 55,254 in 99 | 95,475 in 148 | 102,161 in 154 |
+| Inside the stelae field | 45,982 in 69 | 58,362 in 103 | 71,484 in 177 | 71,380 in 178 |
+| The Reichstag across the lawn | 37,248 in 87 | 64,884 in 125 | 244,825 in 215 | 502,278 in 220 |
+| Under the Fernsehturm | 15,435 in 48 | 17,906 in 62 | 164,627 in 117 | 420,705 in 121 |
+| Gendarmenmarkt | 34,802 in 62 | 50,665 in 101 | 80,182 in 176 | 80,182 in 176 |
+| Unter den Linden at night | 48,028 in 82 | 67,838 in 128 | 112,804 in 215 | 117,944 in 218 |
+
+What makes the difference above medium is trees with leaves and lawns with
+grass. The shadow maps take another 90 to 190 calls, and the two upper tiers 22
+to 24 passes over the screen.
+
+One frame of a quiet street at 1280 by 720, drawn by the processor: 78 ms at
+low, 128 ms at medium, 1.1 seconds at high and 2.1 at ultra. The upper tiers do
+their work for every point of the picture, which is what a graphics chip is
+built for and a processor is not.
 
 `npm run verify` also reads each frame back at 64 by 36 and describes it: how
 much of it is lit, how many tones are in it, and what share of neighbouring
-pixels differ enough to count as an edge. A city frame runs from 15 to 52 per
-cent edges, so a frame under five per cent fails the run. This is not
+pixels differ enough to count as an edge. A city frame runs from 34 to 63 per
+cent edges at ultra, so a frame under five per cent fails the run. This is not
 decoration. The Reichstag viewpoint spent weeks pointing at the inside of a
 generated building, with a wall a hundred millimetres from the camera, and the
 screenshot went on being saved and never looked at. Edges rather than colour,
@@ -1707,16 +1767,16 @@ first version of this check called Pariser Platz empty.
 
 **No measurement on real hardware, and none on a phone.** The build environment
 has no GPU and no device to test on, so the 60 fps on integrated graphics and
-30 fps on a mid range phone that the brief asks for are unverified. What the
-project does instead is make the budget explicit and keep the geometry inside it:
-under 65,000 triangles and under 170 draw calls in view at any time, one draw
-call per tile, no per object uniform updates beyond a tile origin, two shadow
-cascades rather than four, and an automatic quality tier chosen from the measured
-median frame time over the first three seconds. The shooter adds four draws to
-that, whatever is happening: one instanced call for every drone in the air and
-one more for their shadows, one for every spark in the world, and one for the
-weapon in your hands. Anyone with a GPU can run
-`npm run verify` and replace this section with real numbers.
+30 fps on a mid range phone that the brief asks for are unverified, and so is
+how fast the upper tiers are on a card of their own. What the project does
+instead is keep to a budget and let the machine have the last word: one draw
+call per tile, no per object uniform updates beyond a tile origin, 16 bytes a
+point for everything the second renderer writes down, a picture that is drawn
+smaller while it stutters, and a tier that is picked by the median frame time
+of the first three seconds. What there is of smoke is counted in layers over the
+screen, not in clouds, and what is over the tier's share is left out from the
+back. The graphics page says how many pictures a second there are and at what
+size, so anyone with a card can see what this section cannot say.
 
 Three things in here were found by measuring rather than by looking, and they are
 worth naming because each of them was invisible until something was checked:
@@ -1735,69 +1795,61 @@ worth naming because each of them was invisible until something was checked:
 
 ## Screenshots
 
+These are at `ultra` and drawn by a processor, so they show what the renderer
+does and not how fast. The city in them is the synthetic one this repository
+builds without a network connection, not the real one the site serves.
+
 ![Pariser Platz](docs/screenshots/01-pariser-platz.png)
-*The spawn, on Pariser Platz looking west at the Gate.*
+*The spawn, on Pariser Platz looking west at the Gate, towards evening.*
+
+![The Tiergarten](docs/screenshots/v2-12-park.png)
+*The Tiergarten, with leaves on its trees and grass that grows.*
+
+![A shop](docs/screenshots/v2-11-shops.png)
+*A shop has a room behind its window, and what is in it depends on the shop.*
+
+![A wet street at night](docs/screenshots/v2-06-wet-night.png)
+*Rain at night: every lamp is a light, and the street gives it back.*
 
 ![The stelae field](docs/screenshots/04-memorial.png)
-*Inside the field of 2711 stelae, on the undulating floor.*
+*Inside the field of 2711 stelae, on the undulating floor, under the force
+field that keeps the fighting out.*
 
-![The Fernsehturm](docs/screenshots/08-tower-over-the-roofs.png)
-*The Fernsehturm over the roofs, with the Cathedral dome on the left.*
+![A car on fire at dusk](docs/screenshots/v2-22-car.png)
+*A car on fire at dusk. The street is lit by the fire and by nothing else.*
 
-![Unter den Linden at night](docs/screenshots/09-night.png)
-*Unter den Linden after dark, with the windows lit.*
+![A blast in a house](docs/screenshots/v2-23-blast.png)
+*Two seconds after thirty metres of blast: smoke is lit from six sides, dust
+rolls down the street and what was a house is rubble one can climb.*
 
-![Contact over Pariser Platz](docs/screenshots/combat-01-contact.png)
-*Four drones over Pariser Platz, with the Gate behind them.*
+![The rooms behind a front](docs/screenshots/v2-18-rooms.png)
+*What stands after a hit has rooms in it, and what has nothing left to stand
+on comes down.*
 
-![The force field over the memorial](docs/screenshots/field-01-dome.png)
-*Inside the memorial the weapon is holstered and the screen says why.*
+![A warhead](docs/screenshots/v2-26-warhead.png)
+*A warhead over the centre, eight seconds after.*
 
-![Soldiers on Pariser Platz](docs/screenshots/combat-05-soldiers.png)
-*Soldiers working across Pariser Platz, with a banana on the cobbles.*
+![A tornado](docs/screenshots/v2-27-tornado.png)
+*Extreme weather, announced, and shelters to get under.*
 
-![Pickups on Pariser Platz](docs/screenshots/combat-06-pickups.png)
-*All five pads on the square: ammunition, a medical kit, quad damage,
-ultrashield and overload, with two of them running on the chips bottom left.*
-
-![The cheat menu](docs/screenshots/cheat-01-menu.png)
-*The cheat menu, with the run already marked bottom right.*
+![The graphics page](docs/screenshots/v2-30-graphics.png)
+*The graphics page, with the game going on beside it. The number of pictures a
+second is that of a processor drawing them.*
 
 ![Putting a warhead somewhere](docs/screenshots/cheat-02-targeting.png)
 *Picking a target. The gold circle is the memorial, the dashed ring around it
 is where the blast may not reach, and the red circle is the blast itself.*
 
-![A warhead down Unter den Linden](docs/screenshots/cheat-03-warhead.png)
-*Half a kilometre east, a few seconds after.*
-
-![The Gate, half down](docs/screenshots/city-01-collapse.png)
-*Two rounds into the Gate. The colonnade has gone and the quadriga is on the
-cobbles, the blocks either side have lost their upper storeys, and the rest of
-the square is untouched.*
-
-![The Gate, flattened](docs/screenshots/city-04-flattened.png)
-*Three more rounds into the same place.*
-
 ![Vehicles on Pariser Platz](docs/screenshots/city-05-vehicles.png)
-*A jeep, a tank, a helicopter and a fighter, parked on the square.*
+*A jeep, a tank, a helicopter and a fighter, parked on the square, as the first
+renderer draws them, which is what `low` and `medium` look like.*
 
-![Cobbles in a low sun](docs/screenshots/surface-01-ground.png)
-*Sett at eight in the morning. Every stone has its own slope, out of a map
-built when the page loaded, and the grain carries into the middle distance
-instead of going smooth at thirty metres.*
-
-![A street with things on it](docs/screenshots/street-01-furniture.png)
-*A side street in Mitte: cars at the kerb and a lamp post standing beside
-them.*
-
-![Flying across the city](docs/screenshots/city-03-travel.png)
-*Free travel, halfway across: three hundred metres up over the roofs of Mitte,
-with Unter den Linden running through it.*
-
-The rest are in [docs/screenshots](docs/screenshots), and
+The rest are in [docs/screenshots](docs/screenshots); the ones whose names
+begin with `v2-` are the new renderer's and
+[docs/PLAN.md](docs/PLAN.md) says what each of them is of.
 [docs/media/gate-to-tower.webm](docs/media/gate-to-tower.webm) is the eleven
-second walk from the Gate down Unter den Linden to the foot of the Fernsehturm.
-`npm run clip` records it, straight from the page.
+second walk from the Gate down Unter den Linden to the foot of the Fernsehturm,
+in version 1. `npm run clip` records it, straight from the page.
 
 ## Deploying
 

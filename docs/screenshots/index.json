@@ -5,9 +5,9 @@
     "vertices": 641404,
     "buildings": 1663,
     "stelae": 2711,
-    "trees": 5756,
+    "trees": 6852,
     "roadKm": 43.9,
-    "collisionSegments": 48735
+    "collisionSegments": 53119
   },
   "results": [
     {
@@ -18,15 +18,16 @@
       "pitch": -1,
       "tod": 17.9,
       "caption": "The spawn on Pariser Platz, looking west at the Brandenburg Gate",
+      "tier": "ultra",
       "fps": 4,
-      "frameMs": 585.6790566331332,
-      "tris": null,
-      "draws": 145,
-      "tiles": 88,
+      "frameMs": 6.089392476142411,
+      "tris": 41490,
+      "draws": 166,
+      "tiles": 85,
       "frame": {
-        "mean": 0.4761559382895939,
-        "distinct": 78,
-        "detail": 0.4470899470899471
+        "mean": 0.584317545626416,
+        "distinct": 87,
+        "detail": 0.5242504409171076
       },
       "file": "docs/screenshots/01-pariser-platz.png"
     },
@@ -38,15 +39,16 @@
       "pitch": 1,
       "tod": 8.6,
       "caption": "West of the Gate, looking back east down Unter den Linden",
-      "fps": 5.8060770272885955,
-      "frameMs": 660.6290766764814,
-      "tris": null,
-      "draws": 85,
-      "tiles": 69,
+      "tier": "ultra",
+      "fps": 5.807200929152083,
+      "frameMs": 11.4848669636998,
+      "tris": 88286,
+      "draws": 161,
+      "tiles": 112,
       "frame": {
-        "mean": 0.4307349473755393,
-        "distinct": 66,
-        "detail": 0.3430335097001764
+        "mean": 0.4710778584445102,
+        "distinct": 69,
+        "detail": 0.39462081128747795
       },
       "file": "docs/screenshots/02-through-the-gate.png"
     },
@@ -58,15 +60,16 @@
       "pitch": 3,
       "tod": 16.5,
       "caption": "The lime avenue on Unter den Linden",
-      "fps": 5.804953560371485,
-      "frameMs": 208.85285846217067,
-      "tris": null,
-      "draws": 74,
-      "tiles": 51,
+      "tier": "ultra",
+      "fps": 5.804953560371321,
+      "frameMs": 3.0021196925116906,
+      "tris": 104017,
+      "draws": 155,
+      "tiles": 104,
       "frame": {
-        "mean": 0.29951456848519026,
-        "distinct": 67,
-        "detail": 0.4514991181657848
+        "mean": 0.4153902565675607,
+        "distinct": 129,
+        "detail": 0.6274250440917107
       },
       "file": "docs/screenshots/03-unter-den-linden.png"
     },
@@ -78,15 +81,16 @@
       "pitch": -4,
       "tod": 13,
       "caption": "Inside the field of 2711 stelae",
-      "fps": 4,
-      "frameMs": 66.76430575674495,
-      "tris": null,
-      "draws": 51,
-      "tiles": 36,
+      "tier": "ultra",
+      "fps": 5.807200929152083,
+      "frameMs": 3.036602170185221,
+      "tris": 76546,
+      "draws": 194,
+      "tiles": 126,
       "frame": {
-        "mean": 0.4424369372233438,
-        "distinct": 59,
-        "detail": 0.5868606701940036
+        "mean": 0.5567092235820988,
+        "distinct": 75,
+        "detail": 0.5679012345679012
       },
       "file": "docs/screenshots/04-memorial.png"
     },
@@ -98,15 +102,16 @@
       "pitch": 10,
       "tod": 7.4,
       "caption": "The Reichstag across the Platz der Republik, early morning",
-      "fps": 4,
-      "frameMs": 27.038626012960115,
-      "tris": null,
-      "draws": 76,
-      "tiles": 59,
+      "tier": "ultra",
+      "fps": 5.80607702728843,
+      "frameMs": 3.6248341873103147,
+      "tris": 507097,
+      "draws": 233,
+      "tiles": 162,
       "frame": {
-        "mean": 0.4691159374552727,
-        "distinct": 63,
-        "detail": 0.26322751322751325
+        "mean": 0.48654069830786284,
+        "distinct": 78,
+        "detail": 0.36067019400352734
       },
       "file": "docs/screenshots/05-reichstag.png"
     },
@@ -118,15 +123,16 @@
       "pitch": 17,
       "tod": 18.4,
       "caption": "The Berlin Cathedral over the Lustgarten",
-      "fps": 5.8060770272885955,
-      "frameMs": 6.904643170014905,
-      "tris": null,
-      "draws": 55,
-      "tiles": 39,
+      "tier": "ultra",
+      "fps": 5.807200929152083,
+      "frameMs": 4.653950814389755,
+      "tris": 476004,
+      "draws": 149,
+      "tiles": 90,
       "frame": {
-        "mean": 0.44252062694997424,
-        "distinct": 102,
-        "detail": 0.2879188712522046
+        "mean": 0.4970730165853941,
+        "distinct": 150,
+        "detail": 0.39814814814814814
       },
       "file": "docs/screenshots/06-museum-island.png"
     },
@@ -138,15 +144,16 @@
       "pitch": 30,
       "tod": 19,
       "caption": "Under the Fernsehturm on Karl-Liebknecht-Strasse",
-      "fps": 5.8060770272885955,
-      "frameMs": 7.655339822882837,
-      "tris": null,
-      "draws": 44,
-      "tiles": 28,
+      "tier": "ultra",
+      "fps": 5.807200929151756,
+      "frameMs": 2.873033578650532,
+      "tris": 417807,
+      "draws": 77,
+      "tiles": 40,
       "frame": {
-        "mean": 0.497286723247574,
-        "distinct": 79,
-        "detail": 0.20943562610229277
+        "mean": 0.47940948049007504,
+        "distinct": 172,
+        "detail": 0.5207231040564374
       },
       "file": "docs/screenshots/07-tv-tower.png"
     },
@@ -158,15 +165,16 @@
       "pitch": 22,
       "tod": 19.4,
       "caption": "The Fernsehturm over the roofs from Schlossplatz, with the Cathedral dome on the left",
-      "fps": 4,
-      "frameMs": 2.995275322662155,
-      "tris": null,
-      "draws": 68,
-      "tiles": 52,
+      "tier": "ultra",
+      "fps": 5.80720092915241,
+      "frameMs": 2.990003597520314,
+      "tris": 434671,
+      "draws": 141,
+      "tiles": 89,
       "frame": {
-        "mean": 0.48746802347725154,
-        "distinct": 81,
-        "detail": 0.2641093474426808
+        "mean": 0.4981052435986284,
+        "distinct": 129,
+        "detail": 0.37742504409171074
       },
       "file": "docs/screenshots/08-tower-over-the-roofs.png"
     },
@@ -178,15 +186,16 @@
       "pitch": 5,
       "tod": 20.2,
       "caption": "Looking east off Pariser Platz down Unter den Linden",
+      "tier": "ultra",
       "fps": 5.80607702728843,
-      "frameMs": 2.028347580208643,
-      "tris": null,
-      "draws": 69,
-      "tiles": 50,
+      "frameMs": 2.7829305480041633,
+      "tris": 91877,
+      "draws": 174,
+      "tiles": 125,
       "frame": {
-        "mean": 0.385885078502017,
-        "distinct": 103,
-        "detail": 0.3134920634920635
+        "mean": 0.4419699846378838,
+        "distinct": 152,
+        "detail": 0.42504409171075835
       },
       "file": "docs/screenshots/08b-pariser-platz-east.png"
     },
@@ -198,15 +207,16 @@
       "pitch": 1,
       "tod": 23.6,
       "caption": "Unter den Linden after dark, with the windows lit",
-      "fps": 4,
-      "frameMs": 2.3918270177893666,
-      "tris": null,
-      "draws": 70,
-      "tiles": 52,
+      "tier": "ultra",
+      "fps": 5.80720092915241,
+      "frameMs": 2.664709230923904,
+      "tris": 122099,
+      "draws": 224,
+      "tiles": 157,
       "frame": {
-        "mean": 0.09548470216557486,
-        "distinct": 44,
-        "detail": 0.17680776014109348
+        "mean": 0.15510041525461324,
+        "distinct": 76,
+        "detail": 0.3915343915343915
       },
       "file": "docs/screenshots/09-night.png"
     },
@@ -218,15 +228,16 @@
       "pitch": 6,
       "tod": 11.2,
       "caption": "Gendarmenmarkt between the two cathedrals",
+      "tier": "ultra",
       "fps": 4,
-      "frameMs": 2.2241106563755864,
-      "tris": null,
-      "draws": 64,
-      "tiles": 53,
+      "frameMs": 2.676270865377522,
+      "tris": 80812,
+      "draws": 161,
+      "tiles": 117,
       "frame": {
-        "mean": 0.42750799787528293,
-        "distinct": 81,
-        "detail": 0.23015873015873015
+        "mean": 0.5176982791777441,
+        "distinct": 88,
+        "detail": 0.35537918871252205
       },
       "file": "docs/screenshots/10-gendarmenmarkt.png"
     },
@@ -238,15 +249,16 @@
       "pitch": 17,
       "tod": 15.4,
       "caption": "Potsdamer Platz, with the Kollhoff tower and the Sony Center",
-      "fps": 4,
-      "frameMs": 5.351938680050996,
-      "tris": null,
-      "draws": 44,
-      "tiles": 26,
+      "tier": "ultra",
+      "fps": 5.807200929151756,
+      "frameMs": 4.32294397189678,
+      "tris": 24448,
+      "draws": 135,
+      "tiles": 85,
       "frame": {
-        "mean": 0.5282881751320221,
-        "distinct": 86,
-        "detail": 0.4312169312169312
+        "mean": 0.5355598478409875,
+        "distinct": 113,
+        "detail": 0.4748677248677249
       },
       "file": "docs/screenshots/11-potsdamer-platz.png"
     },
@@ -258,15 +270,16 @@
       "pitch": -3,
       "tod": 7.6,
       "caption": "The Spree, looking north across the water",
-      "fps": 4,
-      "frameMs": 3.0646928561940903,
-      "tris": null,
-      "draws": 39,
-      "tiles": 26,
+      "tier": "ultra",
+      "fps": 5.807200929151756,
+      "frameMs": 5.232890467794428,
+      "tris": 25979,
+      "draws": 121,
+      "tiles": 85,
       "frame": {
-        "mean": 0.4536867694567061,
-        "distinct": 93,
-        "detail": 0.2896825396825397
+        "mean": 0.5554580617592566,
+        "distinct": 90,
+        "detail": 0.34171075837742504
       },
       "file": "docs/screenshots/12-spree.png"
     }
@@ -285,5 +298,5 @@
     "maxY": -0.07706249999999841,
     "walked": 13.623509092742363
   },
-  "capturedAt": "2026-10-24T18:08:35.354Z"
+  "capturedAt": "2026-12-25T10:17:00.294Z"
 }
