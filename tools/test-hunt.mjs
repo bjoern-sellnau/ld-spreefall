@@ -428,7 +428,9 @@ async function run() {
   await page.screenshot({ path: path.join(SHOTS, 'hunt-07-tech-bow.png') });
   await page.evaluate(() => window.spreefall.cheatMenu(true));
   await page.click('[data-bow="tactic"]');
-  await page.evaluate(() => window.spreefall.cheatMenu(false));
+  // What is in your hands is whatever the last picture had there, and a machine
+  // that draws without a card may take longer over one than the menu to close.
+  await page.evaluate(() => { window.spreefall.cheatMenu(false); return window.spreefall.frames(3); });
   await page.waitForTimeout(1200);
   bows.chosen = await page.evaluate(() => ({ model: window.spreefall.renderer.viewmodel.weapon,
     label: document.getElementById('weaponname').textContent }));
@@ -836,6 +838,10 @@ async function run() {
       delete R.drawHand;
       return +(here.reduce((sum, q, i) => sum + Math.abs(q - none[i]), 0) / here.length).toFixed(2);
     };
+    // Without the cloak the guard sees somebody right in front of him, and the
+    // dead have nothing in their hands.
+    const hurt = s.combat.hurt;
+    s.combat.hurt = () => false;
     s.weapon.select('m16');
     s.suit.cloak = true;
     await s.frames(30);
@@ -845,6 +851,7 @@ async function run() {
     const plain = { suit: R.viewmodel.suit.join(), seen: await seen() };
     s.suit.armor = true;
     await s.frames(30);
+    s.combat.hurt = hurt;
     return { hidden, plain, hard: R.viewmodel.suit.join() };
   });
   check('the arms are the suit\'s, and cloaked one sees through them and through what they hold',

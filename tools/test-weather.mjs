@@ -170,7 +170,9 @@ async function run() {
     const s = window.spreefall;
     s.effects.update = s.effects._update;
     s.weather.strikeIn = 99;
-    await new Promise((r) => setTimeout(r, 1200));
+    // Until the last of them is down. One picture has one stroke at the most,
+    // so how long that takes is up to whoever draws it.
+    for (let i = 0; i < 120 && s.weather.restrokes > 0; i++) await s.frames(1);
     return { strokes: s.state.strokes || 0 };
   });
   check('a storm strikes: the bolt stands hundreds of metres tall on the skyline, and the sky flashes',

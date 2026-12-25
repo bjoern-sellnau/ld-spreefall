@@ -408,8 +408,23 @@ async function run() {
     s.projectiles.clear(); s.combat.reset();
     s.soldiers.enabled = false; s.drones.enabled = false; s.jets.enabled = false;
     s.cheats.reset();
+    // Along the face of a wall and up it, a metre apart, twenty one across and
+    // fifteen up: what a ray to each of those points comes to, which is its
+    // name, whatever is in its way and how far that is short of the wall.
+    const rays = (eye, wall, each) => {
+      const tx = -wall.nz, tz = wall.nx;
+      for (let v = -1; v <= 13; v++) {
+        for (let u = -10; u <= 10; u++) {
+          const dx = wall.x + tx * u - eye.x, dy = 2 + v, dz = wall.z + tz * u - eye.z, l = Math.hypot(dx, dy, dz);
+          const h = s.world.raycast(eye.x, eye.y, eye.z, dx / l, dy / l, dz / l, l + 1);
+          each(`${u},${v}`, h, h ? l - h.t : -1);
+        }
+      }
+    };
     // A frontage seen square on, at least eighteen metres high, between
-    // twenty five and sixty metres away.
+    // twenty five and sixty metres away, and all of it: in the city as it is
+    // one of these places looks at the wall of a yard through a gateway, and
+    // whatever comes down behind that, four rays in three hundred get to it.
     let best = null;
     for (const [px, pz] of starts) {
       s.teleport(px, pz);
@@ -426,15 +441,17 @@ async function run() {
         if (!h || h.kind === 'ground' || h.t < 25) continue;
         if (-(dx * h.nx + dz * h.nz) < 0.9) continue;
         if (s.world.tallestNear(h.x - h.nx, h.z - h.nz, 2) < 18) continue;
-        if (!best || h.t < best.t) best = { ...h, px, pz };
+        if (best && h.t >= best.t) continue;
+        const wall = { ...h, px, pz };
+        let whole = 0;
+        rays({ x: px, y: ey, z: pz }, wall, (k, q, short) => { if (q && q.kind === 'wall' && Math.abs(short) < 0.6) whole++; });
+        if (whole > 0.85 * 21 * 15) best = wall;
       }
       if (best) break;
     }
     if (!best) return { error: 'no wall' };
     s.teleport(best.px, best.pz);
     const eye = { x: s.player.x, y: s.player.y + 1.7, z: s.player.z };
-    // Along the face and up it, a metre apart: twenty one across, fifteen up.
-    const tx = -best.nz, tz = best.nx;
     // What is in the way of the rays that do not get through, and how far
     // behind the face of the wall it is: this is what says why, when the hole
     // is smaller in the city as it is than in the one it was tried in.
@@ -442,16 +459,11 @@ async function run() {
     const grid = () => {
       const open = new Set();
       stops = {};
-      for (let v = -1; v <= 13; v++) {
-        for (let u = -10; u <= 10; u++) {
-          const px = best.x + tx * u, py = eye.y + 2 + v, pz = best.z + tz * u;
-          const dx = px - eye.x, dy = py - eye.y, dz = pz - eye.z;
-          const l = Math.hypot(dx, dy, dz);
-          const h = s.world.raycast(eye.x, eye.y, eye.z, dx / l, dy / l, dz / l, l + 1);
-          if (!h || h.t > l + 0.6) open.add(`${u},${v}`);
-          else { const k = `${h.kind || 'wall'}${h.t < l - 0.6 ? ' before it' : ''}`; stops[k] = (stops[k] || 0) + 1; }
-        }
-      }
+      rays(eye, best, (k, h, short) => {
+        if (!h || short < -0.6) { open.add(k); return; }
+        const what = `${h.kind || 'wall'}${short > 0.6 ? ' before it' : ''}`;
+        stops[what] = (stops[what] || 0) + 1;
+      });
       return open;
     };
     const before = grid();
@@ -490,9 +502,11 @@ async function run() {
     return { before: before.size, after: after.size, span, health, why,
       floor: floor !== null, dist: Math.round(best.t), from: [best.px, best.pz].join() };
   }, { id: weaponId, starts });
-  const rpgHole = await opening('rpg', [[120, -30], [300, 60]]);
-  // Along Unter den Linden first, which is a street in any city of these two.
-  const voidHole = await opening('void', [[-150, 90], [560, -52], [520, -80], [700, 40], [430, -45], [700, -62]]);
+  // Along Unter den Linden first, which is a street in any city of these two,
+  // and then wherever in the middle there is one.
+  const about = (x0, x1, z0, z1) => { const out = []; for (let z = z0; z <= z1; z += 45) for (let x = x0; x <= x1; x += 45) out.push([x, z]); return out; };
+  const rpgHole = await opening('rpg', [[120, -30], [300, 60], ...about(100, 420, -200, 200)]);
+  const voidHole = await opening('void', [[-150, 90], [560, -52], [520, -80], [700, 40], [430, -45], [700, -62], ...about(500, 1300, -200, 200)]);
   const gained = (h) => h.after - h.before;
   check('the void cannon opens a frontage, not a window',
     !voidHole.error && !rpgHole.error && gained(voidHole) > 45 && gained(voidHole) > 2.5 * gained(rpgHole),

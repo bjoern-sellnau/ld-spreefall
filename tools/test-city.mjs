@@ -1382,8 +1382,10 @@ async function run() {
     for (let i = 0; i < 6; i++) s.fixedForTest(1 / 60);
     s.input.secondary = false;
     const r = s.projectiles.active.find((b) => !was.has(b) && b.weapon === 'jet');
-    for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
-    const ahead = r && r.alive ? Math.hypot(r.x - j.x, r.z - j.z) : 0;
+    // As far ahead as it gets in half a second or until it meets something:
+    // whoever turns over the roofs has one of them in front of him.
+    let ahead = 0;
+    for (let i = 0; i < 30 && r && r.alive; i++) { s.fixedForTest(1 / 60); ahead = Math.max(ahead, Math.hypot(r.x - j.x, r.y - j.y, r.z - j.z)); }
     const jet = { gun: n.gun, rockets: n.rockets, ahead: Math.round(ahead) };
     if (s.state.inVehicle) s.toggleVehicle();
     s.vehicles.reset();
