@@ -1,837 +1,1143 @@
-// Buildings that come apart and ground that craters.
+// The city coming apart.
 //
-// The city is baked into per tile vertex buffers at build time, so nothing
-// here rebuilds geometry. What it does instead is keep a short list of
-// collapse sites, and the world vertex shader bends the city around them. The
-// same profiles are applied to the collision in JavaScript, so what you can
-// walk through matches what you can see.
+// Until now a collapse was a circle: a list of up to sixteen of them, and the
+// vertex shader pulled down whatever stood inside. This is the other way
+// round. A blast is worked out against the rooms it reaches (lattice.js), the
+// ones it breaks are gone, and then the house is asked what still holds. What
+// nothing holds comes down as what it is (falling.js), what carries more than
+// it was built for gives a little later and may take more with it, and a tower
+// that has lost its foot on one side goes over to that side. What has gone is
+// cut out of the tiles (cut.js) and lies in the street as rubble (heap.js),
+// all of it kept as what has happened and not as changed bytes, so a street
+// can be put back, or brought back when its district is fetched again.
 //
-// Two things make this read as damage rather than as a switch being thrown.
+// Holes in the ground are still a short list of circles. The shader bends the
+// street for as long as one is being dug, and then it is cut into the tile.
 //
-// A building comes apart in stages. Each site carries a level from zero to
-// one, and the shader cuts the building back to that share of its own height:
-// at a quarter it is the top quarter that is missing, and the three storeys
-// below it are still a building with windows in them. Damage accumulates on a
-// grid and each step up is its own event, with its own rubble and its own
-// sound, so you watch a frontage come down a piece at a time.
-//
-// And a crater is nothing like the size of the blast that made it. A warhead
-// with a radius of a hundred and seventy metres knocks a district down and
-// digs a hole a fraction of that across in the middle of it, with a ring of
-// thrown up ground round the lip. The street outside that ring does not move,
-// which is why a flattened block still has a street running past it.
+// The numbers and where they come from are in docs/PLAN.md, phase 157.
 
-import { COLLISION_GRID, GROUND_SCALE } from '../shared/constants.js';
-import { bakeSite, columnHash, columnShare } from './bake.js';
-import { segmentDistance } from '../engine/world.js';
+import { MAT, VERTEX_STRIDE } from '../shared/constants.js';
+import { CRATER_RIM, CRATER_RIM_OUT, craterProfile } from '../shared/crater.js';
+import { CELL, GONE, SKIN, SOLID, Lattice } from './lattice.js';
+import { BREAK, Cutter, Sink, chance } from './cut.js';
+import { Heaps, LEAVES } from './heap.js';
+import { dig, edgeFor, fineGround } from './ground.js';
+import { Falling } from './falling.js';
 
 export const DEMO = {
-  // How long a finished site holds its uniform slot before it is written into
-  // the city for good. Long enough for the dust to settle, so that the shader
-  // and the baked bytes are showing the same thing at the moment they swap.
-  settle: 1.6,
-  // The grid damage accumulates on, in metres. About the width of one Berlin
-  // apartment block frontage, which is the unit that should come down.
-  cell: 22,
-  // How far a building comes apart per step, and how much damage a step
-  // costs. A rocket does about 150 at the centre, so the second one into the
-  // same frontage takes the top quarter off and the sixth finishes it.
-  stages: 4,
-  stageDamage: 180,
-  // How much of a cell a site covers, at the first step and at the last.
-  cellBite: 0.34,
-  cellGrow: 0.46,
-  // Anything with a radius at least this big does not bother with the grid
-  // and takes its whole circle at once.
+  // A blast this wide does not go from room to room: it takes the street.
   bigBlast: 60,
-  // How long a stage takes to play out. A bigger site takes longer, because a
-  // district folding in is not a wall falling over.
-  // A five storey block in free fall is on the ground in about two seconds.
-  fallTime: 1.8,
-  fallPerMetre: 0.011,
-  // The collision opens up partway through the fall rather than at the end,
-  // so you are not stopped by a wall that is visibly no longer there.
-  openAt: 0.45,
-  // The heap left where something fell, as a share of the site radius.
-  rubble: 0.11,
-  // With up to a metre of stacked floors on top, under the five metres a
-  // man cannot see over.
-  maxRubble: 3.5,
+  // How much of its radius is laid flat, and how far out it reaches at all.
+  flat: 0.66, reach: 0.86,
+  // How fast the front of it runs, metres a second. Sound in air is 343 and a
+  // shock is faster, but slower than either is what can be seen.
+  front: 210,
 
-  // Craters.
-  //
-  // This used to start at 55 m of blast, because the ground mesh is a 12.5 m
-  // grid and a hole eight metres across had no vertices inside it to move:
-  // the picture stayed flat while the collision dipped, which is an invisible
-  // trap. The ground is now cut finer where a blast lands, so the floor is
-  // what the collision field can actually follow rather than what the mesh
-  // can draw, and a rocket digs a hole.
-  //
-  // The radius is a fraction of the blast with a floor under it, because a
-  // crater narrower than two ground samples is a dimple nothing can stand in.
-  // The depth is a fraction of the radius, capped by what the collision can
-  // follow: a bowl sampled every `step` metres is out by about
-  // depth * (step / radius) squared at its worst, and a quarter of a metre is
-  // under the height of a kerb.
-  craterFrom: 7,
-  craterOfBlast: 0.21,
-  minCraterRadius: 4.5,
-  maxCraterRadius: 38,
-  craterDepth: 0.38,
-  maxCraterDepth: 11,
-  craterSlack: 0.30,
-  // The ring of thrown up ground around the lip, matching the shader.
-  rim: 0.18,
-  rimOut: 1.75,
+  // A hit narrower than this many metres spends most of itself on a dent, by
+  // how much narrower it is: a room of brick takes a magazine and a half.
+  dent: 4,
+  // How a blast fades on its way out: 1 is a straight line down to nothing at
+  // its edge. The pressure of a real one goes much faster than that close in
+  // and slower further off, and at two a rocket opens the rooms it hit and
+  // its neighbours only feel it.
+  fade: 2,
+  // How far in from its walls the heart of a room begins, metres.
+  heart: 0.8,
+  // What each room in between leaves of a blast.
+  shelter: 0.55,
 
-  // Collision walls are stored as one quad per building edge, and an edge
-  // can be thirty metres long. One top per edge means a whole facade either
-  // opens up or does not, whichever way its middle happened to fall, while
-  // the picture shows the blast cutting across the middle of it. The first
-  // time a collapse touches a tile, its long walls are cut into pieces so
-  // each piece can lose its own height. It costs more segments in the tiles
-  // you have blown up and nothing anywhere else.
-  splitAt: 9,
-  splitTo: 5,
-  maxPieces: 10,
+  // How far inside a hole the middle of a room has to be for it to be gone.
+  inside: 1.4,
 
-  // The shader carries this many at once. A new site that overlaps an old one
-  // grows it instead of taking a slot, but never past so many times the
-  // widest single blast in it: the circle round two warheads is mostly
-  // houses that neither of them touched. When all the slots are taken one of
-  // them is finished off and written into the city.
-  maxSites: 16,
-  maxGrowth: 1.6,
+  // How long what carries too much holds out, in seconds.
+  creak: [0.45, 2.6],
+  // How long what has lost its hold still hangs there.
+  hang: [0.05, 0.22],
+
+  // Milliseconds a frame for cutting rooms out as bodies, for blasts that
+  // wait their turn, and for putting tiles together again, and how many
+  // places of a heap are looked at a frame while it slides.
+  cutting: 4, striking: 6, composing: 6, laying: 3, sliding: 400,
+
+  // The craters. The radius is a share of the blast with a floor under it,
+  // the depth a share of the radius, and a warhead's hole is a fraction of
+  // what it knocks down: see the shape in src/shared/crater.js.
+  craterFrom: 7, craterOfBlast: 0.21, minCraterRadius: 4.5, maxCraterRadius: 38,
+  craterDepth: 0.38, maxCraterDepth: 11,
+  rim: CRATER_RIM, rimOut: CRATER_RIM_OUT,
+  // How long one takes to be dug, and so much more a metre of depth: no faster
+  // than somebody standing in it can go down with it.
+  digTime: 0.35, digPerMetre: 0.2,
+  // How long one that is done stays a circle in the shader before it is cut
+  // into the tile, and how many there can be at once.
+  settle: 1.2, maxSites: 16,
 };
 
-/** How far into a site a point is: one at the middle, zero at the rim. */
-export function bite(x, z, site) {
-  const d = Math.hypot(x - site.x, z - site.z);
-  const a = site.radius * 0.30, b = site.radius;
-  if (d >= b) return 0;
-  if (d <= a) return 1;
-  const t = (d - a) / (b - a);
-  // The same smoothstep the shader uses, written out so the two cannot drift.
-  return 1 - t * t * (3 - 2 * t);
-}
+/** What the ground does at a point round a hole, metres to add to it. */
+export function craterAt(x, z, site, level = 1) { return craterProfile(x, z, site, level); }
 
-/**
- * What the ground does at a point: negative inside the crater, positive on
- * the ring around it, zero outside. The literal twin of craterAt in the world
- * shader; if these two drift you walk on air over a hole or fall through a
- * street that looks solid.
- *
- * @returns {number} metres, to be added to the ground height
- */
-export function craterAt(x, z, site, level = 1) {
-  if (!site.craterRadius || !site.depth) return 0;
-  const r = Math.hypot(x - site.x, z - site.z);
-  const outer = site.craterRadius * DEMO.rimOut;
-  if (r >= outer) return 0;
-  if (r < site.craterRadius) {
-    const t = r / site.craterRadius;
-    const k = 1 - (t * t * (3 - 2 * t));
-    return -site.depth * k * k * level;
-  }
-  const t = (r - site.craterRadius) / (outer - site.craterRadius);
-  return site.depth * DEMO.rim * Math.sin(Math.PI * t) * level;
-}
-
-/** The eight numbers that say what a finished ruin looks like. */
+/** The few numbers that say what a finished hole looks like. */
 export function scarOf(site) {
-  return {
-    x: site.x, y: site.y, z: site.z,
-    radius: site.radius,
-    level: site.level,
-    walls: site.walls !== false,
-    craterRadius: site.craterRadius,
-    depth: site.depth,
-    rubble: site.rubble,
-  };
+  return { x: site.x, y: site.y, z: site.z, radius: site.radius, level: site.level, craterRadius: site.craterRadius, depth: site.depth };
 }
+
+const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class Demolition {
   /**
-   * @param {object} world the collision world, which this edits in place
+   * @param {object} world the streamed city
    * @param {(x,y,z)=>boolean} isShielded under the memorial's force field,
    *   where nothing comes down and nothing is dug, whatever went off outside
    */
   constructor(world, isShielded) {
     this.world = world;
     this.isShielded = isShielded || (() => false);
-    // Under the field at all, open or not, and whether a finished site may
-    // not be baked yet: one that reaches into an open field waits, so that
-    // what it did there can still be taken back.
     this.inField = () => false;
+    /** Whether a finished hole may not be cut into the ground yet. */
     this.holdBake = null;
-    this.sites = [];
-    this.damage = new Map();
-    // What every wall in a touched tile was before any of this started, by
-    // tile index. Levels only ever go up, but each stage recomputes the
-    // height from the original, so the original has to survive the first
-    // edit, and it has to survive the tile being cut into pieces too.
-    this.original = new Map();
-    this.onStage = null;         // fn(site, level, previousLevel)
-    this.onRefine = null;        // fn(site), before a site starts to move
-    // fn(site) the first time a site gains a crater, so the ground under it
-    // can be cut finer before anything is displaced.
-    this.onCrater = null;
-    // fn(tileIndices) when a ruin has been written into the tile buffers and
-    // the card needs the new bytes.
-    this.onBaked = null;
-    // fn(scar) when a ruin is finished, so that whoever owns the city can
-    // write it down and put it back after the district has been unloaded.
-    this.onScar = null;
-    this.baked = 0;              // how many sites have been made permanent
+    this.lattice = new Lattice(world);
+    this.cutter = new Cutter(world, this.lattice);
+    this.heaps = new Heaps(world);
+    this.heaps.open = (x, z) => this._bare(x, z);
+    world.heaps = this.heaps;
+    this.falling = new Falling(world, this.lattice, this.cutter, this.heaps);
+    this.falling.onRoom = (c, k, blow, b) => this._fellOn(c, k, blow, b);
+    this.falling.onGround = (x, y, z, volume, speed, b) => { if (this.onLand) this.onLand(x, y, z, volume, speed, b); };
+    this.random = Math.random;
+    this.sites = [];            // holes being dug
+    this.queue = [];            // blasts that wait their turn
+    this.storms = [];           // warheads on their way out across the city
+    this.events = [];           // what has lost its hold and goes in a moment
+    this.creaks = new Map();    // rooms that carry too much, and how long they still do
+    this.later = [];            // what comes to pass in a moment: {t, fn}
+    this.doomed = new Map();    // column -> a bit a storey that is on its way
+    this.dirty = new Set();     // tiles to be put together again
+    this.seeds = new Set();     // columns whose neighbours have to be asked again
+    this.laid = new Map();      // tile -> when its litter was last drawn
+    this.damage = new Map();    // column key -> what it has taken in all
+    this.clock = 0;
+    this.spent = 0;
+    this.baked = 0;             // how many holes have been cut into the ground
+    this.gone = 0;              // rooms that have gone since what lay on them was looked at
+    /** How finely heaps are drawn: corners to two metres, and lumps to a square. */
+    this.detail = { fine: 2, lumps: 1 };
+    /** Where somebody is looking from, so the near things are done first. */
+    this.eye = { x: 0, z: 0 };
+    /** The card: src/render/wreck.js, or nothing in the tests. */
+    this.card = null;
+    this._sink = new Sink(0, 0, 0, 1024);
+    this._litter = new Sink(0, 0, 0, 4096);
+    this.laying = null;         // the heap that is being drawn, as far as it is
+
     this.enabled = true;
-    // The two destruction switches from the cheat menu. Both on is the game
-    // as it ships. They are separate because they are separate in the
-    // picture as well: a warhead that digs a crater in a square with every
-    // frontage round it still standing is a thing somebody might want, and
-    // so is a street that caves in while the buildings hold.
+    // The two switches from the cheat menu.
     this.buildings = true;
     this.ground = true;
+
+    // What the game hangs on it.
+    this.onBaked = null;        // fn(tiles) these have been put together again
+    this.onScar = null;         // fn(scar) a hole is done and wants remembering
+    this.onCollapse = null;     // fn({x, y, z, radius, height, rooms, over}) something comes down
+    this.onBreak = null;        // fn(x, y, z, nx, nz, kind, size) a room was knocked out
+    this.onLand = null;         // fn(x, y, z, cubic metres, speed, body) something has come down
+    this.onCreak = null;        // fn(x, y, z, rooms) something is about to
+    this.onOver = null;         // fn(x, y, z, height) a post has gone over
   }
 
+  /** What draws the bodies and the litter. */
+  attach(card, most = 512) { this.card = card; this.falling.card = card; this.falling.most = most; }
+
+  /** The whole city back as it was built. */
   reset() {
-    this.sites.length = 0;
-    this.baked = 0;
-    this.damage.clear();
-    this.original.clear();
-    // The collision was edited in place, so the only way back is to drop the
-    // caches and let them be read from the bundle again.
+    const was = new Set([...this.cutter.touched.keys(), ...this.cutter.crushed.keys(), ...this.cutter.moved.keys(), ...this.laid.keys(), ...this.heaps.tiles.keys()]);
+    for (let t = 0; t < this.world.tiles.length; t++) if (this.world.tiles[t] && (this.world.tiles[t].ground || this.world.tiles[t].mesh)) was.add(t);
+    this.falling.clear();
+    this.laying = null;
+    this.sites.length = this.queue.length = this.storms.length = this.events.length = this.later.length = 0;
+    for (const m of [this.creaks, this.doomed, this.dirty, this.seeds, this.laid, this.damage]) m.clear();
+    this.cutter.clear();
+    this.heaps.clear();
+    this.lattice.clear();
+    this.baked = this.gone = 0;
     this.world.collisionCache.clear();
     this.world.heightCache.clear();
     this.world.clearCraters();
+    if (this.card) this.card.clear();
+    const back = [];
+    for (const t of was) {
+      const rec = this.world.tiles[t];
+      if (!rec) continue;
+      if (rec.mesh || rec.ground) back.push(t);
+      rec.mesh = null; rec.ground = null;
+    }
+    if (back.length && this.onBaked) this.onBaked(back);
   }
 
-  _key(ix, iz) { return `${ix},${iz}`; }
+  /** Whether anything is still on its way. */
+  get busy() {
+    return this.falling.count > 0 || this.events.length > 0 || this.queue.length > 0 || this.storms.length > 0
+      || this.later.length > 0 || this.creaks.size > 0 || this.sites.length > 0 || this.dirty.size > 0 || this.seeds.size > 0 || this.gone > 0 || this.heaps.sliding;
+  }
+
+  /** How many holes the shader has to bend the street for. */
+  get count() { return this.sites.length; }
+
+  // --- a blast --------------------------------------------------------------
 
   /**
-   * A blast. Adds damage where it landed and takes whatever that was enough
-   * for off the buildings in it.
+   * Something goes off, or hits.
    *
-   * @returns {Array} the sites that moved because of this one
+   * @param {number} radius how far it reaches
+   * @param {number} damage what it does in the middle; a rocket does 150
+   * @param {boolean} crater whether it digs
+   * @param {number} punch a hole this wide in whatever wall is still there
+   * @returns {Array} the holes and the collapses that came of it at once
    */
-  blast(x, y, z, radius, damage, crater = true) {
-    if (!this.enabled) return [];
-    // With both switches off the blast is still a blast, with the fire and
-    // the noise and the dead; it simply leaves the city as it found it.
-    if (!this.buildings && !this.ground) return [];
+  blast(x, y, z, radius, damage, crater = true, punch = 0) {
+    if (!this.enabled || (!this.buildings && !this.ground)) return [];
     const made = [];
-    if (radius >= DEMO.bigBlast) {
-      // A warhead takes the whole circle at once, and digs a hole a fraction
-      // of it across in the middle.
-      const site = this._open(x, z, radius * 0.86, 1, crater ? radius : 0);
+    if (crater && this.ground && radius >= DEMO.craterFrom) {
+      const site = this._dig(x, z, radius);
       if (site) made.push(site);
+    }
+    if (!this.buildings) return made;
+    if (radius >= DEMO.bigBlast) { made.push(this._storm(x, y, z, radius, damage)); return made; }
+    const job = { x, y, z, radius, damage, punch };
+    if (this.queue.length || this.spent > DEMO.striking) {
+      // More than there is time for: they take their turn, the least first out.
+      this.queue.push(job);
+      if (this.queue.length > 90) this.queue.splice(this.queue.reduce((b, q, i, all) => (q.radius * q.damage < all[b].radius * all[b].damage ? i : b), 0), 1);
       return made;
     }
-    // A hole in the road where it landed, whatever it did to the buildings.
-    // This is a site of its own rather than a property of a collapse, because
-    // a rocket into an empty street damages no frontage and so opened no site
-    // at all, and the street is exactly where you want the hole. It carries
-    // the crater and nothing else: every wall around it is left standing.
-    if (crater && this.ground && radius >= DEMO.craterFrom) {
-      const dig = Math.min(DEMO.maxCraterRadius,
-        Math.max(DEMO.minCraterRadius, radius * DEMO.craterOfBlast));
-      const dug = this._open(x, z, Math.max(radius * 0.86, dig * 2.6), 1, radius,
-        { walls: false, quiet: true, craterOnly: true });
-      if (dug) made.push(dug);
-    }
-    // Everything smaller than a warhead only ever cuts walls, so with the
-    // buildings switch off there is nothing left for it to do.
-    if (!this.buildings) return made;
-    const c = DEMO.cell;
-    const i0 = Math.floor((x - radius) / c), i1 = Math.floor((x + radius) / c);
-    const j0 = Math.floor((z - radius) / c), j1 = Math.floor((z + radius) / c);
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const cx = (i + 0.5) * c, cz = (j + 0.5) * c;
-        // Distance to the cell rather than to the middle of it, so the cell
-        // the blast landed in takes all of it however the grid happens to
-        // line up. Measuring to the centre made the damage depend on where
-        // the invisible grid was, which is not a thing anybody can aim at.
-        const dx = Math.max(0, Math.abs(cx - x) - c * 0.5);
-        const dz = Math.max(0, Math.abs(cz - z) - c * 0.5);
-        const d = Math.hypot(dx, dz);
-        if (d > radius) continue;
-        const share = damage * Math.max(0, 1 - d / radius);
-        const key = this._key(i, j);
-        const was = this.damage.get(key) || 0;
-        const now = was + share;
-        this.damage.set(key, now);
-        // One level per step of damage, so a frontage goes in quarters.
-        const before = Math.min(DEMO.stages, Math.floor(was / DEMO.stageDamage));
-        const after = Math.min(DEMO.stages, Math.floor(now / DEMO.stageDamage));
-        if (after <= before) continue;
-        const level = after / DEMO.stages;
-        // The hole grows with the damage. A cell that has taken one step is
-        // a dent in a frontage; one that has taken all four is the whole
-        // frontage gone. Giving every stage the full cell radius meant a
-        // single rocket, which touches up to four cells, reached forty five
-        // metres and took a slice out of the buildings either side of what
-        // it hit.
-        const site = this._open(cx, cz, c * (DEMO.cellBite + DEMO.cellGrow * level),
-          level, 0);
-        if (site) made.push(site);
-      }
-    }
+    const e = this._timed(() => this._strike(job));
+    if (e) made.push(e);
     return made;
   }
 
-  /**
-   * Opens a collapse, raises one that is already there, or merges into the
-   * nearest when every slot is taken.
-   *
-   * @param {number} level 0 to 1, how far gone this makes it
-   * @param {number} blastRadius the radius of the blast, for the crater; zero
-   *   for anything too small to dig one
-   * @returns {object|null} the site, or null if nothing changed
-   */
-  _open(x, z, radius, level, blastRadius, opts = {}) {
-    const y = this.world.groundHeight(x, z);
-    const crater = this.ground && blastRadius >= DEMO.craterFrom
-      ? Math.min(DEMO.maxCraterRadius,
-        Math.max(DEMO.minCraterRadius, blastRadius * DEMO.craterOfBlast)) : 0;
-
-    for (const site of this.sites) {
-      // A hole in the road and a frontage coming down are not the same event
-      // and must not merge into each other. The crater site carries level one
-      // from the moment it opens, so a collapse that merged with it jumped
-      // straight to a flattened block instead of going in quarters.
-      if (!site.craterOnly !== !opts.craterOnly) continue;
-      const d = Math.hypot(site.x - x, site.z - z);
-      if (d > Math.max(site.radius, radius) * 0.8) continue;
-      const grown = Math.max(site.radius, d + radius);
-      if (grown > Math.max(site.widest, radius) * DEMO.maxGrowth) continue;
-      const raised = Math.max(site.level, level);
-      if (grown <= site.radius + 0.5 && raised <= site.level && crater <= site.craterRadius) {
-        return null;
-      }
-      site.radius = grown;
-      site.widest = Math.max(site.widest, radius);
-      return this._raise(site, raised, crater, opts);
-    }
-
-    const site = {
-      x, y, z, radius,
-      // The widest single blast that went into it, which is what says how far
-      // it may still grow.
-      widest: radius,
-      // Whether this one takes the walls with it. Read by the shader, by the
-      // collision and by the baker, so all three agree about a site opened
-      // while the buildings switch was off.
-      walls: opts.walls === false ? false : this.buildings,
-      // A site that is only a hole in the ground, kept apart from the ones
-      // that take buildings with them.
-      craterOnly: !!opts.craterOnly,
-      level: 0,
-      shown: 0,
-      from: 0,
-      craterRadius: 0,
-      depth: 0,
-      rubble: Math.min(DEMO.maxRubble, radius * DEMO.rubble),
-      opened: false,
-      // How much of the crater is in the collision field, and the shape it
-      // went in with. The picture deepens the hole over the collapse; this is
-      // what keeps the ground you stand on level with the ground you see.
-      dugLevel: 0,
-      dugShape: null,
-    };
-
-    if (this.sites.length < DEMO.maxSites) {
-      this.sites.push(site);
-      return this._raise(site, level, crater, opts);
-    }
-
-    // All the slots are taken. The furthest finished site is written into the
-    // city and gives up its slot, so this blast gets one of its own.
-    //
-    // This used to be a swallow: the nearest site grew until it covered the
-    // new blast as well, which meant that after sixteen explosions a rocket
-    // fired across town flattened a strip between here and there and left
-    // nothing where it actually landed. Baking is what makes destruction
-    // work everywhere and keep working.
-    let worst = null, worstD = -1;
-    for (const s of this.sites) {
-      if (s.shown < s.level) continue;        // still falling, leave it alone
-      const d = Math.hypot(s.x - x, s.z - z);
-      if (d > worstD) { worstD = d; worst = s; }
-    }
-    // Sixteen sites all still falling at once, which a street of cars going
-    // up in a chain is enough for. The one with the least left to fall is
-    // finished on the spot. The nearest used to grow until it covered the new
-    // blast as well, and with warheads coming down across the city that was
-    // the same strip flattened between here and there after all: measured in
-    // Rise of the Machines, a site of 146 m went to 839 m and then to 1523,
-    // half a minute in, and cutting that many houses into columns took the
-    // frame rate and a gigabyte of memory with it.
-    if (!worst) {
-      let least = Infinity;
-      for (const s of this.sites) {
-        const left = (s.level - s.shown) * s.radius;
-        if (left < least) { least = left; worst = s; }
-      }
-      worst.shown = worst.level;
-    }
-    this.bake(worst);
-    this.sites.push(site);
-    return this._raise(site, level, crater, opts);
+  _timed(fn) {
+    const t0 = performance.now(), out = fn();
+    this.spent += performance.now() - t0;
+    return out;
   }
 
-  /** Puts a site up to a new level and starts that stage playing. */
-  _raise(site, level, crater, opts = {}) {
-    const was = site.level;
-    site.from = site.shown;
-    site.level = level;
-    site.rubble = Math.min(DEMO.maxRubble, site.radius * DEMO.rubble);
-    site.opened = false;
-    if (crater > site.craterRadius) {
-      site.craterRadius = crater;
-      // As deep as the shape says. It used to be capped by how far apart the
-      // collision samples were, which made a rocket's hole 0.6 m deep in the
-      // middle of town and a centimetre outside it; the collision follows
-      // the bowl itself now, and the picture is cut fine enough to.
-      site.depth = Math.min(DEMO.maxCraterDepth, crater * DEMO.craterDepth);
-      // The ground here is a quad grid, and a hole wants vertices inside it.
-      // The layer above cuts the ground finer before anything is moved, which
-      // is what lets a crater be smaller than one of those quads.
-      if (this.onCrater) this.onCrater(site);
+  /** Where rubble can lie: not in a room that stands, nor under the field. */
+  _bare(x, z) {
+    if (this.isShielded(x, 0, z)) return false;
+    const c = this.lattice.columnAt(x, z);
+    return !c || !c.ys || !c.stands(0);
+  }
+
+  /** What one blast does to the rooms in its reach. */
+  _strike(job) {
+    const L = this.lattice, { x, y, z, radius: R } = job;
+    L.prepare(x - R - CELL, z - R - CELL, x + R + CELL, z + R + CELL);
+    const weak = R < DEMO.dent ? R / DEMO.dent : 1, broken = [], seen = new Set();
+    // Measured to the heart of a room and not to its nearest corner, or what
+    // goes off in the middle of one front would break the next one on each
+    // side of it as well.
+    const heart = Math.min(DEMO.heart, R * 0.1);
+    for (let cz = L.czOf(z - R); cz <= L.czOf(z + R); cz++) {
+      for (let cx = L.cxOf(x - R); cx <= L.cxOf(x + R); cx++) {
+        const c = L.at(cx, cz);
+        if (!c || !c.ys || seen.has(c)) continue;
+        seen.add(c);
+        const x0 = L.xOf(cx), z0 = L.zOf(cz);
+        if (this.isShielded(x0 + CELL / 2, y, z0 + CELL / 2)) continue;
+        const flat = Math.hypot(Math.max(x0 + heart - x, 0, x - x0 - CELL + heart), Math.max(z0 + heart - z, 0, z - z0 - CELL + heart));
+        if (flat >= R) continue;
+        for (let k = 0; k < c.n; k++) {
+          if (!c.stands(k)) continue;
+          const up = Math.min(heart, (c.ys[k + 1] - c.ys[k]) * 0.3), d = Math.hypot(flat, Math.max(c.ys[k] + up - y, 0, y - c.ys[k + 1] + up));
+          if (d >= R) continue;
+          let share = job.damage * (1 - d / R) ** DEMO.fade * weak;
+          if (R > DEMO.dent) share *= this._sheltered(x, y, z, x0 + CELL / 2, (c.ys[k] + c.ys[k + 1]) / 2, z0 + CELL / 2, c, k);
+          if (share > 0.02 && this._hurt(c, k, share)) broken.push([c, k]);
+        }
+      }
     }
-    site.fall = DEMO.fallTime + site.radius * DEMO.fallPerMetre;
+    this._hitThings(x, y, z, R, job.damage);
+    if (R >= DEMO.dent) this._shatter((q) => Math.hypot(q.x - x, q.y - y, q.z - z) < (q.big ? 1.6 : 0) + R * Math.min(0.5, job.damage / 300));
+    let e = null;
+    if (broken.length) e = this._give(broken, { x, y, z, radius: R, damage: job.damage, blown: R >= DEMO.dent });
+    if (job.punch > 0) this._pierce(x, y, z, job.punch);
+    this._compose();
+    return e;
+  }
+
+  /** Takes so much off a room. @returns {boolean} whether that was the end of it */
+  _hurt(c, k, share) {
+    const was = this.lattice.left(c, k);
+    c.hp[k] = was - share;
+    this.damage.set(c.key, (this.damage.get(c.key) || 0) + share);
+    return was > 0 && was - share <= 0;
+  }
+
+  /** How much of a blast is left behind the rooms it has to go through. */
+  _sheltered(x, y, z, tx, ty, tz, c, k) {
+    const L = this.lattice, d = Math.hypot(tx - x, ty - y, tz - z), n = Math.floor(d / 1.6);
+    let left = 1, had = null, hadK = -1;
+    for (let i = 1; i < n; i++) {
+      const f = i / n, q = L.columnAt(x + (tx - x) * f, z + (tz - z) * f);
+      if (!q || !q.ys) continue;
+      const h = y + (ty - y) * f;
+      if (h > q.ys[q.n] || h < q.ys[0]) continue;
+      const s = q.storey(h);
+      if (q === c && s === k) break;
+      if ((q === had && s === hadK) || !q.stands(s)) continue;
+      had = q; hadK = s;
+      left *= DEMO.shelter;
+    }
+    return left;
+  }
+
+  /**
+   * Rooms that have been broken, and everything that comes of it.
+   * @param {object} why where it came from; blown if they fly rather than fall
+   */
+  _give(broken, why) {
+    if (!why.blown) return this._loosen(broken, why);
+    const L = this.lattice;
+    for (const [c, k] of broken) if (L.take(c, k)) this._mark(c);
+    this._scatter(broken, why);
+    return this._follow(broken.map((q) => q[0]), why);
+  }
+
+  _mark(c) {
+    this.cutter.mark(c, this.dirty);
+    this.gone++;
+  }
+
+  /** What still holds, now that these have changed. */
+  _follow(columns, why) {
+    const L = this.lattice, seeds = new Set();
+    for (const c of columns) {
+      seeds.add(c);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = L.at(c.cx + dx, c.cz + dz); if (n && n.ys && (n.house === c.house || n.loose)) seeds.add(n); }
+    }
+    const region = L.about([...seeds]).solve();
+    let lost = region.falling().filter(([c, k]) => !this._isDoomed(c, k) && !this._held(c));
+    const tip = region.tipping();
+    if (tip) {
+      const cells = tip.cells.filter(([c, k]) => !this._isDoomed(c, k));
+      if (cells.length > 5) {
+        const all = new Set(cells.map(([c, k]) => c.key * 64 + k));
+        lost = lost.filter(([c, k]) => !all.has(c.key * 64 + k));
+        this._loosen(cells, why, tip);
+      }
+    }
+    let creaking = 0;
+    for (const s of region.strained()) {
+      const id = s.c.key * 64 + s.k;
+      if (this.creaks.has(id) || this._isDoomed(s.c, s.k) || this._held(s.c) || creaking > 24) continue;
+      const [a, b] = DEMO.creak;
+      this.creaks.set(id, { c: s.c, k: s.k, t: (a + (b - a) * this.random()) / Math.min(3, s.over) });
+      creaking++;
+    }
+    if (creaking && this.onCreak) this.onCreak(why.x, why.y, why.z, creaking);
+    return lost.length ? this._loosen(lost, why) : null;
+  }
+
+  /** Whether the room something lies on is still there, as far as one knows. */
+  _holds([key, k]) { const c = this.lattice.cols.get(key); return !c || !c.ys || c.stands(k); }
+
+  /** Pieces that lay somewhere are gone, and the big ones are rubble now. */
+  _shatter(which) {
+    for (const q of this.falling.sweep(which)) {
+      if (q.volume > 0.5) this.heaps.pour(q.x, q.z, q.volume, 2.5, q.stuff);
+      if (this.onBreak) this.onBreak(q.x, q.y, q.z, 0, 0, 'rubble', 2.5);
+    }
+  }
+
+  _held(c) { return this.isShielded(this.lattice.xOf(c.cx) + CELL / 2, c.ground, this.lattice.zOf(c.cz) + CELL / 2); }
+  _isDoomed(c, k) { const d = this.doomed.get(c); return !!d && d[k] === 1; }
+
+  /** Rooms that have lost their hold: they hang a moment, are cut out, and go. */
+  _loosen(cells, why, tip = null) {
+    for (const [c, k] of cells) {
+      let d = this.doomed.get(c);
+      if (!d) { d = new Uint8Array(c.n); this.doomed.set(c, d); }
+      d[k] = 1;
+    }
+    const [a, b] = DEMO.hang;
+    const e = { cells, why, tip, t: a + (b - a) * this.random(), groups: null, at: 0, bodies: [] };
+    this.events.push(e);
+    return e;
+  }
+
+  /** What was knocked out: slabs that fly, and the rest of it at the foot. */
+  _scatter(broken, why) {
+    const L = this.lattice, r = this.random;
+    let told = 0;
+    for (const [c, k] of broken) {
+      const x = L.xOf(c.cx) + CELL / 2, y = (c.ys[k] + c.ys[k + 1]) / 2, z = L.zOf(c.cz) + CELL / 2;
+      let ox = 0, oz = 0;
+      if (c.st[k] & SKIN) {
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = L.at(c.cx + dx, c.cz + dz); if (!n || n.house !== c.house) { ox += dx; oz += dz; } }
+        const l = Math.hypot(ox, oz) || 1;
+        ox /= l; oz /= l;
+        // The blast pushes, and the street is the way out.
+        let px = x - why.x, pz = z - why.z;
+        const p = Math.hypot(px, pz) || 1, hard = clampTo(why.damage / 150, 0.4, 2.2);
+        px /= p; pz /= p;
+        for (let i = 0, n = 1 + (r() < 0.6 ? 1 : 0) + (r() < 0.3 ? 1 : 0); i < n; i++) {
+          this.falling.slab(c, k, (r() * 4) | 0, 2, 2, null, { out: (2 + 5 * r()) * hard, up: (0.5 + 4.5 * r()) * hard, dx: px * 2 * r(), dz: pz * 2 * r() });
+        }
+      }
+      if (told < 6 && this.onBreak) { told++; this.onBreak(x + ox * 2, y, z + oz * 2, ox, oz, c.house.kind, Math.min(4, why.radius * 0.4)); }
+      // The rest is on the ground as soon as it has fallen that far.
+      const volume = this.falling.volumeOf(c, k) * LEAVES * 0.7, high = Math.max(0, c.ys[k] - c.ground), kind = BREAK[c.house.kind] || 0;
+      this.later.push({ t: Math.sqrt((2 * high) / 9.81) + 0.1, fn: () => this.heaps.pour(x + ox * 2.4, z + oz * 2.4, volume, 3, kind) });
+    }
+  }
+
+  // --- shell holes ----------------------------------------------------------
+
+  /**
+   * A hole through whatever walls are at a point, in the picture and for
+   * whoever wants to go through it.
+   * @returns {number} how many rooms it opened
+   */
+  punch(x, y, z, radius) {
+    if (!this.enabled || !this.buildings) return 0;
+    this.lattice.prepare(x - radius - CELL, z - radius - CELL, x + radius + CELL, z + radius + CELL);
+    const n = this._pierce(x, y, z, radius);
+    this._compose();
+    return n;
+  }
+
+  _pierce(x, y, z, radius) {
+    if (this.isShielded(x, y, z)) return 0;
+    const L = this.lattice, r = radius + 0.7, seen = new Set(), whole = [];
+    let n = 0;
+    for (let cz = L.czOf(z - r); cz <= L.czOf(z + r); cz++) {
+      for (let cx = L.cxOf(x - r); cx <= L.cxOf(x + r); cx++) {
+        const c = L.at(cx, cz);
+        if (!c || !c.ys || seen.has(c)) continue;
+        seen.add(c);
+        let any = false;
+        const flat = Math.hypot(L.xOf(cx) + CELL / 2 - x, L.zOf(cz) + CELL / 2 - z);
+        for (let k = 0; k < c.n; k++) {
+          if (!c.stands(k) || c.ys[k + 1] <= y - radius || c.ys[k] >= y + radius) continue;
+          any = true;
+          // A hole with a whole room in it is not a hole in that room.
+          if (Math.hypot(flat, (c.ys[k] + c.ys[k + 1]) / 2 - y) < radius - DEMO.inside) whole.push([c, k]);
+        }
+        if (!any) continue;
+        const list = this.cutter.holes.get(c.key) || [];
+        // One inside another is no hole of its own.
+        if (list.some((h) => Math.hypot(h.x - x, h.y - y, h.z - z) + radius * 0.8 < h.r)) { n++; continue; }
+        list.push({ x, y, z, r: radius });
+        if (list.length > 14) list.shift();
+        this.cutter.holes.set(c.key, list);
+        c.turn++;
+        this.cutter.mark(c, this.dirty);
+        n++;
+      }
+    }
+    if (whole.length) this._give(whole, { x, y, z, radius, damage: 150, blown: true });
+    return n;
+  }
+
+  // --- things that stand on the street --------------------------------------
+
+  /** Lamps, benches, bollards and stelae in the reach of a blast. */
+  _hitThings(x, y, z, R, damage) {
+    const L = this.lattice, reach = R * 1.1;
+    for (const t of L.tilesIn(x - reach, z - reach, x + reach, z + reach)) {
+      const T = L.tiles.get(t);
+      if (!T || !T.things.length) continue;
+      for (const th of T.things) {
+        const d = Math.hypot(Math.max(0, Math.abs(th.x - x) - th.wx / 2), Math.max(0, Math.abs(th.z - z) - th.wz / 2), Math.max(th.y0 - y, 0, y - th.y1));
+        if (d >= reach) continue;
+        const sort = sortOf(th);
+        if (!sort || this.isShielded(th.x, th.y0, th.z)) continue;
+        const moved = this.cutter.moved.get(t), had = moved && moved.get(th.id);
+        if (had && had.as !== 'lean') continue;
+        th.hp += damage * (1 - d / reach) * (R < DEMO.dent ? R / DEMO.dent : 1);
+        if (th.hp < THING[sort]) continue;
+        const l = Math.hypot(th.x - x, th.z - z) || 1;
+        this._knock(t, th, sort, (th.x - x) / l, (th.z - z) / l, th.hp / THING[sort]);
+      }
+    }
+  }
+
+  /** One of them goes: a post over, a stele askew, anything small to bits. */
+  _knock(t, th, sort, dx, dz, how) {
+    let moved = this.cutter.moved.get(t);
+    if (!moved) { moved = new Map(); this.cutter.moved.set(t, moved); }
+    const high = th.y1 - th.y0;
+    if (sort === 'stele') {
+      const a = Math.min(0.5, 0.05 + 0.09 * how * (0.6 + 0.8 * this.random()));
+      moved.set(th.id, how > 6 ? { as: 'gone' } : { as: 'lean', a, dx, dz, sink: 0.05 + a * 0.3 });
+      th.hp = how > 6 ? 0 : THING.stele;
+    } else if (sort === 'post' && how < 9) {
+      // Cut out of the tile now, back in it when it lies.
+      moved.set(th.id, { as: 'gone' });
+      const b = this.falling._body('post', th.x, (th.y0 + th.y1) / 2, th.z);
+      b.hx = th.wx / 2; b.hy = high / 2; b.hz = th.wz / 2; b.volume = 0.3;
+      const sink = this._sink.again(b.x, b.y, b.z);
+      this.cutter.thing(t, th.id, sink);
+      this.falling._show(b, sink);
+      this.falling.topple([b], { x: th.x, y: th.y0, z: th.z, dx, dz }, 0.03, 0.25 + 0.35 * Math.min(4, how), (a) => {
+        const m = this.cutter.moved.get(t);
+        if (!m || !m.has(th.id)) return;
+        m.set(th.id, { as: 'over', a, dx, dz, sink: 0 });
+        this.dirty.add(t);
+        if (this.onOver) this.onOver(th.x + dx * high, th.y0, th.z + dz * high, high);
+      });
+    } else {
+      moved.set(th.id, { as: 'gone' });
+      if (this.onBreak) this.onBreak(th.x, th.y0 + high * 0.5, th.z, dx, dz, 'thing', 1);
+    }
+    this.dirty.add(t);
+  }
+
+  /**
+   * Something small pressed flat where it stands: a car that has burnt out.
+   * @returns {number[]} the tiles that changed
+   */
+  crush(x, z, radius, tall = 2.2, squash = 0.42) {
+    const L = this.lattice, out = [], y = this.world.builtHeight(x, z);
+    for (const t of L.tilesIn(x - radius, z - radius, x + radius, z + radius)) {
+      let list = this.cutter.crushed.get(t);
+      if (list && list.some((q) => Math.hypot(q.x - x, q.z - z) < 0.3)) continue;
+      if (!list) { list = []; this.cutter.crushed.set(t, list); }
+      list.push({ x, z, r: radius, tall, squash, y });
+      this.dirty.add(t);
+      out.push(t);
+    }
+    return out;
+  }
+
+  // --- a warhead ------------------------------------------------------------
+
+  /** The front of a big one, on its way out from tile to tile. */
+  _storm(x, y, z, radius, damage) {
+    const w = this.world, R = radius * DEMO.reach, s = w.tileSize, tiles = [];
+    for (const t of this.lattice.tilesIn(x - R, z - R, x + R, z + R)) {
+      if (!w.tiles[t]) continue;
+      const [ox, oz] = w.tileOrigin(t);
+      const d = Math.hypot(Math.max(ox - x, 0, x - ox - s), Math.max(oz - z, 0, z - oz - s));
+      if (d < R) tiles.push({ t, d });
+    }
+    tiles.sort((a, b) => a.d - b.d);
+    const storm = { x, y, z, radius: R, damage, tiles, at: 0, ready: 0, t: 0, rooms: 0, blown: true };
+    this.storms.push(storm);
+    return storm;
+  }
+
+  /** One tile of what a warhead does. */
+  _raze(s, t) {
+    const L = this.lattice, w = this.world, [ox, oz] = w.tileOrigin(t), size = w.tileSize, per = size / CELL, r = this.random;
+    L.prepare(ox + 1, oz + 1, ox + size - 1, oz + size - 1);
+    const gx = L.cxOf(ox + 1), gz = L.czOf(oz + 1), gone = [], rim = [], poured = [];
+    for (let j = 0; j < per; j++) {
+      for (let i = 0; i < per; i++) {
+        const c = L.cols.get(L.keyOf(gx + i, gz + j));
+        if (!c || c.into || !c.ys) continue;
+        const x = L.xOf(c.cx) + CELL / 2, z = L.zOf(c.cz) + CELL / 2, d = Math.hypot(x - s.x, z - s.z) / s.radius;
+        if (d >= 1 || this.isShielded(x, c.ground, z)) continue;
+        // Whole corners of houses share a fate, and each column has its own.
+        const luck = chance(c.cx >> 1, c.cz >> 1, 977) * 0.55 + chance(c.cx, c.cz, 978) * 0.45;
+        const f = (d - DEMO.flat) / (1 - DEMO.flat);
+        const stay = f < 0 ? (luck > 0.74 && c.n > 2 ? 1 : 0) : Math.round(c.n * clampTo(f * 1.35 - 0.3 + (luck - 0.5) * 0.75, 0, 1));
+        let volume = 0;
+        for (let k = stay; k < c.n; k++) {
+          if (!c.stands(k)) continue;
+          gone.push([c, k, d]);
+          volume += this.falling.volumeOf(c, k);
+          this.damage.set(c.key, (this.damage.get(c.key) || 0) + Math.max(0, L.left(c, k)));
+          c.hp[k] = 0;
+        }
+        if (volume && stay && f >= 0) rim.push(c);
+        // Near the middle much of it is blown out of the street altogether.
+        if (volume) poured.push(x, z, volume * LEAVES * (0.42 + 0.45 * Math.min(1, d)), BREAK[c.house.kind] || 0);
+      }
+    }
+    this._flattenThings(s, t);
+    if (!gone.length) return;
+    s.rooms += gone.length;
+    // The pieces one sees fly: out of the walls, more of them the nearer.
+    const near = Math.hypot(ox + size / 2 - this.eye.x, oz + size / 2 - this.eye.z);
+    let room = Math.min(near < 260 ? 46 : near < 600 ? 20 : 8, this.falling.most - this.falling.shown);
+    const walls = gone.filter(([c, k]) => (c.st[k] & SKIN) && c.stands(k));
+    const bodies = [], t0 = performance.now(), by = Math.max(1, Math.floor(walls.length / Math.max(1, room)));
+    for (let i = 0; i < walls.length && room > 0 && performance.now() - t0 < DEMO.striking; i += by) {
+      const [c, k, d] = walls[i], cells = [[c, k]];
+      if (k + 1 < c.n && c.stands(k + 1) && r() < 0.5) cells.push([c, k + 1]);
+      const b = this.falling.chunk(cells), x = b.x - s.x, z = b.z - s.z, l = Math.hypot(x, z) || 1, hard = (1.15 - d) * 21 * (0.6 + 0.7 * r());
+      b.under = null; b.ox = x / l; b.oz = z / l;
+      b.vx = (x / l) * hard + (r() - 0.5) * 4; b.vz = (z / l) * hard + (r() - 0.5) * 4; b.vy = (1.1 - d) * 11 * r();
+      b.wx = b.oz * (0.4 + r() * 1.6) + (r() - 0.5); b.wy = (r() - 0.5) * 1.2; b.wz = -b.ox * (0.4 + r() * 1.6) + (r() - 0.5);
+      // Its share of the heap comes with the rest of the street.
+      b.volume *= 0.2;
+      bodies.push(b);
+      room--;
+    }
+    for (const [c, k] of gone) if (L.take(c, k)) this._mark(c);
+    for (const b of bodies) this.falling._join(b);
+    // What hung on what has gone comes down with it, unasked for anything more.
+    if (rim.length) {
+      const more = L.region(rim, 2).solve().falling();
+      if (more.length) this._loosen(more.filter(([c, k]) => !this._isDoomed(c, k)), s);
+    }
+    this.later.push({ t: 1.1, fn: () => {
+      for (let i = 0; i < poured.length; i += 4) this.heaps.fill(poured[i], poured[i + 1], poured[i + 2], poured[i + 3]);
+      this.heaps.settle(ox, oz, ox + size, oz + size);
+    } });
+  }
+
+  /** Everything small in a warhead's reach: gone near it, over further out. */
+  _flattenThings(s, t) {
+    const T = this.lattice.readTile(t);
+    if (!T || !T.things.length) return;
+    let moved = this.cutter.moved.get(t);
+    for (const th of T.things) {
+      const dx = th.x - s.x, dz = th.z - s.z, d = Math.hypot(dx, dz) || 1, sort = sortOf(th);
+      if (d > s.radius * 1.1 || !sort || this.isShielded(th.x, th.y0, th.z)) continue;
+      if (!moved) { moved = new Map(); this.cutter.moved.set(t, moved); }
+      const had = moved.get(th.id);
+      if (had && had.as !== 'lean') continue;
+      const f = d / s.radius;
+      if (sort === 'stele') moved.set(th.id, { as: 'lean', a: 0.5 * (1.1 - f), dx: dx / d, dz: dz / d, sink: 0.1 });
+      else moved.set(th.id, sort === 'post' && f > 0.3 ? { as: 'over', a: 1.5, dx: dx / d, dz: dz / d, sink: 0 } : { as: 'gone' });
+      this.dirty.add(t);
+    }
+  }
+
+  // --- a step ---------------------------------------------------------------
+
+  update(dt) {
+    this.clock += dt;
+    this.spent = 0;
+    this._digging(dt);
+    if (!this.busy && !this.laying && !this.heaps.dirty.size && !this.falling.dirty.size) return;
+    for (let i = this.later.length - 1; i >= 0; i--) {
+      const l = this.later[i];
+      l.t -= dt;
+      if (l.t > 0) continue;
+      this.later.splice(i, 1);
+      l.fn();
+    }
+    this._storming(dt);
+    while (this.queue.length && this.spent < DEMO.striking) this._timed(() => this._strike(this.queue.shift()));
+    this._creaking(dt);
+    this._going(dt);
+    this.falling.update(dt);
+    if (this.seeds.size) { const list = [...this.seeds]; this.seeds.clear(); const c = list[0]; this._follow(list, { x: this.lattice.xOf(c.cx), y: c.ground, z: this.lattice.zOf(c.cz), blown: false }); }
+    if (this.gone) { this.gone = 0; this._shatter((q) => q.on && !this._holds(q.on)); }
+    this.heaps.slide(DEMO.sliding);
+    for (const t of this.falling.cleared) this.dirty.add(t);
+    this.falling.cleared.clear();
+    this._compose(DEMO.composing);
+    this._lay();
+  }
+
+  _storming(dt) {
+    for (let i = this.storms.length - 1; i >= 0; i--) {
+      const s = this.storms[i];
+      s.t += dt;
+      const t0 = performance.now(), w = this.world;
+      // What is there has to be read before it can be taken apart, and one of
+      // the two is enough for a frame.
+      while (performance.now() - t0 < DEMO.striking * 0.5) {
+        if (s.at < s.ready && s.tiles[s.at].d <= s.t * DEMO.front) { this._raze(s, s.tiles[s.at++].t); continue; }
+        if (s.ready >= s.tiles.length) break;
+        const [ox, oz] = w.tileOrigin(s.tiles[s.ready++].t);
+        this.lattice.prepare(ox + 1, oz + 1, ox + w.tileSize - 1, oz + w.tileSize - 1);
+      }
+      if (s.at < s.tiles.length) continue;
+      this.storms.splice(i, 1);
+      if (s.rooms && this.onCollapse) this.onCollapse({ x: s.x, y: this.world.groundHeight(s.x, s.z), z: s.z, radius: s.radius, height: 12, rooms: s.rooms, over: false, storm: true });
+    }
+  }
+
+  /** What has carried too much for too long. */
+  _creaking(dt) {
+    if (!this.creaks.size) return;
+    const due = [];
+    for (const [id, q] of this.creaks) { q.t -= dt; if (q.t <= 0) { this.creaks.delete(id); if (q.c.stands(q.k) && !this._isDoomed(q.c, q.k)) due.push(q); } }
+    if (!due.length) return;
+    const L = this.lattice, still = new Map(), off = new Map(), crushed = [];
+    for (const s of L.about([...new Set(due.map((q) => q.c))]).solve().strained()) still.set(s.c.key * 64 + s.k, s);
+    for (const { c, k } of due) {
+      const s = still.get(c.key * 64 + k);
+      if (!s) continue;
+      // Too much is what hangs on it, so that is what goes: the floors tear
+      // off where they meet, and the room under them has its own to carry
+      // again. Only one that has been shot to pieces and has nothing hanging
+      // on it goes under what it was built to bear. If it were always the
+      // room that went, the next one along would have the lot to carry, and
+      // one hole would run through the house from end to end.
+      if (!s.hung.length) { crushed.push([c, k]); continue; }
+      for (const [h, q] of s.hung) if (!this._isDoomed(h, q) && !this._held(h)) off.set(h.key * 64 + q, [h, q]);
+    }
+    const why = (c, k) => ({ x: L.xOf(c.cx) + CELL / 2, y: c.ys[k], z: L.zOf(c.cz) + CELL / 2, radius: 4, damage: 60, blown: false });
+    if (off.size) { const list = [...off.values()]; this._loosen(list, why(...list[0])); }
+    if (crushed.length) this._crumble(crushed, why(...crushed[0]));
+  }
+
+  /** Rooms crushed where they stand by what is on top of them. */
+  _crumble(cells, why) {
+    const L = this.lattice;
+    for (const [c, k] of cells) {
+      if (!L.take(c, k)) continue;
+      this._mark(c);
+      c.hp[k] = 0;
+      const x = L.xOf(c.cx) + CELL / 2, z = L.zOf(c.cz) + CELL / 2;
+      if (this.onBreak) this.onBreak(x, (c.ys[k] + c.ys[k + 1]) / 2, z, 0, 0, c.house.kind, 3);
+      this.heaps.pour(x, z, this.falling.volumeOf(c, k) * LEAVES * 0.8, 2.5, BREAK[c.house.kind] || 0);
+    }
+    this._follow(cells.map((q) => q[0]), why);
+  }
+
+  /** What has lost its hold: cut out a few rooms a frame, and let go. */
+  _going(dt) {
+    const t0 = performance.now();
+    for (let i = 0; i < this.events.length; i++) {
+      const e = this.events[i];
+      e.t -= dt;
+      if (!e.groups) e.groups = this.falling.sort(e.cells);
+      while (e.at < e.groups.length && (performance.now() - t0 < DEMO.cutting || e.t < -0.5)) e.bodies.push(this.falling.chunk(e.groups[e.at++]));
+      if (e.at < e.groups.length || e.t > 0) continue;
+      this.events.splice(i--, 1);
+      this._go(e);
+    }
+  }
+
+  _go(e) {
+    const L = this.lattice;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y1 = -Infinity, y0 = Infinity, n = 0;
+    for (const [c, k] of e.cells) {
+      const d = this.doomed.get(c);
+      if (d) { d[k] = 0; if (!d.some((v) => v)) this.doomed.delete(c); }
+      x0 = Math.min(x0, L.xOf(c.cx)); x1 = Math.max(x1, L.xOf(c.cx) + CELL); z0 = Math.min(z0, L.zOf(c.cz)); z1 = Math.max(z1, L.zOf(c.cz) + CELL);
+      y1 = Math.max(y1, c.ys[k + 1]); y0 = Math.min(y0, c.ground);
+      if (!L.take(c, k)) continue;
+      this._mark(c);
+      c.hp[k] = 0;
+      n++;
+    }
+    if (!n) { for (const b of e.bodies) this.falling._let(b); return; }
+    if (e.tip) this.falling.topple(e.bodies, e.tip, e.tip.lean); else this.falling.release(e.bodies, e.why);
+    // What leaned on it, though nothing was taken from under it.
+    if (this.onCollapse) this.onCollapse({ x: (x0 + x1) / 2, y: y0, z: (z0 + z1) / 2, radius: Math.max(x1 - x0, z1 - z0) / 2 + 2, height: y1 - y0, rooms: n, over: !!e.tip, tip: e.tip });
+    if (!e.tip) for (const [c] of e.cells) this.seeds.add(c);
+    else if (e.tip.crush) this._crumble(e.tip.crush.filter(([c, k]) => c.stands(k)), e.why);
+  }
+
+  /** Something has come down on a room that stands. */
+  _fellOn(c, k, blow, b) {
+    if (this._held(c)) return false;
+    // A few rooms at once share it out between them.
+    if (!this._hurt(c, k, blow)) return false;
+    const L = this.lattice;
+    const one = this.falling.chunk([[c, k]]);
+    if (!L.take(c, k)) { this.falling._let(one); return false; }
+    this._mark(c);
+    one.vy = b.vy * 0.45; one.vx = b.vx * 0.3; one.vz = b.vz * 0.3;
+    one.under = []; one.wx = (this.random() - 0.5) * 0.3; one.wz = (this.random() - 0.5) * 0.3;
+    this.falling._join(one);
+    this.seeds.add(c);
+    return true;
+  }
+
+  // --- the picture ----------------------------------------------------------
+
+  /** Puts together again what has changed, the near ones first. */
+  _compose(budget = Infinity) {
+    if (!this.dirty.size) return;
+    const t0 = performance.now();
+    let list = [...this.dirty];
+    if (list.length > 1 && budget < Infinity) list = list.map((t) => [this._away(t), t]).sort((a, b) => a[0] - b[0]).map((q) => q[1]);
+    const done = [];
+    for (const t of list) {
+      // Not a second one that would take as long as the first.
+      if (done.length && performance.now() - t0 > budget * 0.5) break;
+      this.dirty.delete(t);
+      if (this.cutter.compose(t)) done.push(t);
+    }
+    if (done.length && this.onBaked) this.onBaked(done);
+  }
+
+  /** Draws the heaps and what lies on them again where they have changed, a little a frame. */
+  _lay() {
+    if (!this.card) return;
+    const t0 = performance.now();
+    while (performance.now() - t0 < DEMO.laying) {
+      if (!this.laying) {
+        const t = this._due();
+        if (t < 0) return;
+        this.laying = this._draw(t);
+        this.laying.tile = t;
+      }
+      if (this.laying.next().done) this.laying = null;
+    }
+  }
+
+  /** The nearest tile whose rubble has changed since it was drawn, or none. */
+  _due() {
+    if (!this.heaps.dirty.size && !this.falling.dirty.size) return -1;
+    let best = -1, near = Infinity;
+    for (const t of new Set([...this.falling.dirty, ...this.heaps.dirty])) {
+      if (!this.world.tiles[t] || this.clock - (this.laid.get(t) ?? -9) < 0.2) continue;
+      const d = this._away(t);
+      if (d < near) { near = d; best = t; }
+    }
+    return best;
+  }
+
+  _away(t) { const w = this.world, [ox, oz] = w.tileOrigin(t), s = w.tileSize / 2; return Math.hypot(ox + s - this.eye.x, oz + s - this.eye.z); }
+
+  /** The litter of one tile, onto the card. */
+  * _draw(t) {
+    this.heaps.dirty.delete(t); this.falling.dirty.delete(t);
+    this.laid.set(t, this.clock);
+    const [ox, oz] = this.world.tileOrigin(t), sink = this._litter.again(ox, 0, oz);
+    const n = this.heaps.covered(t);
+    // A street that is all rubble does not need every lump of it.
+    if (n) yield* this.heaps.mound(t, sink, this.detail.fine, this.detail.lumps * Math.min(1, 700 / n));
+    this.falling.lie(t, sink);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0, o = 2; i < sink.n; i++, o += VERTEX_STRIDE) { const y = sink.view.getInt16(o, true); if (y < lo) lo = y; if (y > hi) hi = y; }
+    this.card.lay(t, ox, oz, { bytes: sink.bytes, idx: sink.idx, n: sink.n, m: sink.m, minY: lo / 64, maxY: hi / 64 });
+  }
+
+  // --- holes in the ground --------------------------------------------------
+
+  /** Opens a hole, or nothing if there is one as large there already. */
+  _dig(x, z, radius) {
+    const r = clampTo(radius * DEMO.craterOfBlast, DEMO.minCraterRadius, DEMO.maxCraterRadius);
+    for (const s of this.sites) {
+      if (Math.hypot(s.x - x, s.z - z) > Math.max(s.craterRadius, r) * 0.7) continue;
+      if (r <= s.craterRadius) return null;
+      return this._raise(s, r);
+    }
+    if (this.sites.length >= DEMO.maxSites) {
+      // One of them makes room: the furthest that is done, or the one that
+      // has the least left to do.
+      let worst = null, far = -1;
+      for (const s of this.sites) { const d = Math.hypot(s.x - x, s.z - z); if (s.shown >= s.level && d > far) { far = d; worst = s; } }
+      if (!worst) worst = this.sites.reduce((a, b) => ((1 - b.shown) * b.depth < (1 - a.shown) * a.depth ? b : a));
+      worst.shown = worst.level;
+      this.bake(worst);
+    }
+    const site = {
+      x, y: this.world.groundHeight(x, z), z, radius: 0, walls: false, craterOnly: true, level: 1, shown: 0, from: 0,
+      craterRadius: 0, depth: 0, rubble: 0, dugLevel: 0, dugShape: null, rest: 0,
+    };
+    this.sites.push(site);
+    return this._raise(site, r);
+  }
+
+  _raise(site, r) {
+    site.from = site.shown = site.craterRadius ? site.shown * 0.6 : 0;
+    site.craterRadius = r;
+    site.depth = Math.min(DEMO.maxCraterDepth, r * DEMO.craterDepth);
+    // How far the shader has to look for it.
+    site.radius = r * DEMO.rimOut + 0.5;
+    site.fall = DEMO.digTime + site.depth * DEMO.digPerMetre;
     site.t = 0;
-    // Quiet or not, whatever is about to fall is given something to fall
-    // along. The crater's own site is opened quietly, and it is the biggest.
-    if (this.onRefine) this.onRefine(site);
-    // A hole in the road has no storey coming away and no dust at roof
-    // height, so it does not announce itself as a collapse.
-    if (this.onStage && !opts.quiet) this.onStage(site, level, was);
+    // Whatever lay there is thrown out of it.
+    this.heaps.scoop(site.x, site.z, r * 1.1);
+    this._shatter((q) => Math.hypot(q.x - site.x, q.z - site.z) < r);
+    // The street gets something to bend first.
+    for (const t of fineGround(this.world, this.lattice, site.x, site.z, r * DEMO.rimOut + 5, edgeFor(site))) this.dirty.add(t);
+    this._things(site, r);
+    this._compose();
     return site;
   }
 
-  update(dt) {
+  /** What stood where the hole is does not stand there now. */
+  _things(site, r) {
+    const L = this.lattice;
+    for (const t of L.tilesIn(site.x - r, site.z - r, site.x + r, site.z + r)) {
+      const T = L.readTile(t);
+      if (!T) continue;
+      for (const th of T.things) {
+        const d = Math.hypot(th.x - site.x, th.z - site.z), sort = sortOf(th);
+        if (d > r * 0.92 || !sort || this.isShielded(th.x, th.y0, th.z)) continue;
+        const moved = this.cutter.moved.get(t), had = moved && moved.get(th.id);
+        if (had && had.as === 'gone') continue;
+        this._knock(t, th, sort === 'post' && d < r * 0.5 ? 'small' : sort, (th.x - site.x) / (d || 1), (th.z - site.z) / (d || 1), sort === 'stele' ? 9 : 2);
+      }
+    }
+  }
+
+  _digging(dt) {
     for (let i = this.sites.length - 1; i >= 0; i--) {
       const site = this.sites[i];
       if (site.shown < site.level) {
         site.t += dt;
+        // Out fast and then slower: it is thrown, it does not sink.
         const k = Math.min(1, site.t / site.fall);
-        // Under gravity: slow to start, faster all the way, and stopped by the
-        // ground rather than easing in to land. It was a smoothstep, which is
-        // slow at both ends, and a building that settles gently onto its own
-        // rubble is a building on a hydraulic ram.
-        site.shown = site.from + (site.level - site.from) * (k * k);
-        // The hole goes into the collision field as it goes into the picture,
-        // a little each step, rather than all at once when the dust settles.
-        // Before this, the drawn ground sank for a second while the ground
-        // underfoot stayed where it was, and then the whole six metres
-        // arrived in one frame and left you standing in the air.
-        if (site.craterRadius > 0) this.sinkCrater(site);
-        if (!site.opened && k >= DEMO.openAt) {
-          site.opened = true;
-          this.release(site);
-        }
+        site.shown = site.from + (site.level - site.from) * (1 - (1 - k) * (1 - k));
+        this.sinkCrater(site);
+        if (site.shown < site.level) continue;
+        // What stands on the edge of it may have lost its footing.
+        this._undermined(site);
         continue;
       }
-      // It has finished falling. After a moment to settle it is written into
-      // the city's own bytes and gives its slot back, which is what lets the
-      // next sixteen explosions happen somewhere else entirely.
-      site.rest = (site.rest || 0) + dt;
+      site.rest += dt;
       if (site.rest >= DEMO.settle && !(this.holdBake && this.holdBake(site))) this.bake(site);
     }
   }
 
-  /**
-   * Writes a finished site into the tile buffers and drops it.
-   *
-   * The ruin stays exactly as it was: same cut, same heap, same crater, drawn
-   * from the buffers instead of from a uniform. Nothing is restored, which is
-   * the whole point. Only a reload brings the city back.
-   */
+  /** Houses over a hole deep enough to take the ground from under them. */
+  _undermined(site) {
+    if (!this.buildings || site.depth < 1.8) return;
+    const L = this.lattice, r = site.craterRadius, seeds = [];
+    L.prepare(site.x - r, site.z - r, site.x + r, site.z + r);
+    for (let cz = L.czOf(site.z - r); cz <= L.czOf(site.z + r); cz++) for (let cx = L.cxOf(site.x - r); cx <= L.cxOf(site.x + r); cx++) { const c = L.at(cx, cz); if (c && c.ys && c.stands(0)) seeds.push(c); }
+    if (seeds.length) this._follow(seeds, { x: site.x, y: site.y, z: site.z, blown: false });
+  }
+
+  /** Cuts a finished hole into the ground of its tiles and gives its slot back. */
   bake(site) {
     const at = this.sites.indexOf(site);
     if (at < 0) return false;
-    this.release(site);
-    const { tiles } = bakeSite(this.world, site);
+    this.sinkCrater(site);
     this.sites.splice(at, 1);
+    for (const t of dig(this.world, this.lattice, site)) this.dirty.add(t);
+    this._compose();
     this.baked++;
-    // What was done here, in eight numbers, for whoever wants to do it again:
-    // the district this ruin is in keeps the record, and replays it when it
-    // is loaded back, so a street you flattened is still flat when you walk
-    // into it from the other side of Berlin.
     if (this.onScar) this.onScar(scarOf(site));
-    if (tiles.length && this.onBaked) this.onBaked(tiles);
     return true;
   }
 
   /**
-   * Puts a recorded ruin back, with no animation and no uniform slot: the
-   * walls are cut, the crater is dug and the whole thing is written into the
-   * tile buffers in one go, exactly as the live one ended up.
-   *
-   * @param {object} rec what `scarOf` wrote down
+   * Puts a hole that was written down back, all at once.
    * @returns {number[]} the tiles that changed
    */
   replay(rec) {
-    const site = {
-      x: rec.x, y: rec.y, z: rec.z,
-      radius: rec.radius,
-      level: rec.level, shown: rec.level, from: rec.level,
-      walls: rec.walls !== false,
-      craterRadius: rec.craterRadius, depth: rec.depth,
-      rubble: rec.rubble,
-      opened: true, dugLevel: 0, dugShape: null,
-      fall: DEMO.fallTime, t: DEMO.fallTime,
-      // A ruin put back never reaches the memorial.
-      spared: true,
-    };
-    this.lowerWalls(site);
+    const site = { ...rec, level: 1, shown: 1, dugLevel: 0, dugShape: null };
     this.sinkCrater(site);
-    // A hole replayed into a district that has just been fetched goes into
-    // fresh bytes from the file, so the ground under it has to be cut finer
-    // again before it is dug. Without this a crater you came back to was the
-    // old coarse dish, and the picture and the collision parted company.
-    if (site.craterRadius > 0 && this.onCrater) this.onCrater(site);
-    const { tiles } = bakeSite(this.world, site);
+    const reach = rec.craterRadius * DEMO.rimOut + 5, out = new Set(fineGround(this.world, this.lattice, rec.x, rec.z, reach, edgeFor(rec)));
+    for (const t of dig(this.world, this.lattice, site)) out.add(t);
+    for (const t of out) this.dirty.add(t);
     this.baked++;
-    return tiles;
+    return [...out];
   }
 
   /**
-   * What the walls under a circle are, kept for later: taken when the
-   * memorial's field opens, while everything in it is still whole.
+   * Brings the ground one stands on up to how deep the hole is drawn. Holes
+   * can overlap, so each is a shape of its own in the world and only its depth
+   * changes.
    */
-  snapshotIn(x, z, r) {
-    const snap = new Map();
-    const tiles = new Set();
-    this.world.forEachSegmentTile(x - r, z - r, x + r, z + r, (segs, count, index) => { tiles.add(index); });
-    for (const index of tiles) {
-      const segs = this.splitTile(index);
-      const tops = this.original.get(index);
-      const keep = [];
-      const keepTops = [];
-      for (let i = 0; i < segs.length / 6; i++) {
-        const o = i * 6;
-        const mx = (segs[o] + segs[o + 2]) * 0.5, mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-        if (Math.hypot(mx - x, mz - z) >= r) continue;
-        for (let k = 0; k < 6; k++) keep.push(segs[o + k]);
-        keepTops.push(tops[i]);
-      }
-      snap.set(index, { segs: keep, tops: keepTops });
+  sinkCrater(site) {
+    if (!site.craterRadius || !site.depth) return 0;
+    const had = site.dugShape;
+    if (had && (had.craterRadius !== site.craterRadius || had.depth !== site.depth)) { this.world.removeCrater(had); site.dugShape = null; }
+    const shape = site.dugShape || { x: site.x, z: site.z, craterRadius: site.craterRadius, depth: site.depth, level: 0 };
+    const want = clampTo(site.shown, 0, 1);
+    if (site.dugShape && Math.abs(want - shape.level) < 0.002) return 0;
+    shape.level = want;
+    site.dugShape = shape; site.dugLevel = want;
+    return this.world.setCrater(shape);
+  }
+
+  // --- a district goes, a district comes back ---------------------------------
+
+  /** Lets go of what was worked out for some tiles, but not of what has happened. */
+  drop(indices) {
+    const gone = new Set(indices), L = this.lattice, cut = this.cutter;
+    if (this.laying) { this.heaps.dirty.add(this.laying.tile); this.laying = null; }
+    const mine = (c) => gone.has(cut.tileOf(c));
+    for (const t of gone) { cut.touched.delete(t); this.dirty.delete(t); if (this.card && this.laid.has(t)) this.card.lay(t, 0, 0, null); this.laid.delete(t); }
+    for (const [t, set] of cut.touched) { for (const c of set) if (mine(c)) set.delete(c); if (!set.size) cut.touched.delete(t); }
+    for (const c of [...this.doomed.keys()]) if (mine(c)) this.doomed.delete(c);
+    for (const [id, q] of this.creaks) if (mine(q.c)) this.creaks.delete(id);
+    for (const c of [...this.seeds]) if (mine(c)) this.seeds.delete(c);
+    for (const e of [...this.events]) {
+      if (!e.cells.some(([c]) => mine(c))) continue;
+      // It was on its way: when the district comes back it has come down.
+      for (const [c, k] of e.cells) L.take(c, k);
+      for (const b of e.bodies) this.falling._let(b);
+      this.events.splice(this.events.indexOf(e), 1);
     }
-    this.snapshot = { x, z, r, tiles: snap };
+    L.drop(indices);
+    for (const t of gone) { const rec = this.world.tiles[t]; if (rec) { rec.mesh = null; rec.ground = null; } }
   }
 
   /**
-   * Every wall under the circle of the last snapshot put back as it was
-   * then, holes and all, for the memorial when you leave its field. The
-   * walls outside the circle keep whatever has happened to them.
-   *
-   * @returns {number} how many walls had changed
+   * Puts what has happened in some tiles back into them, after their district
+   * has been fetched again.
+   * @returns {number} how many tiles have something in them
+   */
+  restore(indices) {
+    const back = new Set(indices), L = this.lattice, cut = this.cutter, w = this.world, per = w.tileSize / CELL, keys = new Map();
+    for (const key of [...L.lost.keys(), ...cut.holes.keys()]) {
+      const cx = key % L.wide, cz = (key / L.wide) | 0, t = Math.floor(cz / per) * w.nx + Math.floor(cx / per);
+      if (!back.has(t)) continue;
+      let list = keys.get(t);
+      if (!list) { list = []; keys.set(t, list); }
+      list.push(key);
+    }
+    const some = new Set(keys.keys());
+    for (const [t, list] of keys) {
+      const [ox, oz] = w.tileOrigin(t);
+      L.prepare(ox + 1, oz + 1, ox + w.tileSize - 1, oz + w.tileSize - 1);
+      for (const key of list) { const c = L.cols.get(key); if (c && c.ys) cut.mark(c, this.dirty); }
+    }
+    for (const t of back) {
+      if (cut.crushed.has(t) || cut.moved.has(t)) { this.dirty.add(t); some.add(t); }
+      if (this.heaps.tiles.has(t)) { this.heaps.dirty.add(t); some.add(t); }
+      if (this.falling.rests.has(t)) { this.falling.dirty.add(t); some.add(t); }
+    }
+    return some.size;
+  }
+
+  // --- the memorial ---------------------------------------------------------
+
+  /** Nothing has to be written down: what has happened is a list already. */
+  snapshotIn(x, z, r) { this.snapshot = { x, z, r }; }
+
+  /**
+   * Everything under the circle as it was built.
+   * @returns {number} how many things had changed
    */
   restoreIn() {
     const snap = this.snapshot;
     if (!snap) return 0;
-    let changed = 0;
-    for (const [index, kept] of snap.tiles) {
-      const segs = this.splitTile(index);
-      const tops = this.original.get(index);
-      const out = [];
-      const outTops = [];
-      let inside = 0;
-      for (let i = 0; i < segs.length / 6; i++) {
-        const o = i * 6;
-        const mx = (segs[o] + segs[o + 2]) * 0.5, mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-        if (Math.hypot(mx - snap.x, mz - snap.z) < snap.r) {
-          inside++;
-          continue;
-        }
-        for (let k = 0; k < 6; k++) out.push(segs[o + k]);
-        outTops.push(tops[i]);
-      }
-      // Whether anything under the circle is different from what was kept.
-      let same = inside === kept.tops.length;
-      if (same) {
-        let j = 0;
-        for (let i = 0; i < segs.length / 6 && same; i++) {
-          const o = i * 6;
-          const mx = (segs[o] + segs[o + 2]) * 0.5, mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-          if (Math.hypot(mx - snap.x, mz - snap.z) >= snap.r) continue;
-          for (let k = 0; k < 6; k++) if (segs[o + k] !== kept.segs[j * 6 + k]) { same = false; break; }
-          j++;
-        }
-      }
-      if (same) continue;
-      changed++;
-      for (const v of kept.segs) out.push(v);
-      for (const t of kept.tops) outTops.push(t);
-      this.world.collisionCache.set(index, new Float32Array(out));
-      this.original.set(index, new Float32Array(outTops));
-    }
     this.snapshot = null;
-    return changed;
+    const { x, z, r } = snap, L = this.lattice, cut = this.cutter, w = this.world;
+    let n = 0;
+    for (const t of L.tilesIn(x - r, z - r, x + r, z + r)) {
+      const T = L.tiles.get(t), moved = cut.moved.get(t);
+      if (T && moved) {
+        for (const [id] of [...moved]) {
+          const th = T.things[id];
+          if (!th || Math.hypot(th.x - x, th.z - z) >= r) continue;
+          moved.delete(id); th.hp = 0; n++;
+          this.dirty.add(t);
+        }
+        if (!moved.size) cut.moved.delete(t);
+      }
+      const crushed = cut.crushed.get(t);
+      if (crushed) {
+        const keep = crushed.filter((q) => Math.hypot(q.x - x, q.z - z) >= r);
+        if (keep.length < crushed.length) { n++; this.dirty.add(t); if (keep.length) cut.crushed.set(t, keep); else cut.crushed.delete(t); }
+      }
+      // Its ground from the file again, with the holes that were dug outside.
+      const rec = w.tiles[t];
+      if (rec && rec.ground) {
+        rec.ground = null;
+        const holes = new Set(w.craters.get(t) || []);
+        for (const c of holes) if (!c.spared && Math.hypot(c.x - x, c.z - z) >= r + c.craterRadius * DEMO.rimOut) { fineGround(w, L, c.x, c.z, c.craterRadius * DEMO.rimOut + 5, edgeFor(c)); dig(w, L, c); }
+        this.dirty.add(t);
+        n++;
+      }
+    }
+    const within = (c) => c && c.ys && Math.hypot(L.xOf(c.cx) + CELL / 2 - x, L.zOf(c.cz) + CELL / 2 - z) < r;
+    for (const key of [...new Set([...L.lost.keys(), ...cut.holes.keys()])]) {
+      const c = L.cols.get(key);
+      if (!within(c)) continue;
+      cut.holes.delete(key);
+      cut.mark(c, this.dirty);
+      L.give(c);
+      n++;
+    }
+    if (this.heaps.sweep(x, z, r)) n++;
+    this.falling.sweep((q) => Math.hypot(q.x - x, q.z - z) < r);
+    this._compose();
+    return n;
   }
 
-  /** Everything that is still standing, baked where it stands. */
+  // --- for whoever asks -----------------------------------------------------
+
+  /** Finishes everything that is on its way, at once: before a district is let go. */
   bakeAll() {
-    for (const site of [...this.sites]) this.bake(site);
-  }
-
-  /**
-   * Makes the collision agree with what came down: the walls inside the site
-   * are cut back to the level it has reached, and the crater is dug.
-   */
-  release(site) {
-    this.lowerWalls(site);
-    this.sinkCrater(site);
-  }
-
-  /**
-   * Every wall inside the site is cut back to the share of its own height
-   * that is left, measured from what it was before any of this started. A
-   * stage that takes a quarter off leaves three quarters of a wall.
-   *
-   * @returns {number} how many segments moved
-   */
-  lowerWalls(site) {
-    if (site.walls === false) return 0;
-    const w = this.world;
-    const r = site.radius;
-    let touched = 0;
-    const tiles = new Set();
-    w.forEachSegmentTile(site.x - r, site.z - r, site.x + r, site.z + r,
-      (segs, count, index) => { tiles.add(index); });
-    for (const index of tiles) {
-      const segs = this.splitTile(index);
-      const tops = this.original.get(index);
-      const count = segs.length / 6;
-      for (let i = 0; i < count; i++) {
-        const o = i * 6;
-        const mx = (segs[o] + segs[o + 2]) * 0.5;
-        const mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-        const k = bite(mx, mz, site);
-        if (k <= 0) continue;
-        if (this.isShielded(mx, 0, mz)) continue;
-        // A site the memorial has already been put back from does not reach
-        // into it again.
-        if (site.spared && this.inField(mx, mz)) continue;
-        const base = segs[o + 4];
-        // The same cut the shader makes, out of the same original height,
-        // and the heap the rubble leaves on top of it.
-        const full = Math.max(0, tops[i] - base);
-        // Column by column, the way the shader breaks it: a column that goes
-        // leaves its heap and its stack of floors, one that stays loses its
-        // broken top.
-        const h = columnHash(mx, mz);
-        const share = columnShare(k, h);
-        const local = Math.min(1, site.level * Math.max(share, k * 0.45 * (0.6 + 0.8 * h)));
-        const left = full * (1 - local);
-        const cut = left + (local > 0 ? site.rubble * k + Math.min((full - left) * 0.08, 1.0) : 0);
-        const top = base + Math.min(full, cut);
-        if (top < segs[o + 5]) { segs[o + 5] = top; touched++; }
+    for (const site of [...this.sites]) { site.shown = site.level; this.bake(site); }
+    for (let i = 0; i < 400 && this.busy; i++) {
+      for (const s of this.storms) s.t = 1e6;
+      for (const l of this.later) l.t = 0;
+      for (const e of this.events) e.t = -1;
+      this.creaks.clear();
+      for (const b of this.falling.list) {
+        if (b.kind === 'chunk') this.heaps.pour(b.x, b.z, b.volume * LEAVES * (1 - b.part), Math.max(b.hx, b.hz), b.stuff);
+        if (b.group && b.group.lies) b.group.lies(1.5);
+        this.falling._let(b);
       }
+      this.falling.list.length = this.falling.groups.length = 0;
+      this.update(1e-3);
     }
-    return touched;
   }
 
   /**
-   * Opens a hole in whatever walls are at a point, in the collision.
+   * What the house at a point has taken and what it has left: the column of it
+   * there, from the ground to the roof.
    *
-   * The picture already has one: the fragment shader cuts a hole out of the
-   * facade where a shell went in. Until now nothing else knew about it, so
-   * the wall you could see through was a wall you could not shoot through or
-   * walk through. A segment runs between two points and stands between a base
-   * and a top, which is exactly enough to say "wall, then nothing, then wall
-   * again above it": the piece across the hole becomes a sill under it and a
-   * lintel over it, and the piece either side of the hole is left whole.
-   *
-   * @param {number} x @param {number} y @param {number} z the middle of it
-   * @param {number} radius metres
-   * @returns {number} how many segments were cut
-   */
-  punch(x, y, z, radius) {
-    if (!this.enabled || !this.buildings) return 0;
-    if (this.isShielded(x, y, z)) return 0;
-    const w = this.world;
-    const tiles = new Set();
-    w.forEachSegmentTile(x - radius, z - radius, x + radius, z + radius,
-      (segs, count, index) => { tiles.add(index); });
-    let cut = 0;
-    for (const index of tiles) {
-      const segs = this.splitTile(index);
-      const tops = this.original.get(index);
-      const count = segs.length / 6;
-      const out = [];
-      const newTops = [];
-      let here = 0;
-      for (let i = 0; i < count; i++) {
-        const o = i * 6;
-        const x1 = segs[o], z1 = segs[o + 1], x2 = segs[o + 2], z2 = segs[o + 3];
-        const base = segs[o + 4], top = segs[o + 5];
-        const keep = () => {
-          out.push(x1, z1, x2, z2, base, top);
-          newTops.push(tops[i]);
-        };
-        if (top <= base || y + radius <= base || y - radius >= top) { keep(); continue; }
-        const ex = x2 - x1, ez = z2 - z1;
-        const len = Math.hypot(ex, ez);
-        if (len < 0.01) { keep(); continue; }
-        // Where the hole sits along the wall, and how far it reaches.
-        let t = ((x - x1) * ex + (z - z1) * ez) / (len * len);
-        t = Math.max(0, Math.min(1, t));
-        const px = x1 + ex * t, pz = z1 + ez * t;
-        const d = Math.hypot(px - x, pz - z);
-        if (d >= radius) { keep(); continue; }
-        // A sphere cut through a flat wall is a circle: this is its radius.
-        const half = Math.sqrt(radius * radius - d * d);
-        const a0 = Math.max(0, (t * len - half) / len);
-        const a1 = Math.min(1, (t * len + half) / len);
-        if (a1 - a0 <= 0.001) { keep(); continue; }
-        const at = (k) => [x1 + ex * k, z1 + ez * k];
-        if (a0 > 0.001) {
-          const [bx, bz] = at(a0);
-          out.push(x1, z1, bx, bz, base, top);
-          newTops.push(tops[i]);
-        }
-        const [hx0, hz0] = at(a0);
-        const [hx1, hz1] = at(a1);
-        const sill = Math.max(base, y - half);
-        const lintel = Math.min(top, y + half);
-        if (sill > base + 0.05) {
-          out.push(hx0, hz0, hx1, hz1, base, sill);
-          newTops.push(Math.min(tops[i], sill));
-        }
-        if (lintel < top - 0.05) {
-          out.push(hx0, hz0, hx1, hz1, lintel, top);
-          newTops.push(tops[i]);
-        }
-        if (a1 < 0.999) {
-          const [cx2, cz2] = at(a1);
-          out.push(cx2, cz2, x2, z2, base, top);
-          newTops.push(tops[i]);
-        }
-        here++;
-      }
-      cut += here;
-      if (!here) continue;
-      w.collisionCache.set(index, new Float32Array(out));
-      this.original.set(index, new Float32Array(newTops));
-    }
-    return cut;
-  }
-
-  /**
-   * Cuts a tile's long walls into pieces, once, and remembers what every
-   * piece was before anything happened to it. Replacing the cached array is
-   * enough: every collision query in the game reads it from there.
-   *
-   * @returns {Float32Array} the tile's segments, split
-   */
-  splitTile(index) {
-    const have = this.original.get(index);
-    const segs = this.world.segments(index);
-    if (have) return segs;
-
-    const out = [];
-    const tops = [];
-    const count = segs.length / 6;
-    for (let i = 0; i < count; i++) {
-      const o = i * 6;
-      const x1 = segs[o], z1 = segs[o + 1], x2 = segs[o + 2], z2 = segs[o + 3];
-      const len = Math.hypot(x2 - x1, z2 - z1);
-      const pieces = len > DEMO.splitAt
-        ? Math.min(DEMO.maxPieces, Math.ceil(len / DEMO.splitTo)) : 1;
-      for (let p = 0; p < pieces; p++) {
-        const a = p / pieces, b = (p + 1) / pieces;
-        out.push(x1 + (x2 - x1) * a, z1 + (z2 - z1) * a,
-          x1 + (x2 - x1) * b, z1 + (z2 - z1) * b,
-          segs[o + 4], segs[o + 5]);
-        tops.push(segs[o + 5]);
-      }
-    }
-    const split = new Float32Array(out);
-    this.world.collisionCache.set(index, split);
-    this.original.set(index, new Float32Array(tops));
-    return split;
-  }
-
-  /**
-   * Brings the collision field up to date with how deep the hole is drawn.
-   *
-   * The work is done in differences rather than by rewriting the ground from
-   * a copy of how it started, because two craters can overlap and the second
-   * one must not undo the first. A profile scales linearly with its level, so
-   * the difference between two levels is itself a profile.
-   *
-   * @returns {number} how many points of the field moved
-   */
-  sinkCrater(site) {
-    if (!site.craterRadius || !site.depth) return 0;
-    const shape = site.dugShape;
-    if (shape && (shape.craterRadius !== site.craterRadius || shape.depth !== site.depth)) {
-      // The hole grew. The old one comes out at the profile it went in with
-      // before the new one goes in, so the field never keeps a shape that is
-      // not the shape of the crater.
-      if (site.dugLevel) this.applyCrater(shape, -site.dugLevel);
-      site.dugShape = null;
-      site.dugLevel = 0;
-    }
-    const want = Math.max(0, Math.min(1, site.shown));
-    const delta = want - site.dugLevel;
-    if (Math.abs(delta) < 0.002) return 0;
-    const use = site.dugShape || {
-      x: site.x, z: site.z, craterRadius: site.craterRadius, depth: site.depth,
-    };
-    const moved = this.applyCrater(use, delta);
-    site.dugShape = use;
-    site.dugLevel = want;
-    return moved;
-  }
-
-  /**
-   * Adds a share of a crater profile to the collision height field, with the
-   * same shape the vertex shader uses on the drawn ground, lip and all.
-   * Editing the cached field is enough: every query in the game goes through
-   * it.
-   *
-   * @param {{x,z,craterRadius,depth}} shape the hole
-   * @param {number} level how much of it to add, which may be negative
-   */
-  applyCrater(shape, level) {
-    // The bowl goes into the world as a shape, and the ground height is the
-    // field plus every shape over it. It used to be written into the field
-    // itself, which is one sample every 3.1 m in the middle of town and one
-    // every 25 m out past the ring: a hole a few metres across fell between
-    // the samples, so every crater had to be kept shallow enough that the
-    // field's guess at it was not far off, and out of town that was a
-    // centimetre. Now the collision is the bowl, at any size.
-    shape.level = Math.max(0, Math.min(1, (shape.level || 0) + level));
-    return this.world.setCrater(shape);
-  }
-
-  /**
-   * What a frontage has taken and what it has left, at a point on the map.
-   * The damage is kept on a grid of cells about one Berlin block frontage
-   * across, which is the unit that comes down, so this is the honest answer
-   * to "how much more will that wall take": the cell the point is in.
-   *
-   * @returns {{taken:number,each:number,whole:number,stage:number,stages:number,left:number}}
+   * @returns {{taken, each, whole, stage, stages, left, house}} stage is how
+   *   many of its storeys have gone, out of how many
    */
   damageAt(x, z) {
-    const c = DEMO.cell;
-    const key = this._key(Math.floor(x / c), Math.floor(z / c));
-    const taken = this.damage.get(key) || 0;
-    const whole = DEMO.stageDamage * DEMO.stages;
-    const stage = Math.min(DEMO.stages, Math.floor(taken / DEMO.stageDamage));
-    return {
-      taken: Math.round(taken),
-      each: DEMO.stageDamage,
-      whole,
-      stage,
-      stages: DEMO.stages,
-      left: Math.max(0, Math.round(whole - taken)),
-    };
+    const L = this.lattice;
+    L.prepare(x - 1, z - 1, x + 1, z + 1);
+    let c = null;
+    // A wall can stand on the very line, so ask on both sides of it.
+    for (const [dx, dz] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]]) { const q = L.columnAt(x + dx, z + dz); if (q && q.ys && (!c || q.n > c.n)) c = q; }
+    if (!c) return { taken: 0, each: 0, whole: 0, stage: 0, stages: 0, left: 0, house: null };
+    let whole = 0, left = 0, stage = 0, stages = 0;
+    for (let k = 0; k < c.n; k++) {
+      if (!(c.st[k] & SOLID)) continue;
+      stages++;
+      const all = L.strength(c, k);
+      whole += all;
+      if (c.st[k] & GONE) stage++; else left += c.hp[k] < 0 ? all : Math.max(0, c.hp[k]);
+    }
+    return { taken: Math.round(this.damage.get(c.key) || 0), each: Math.round(whole / Math.max(1, stages)), whole: Math.round(whole), stage, stages, left: Math.round(left), house: c.house.kind };
   }
 
-  /** What the renderer needs: the live sites, newest last. */
-  get count() { return this.sites.length; }
+  /** Makes the rooms round a place known before anybody needs them, a tile at a time. */
+  warm(x, z, far = 60) {
+    const L = this.lattice, w = this.world;
+    let best = -1, near = Infinity;
+    for (const t of L.tilesIn(x - far, z - far, x + far, z + far)) {
+      if (L.built.has(t) || !w.tiles[t]) continue;
+      const [ox, oz] = w.tileOrigin(t), d = Math.hypot(ox + w.tileSize / 2 - x, oz + w.tileSize / 2 - z);
+      if (d < near) { near = d; best = t; }
+    }
+    if (best < 0) return false;
+    const [ox, oz] = w.tileOrigin(best);
+    L.prepare(ox + 1, oz + 1, ox + w.tileSize - 1, oz + w.tileSize - 1);
+    return true;
+  }
+}
+
+/**
+ * Knocks a corner off a house and puts it back, all at once and where nobody
+ * is looking yet. Code that has never run is several times slower than code
+ * that has, and the first rocket of a game is a bad moment to find that out.
+ *
+ * @returns {number} how many rooms were taken for it
+ */
+export function rehearse(world, x, z) {
+  const was = { heaps: world.heaps, lying: world.lying, reach: world.tileSize * 0.6 };
+  const d = new Demolition(world), L = d.lattice;
+  d.attach({ add: () => ({ id: 0 }), place() {}, drop() {}, lay() {}, clear() {} });
+  let n = 0;
+  if (d.warm(x, z, was.reach) || d.warm(x, z, was.reach)) {
+    const front = [...L.cols.values()].filter((c) => c.ys && c.n > 2 && (c.st[0] & SKIN));
+    for (let i = 0; i < 6 && front.length; i++) {
+      const c = front[Math.floor((i * front.length) / 6)];
+      d._strike({ x: L.xOf(c.cx) + CELL / 2, y: c.ground + 1.5, z: L.zOf(c.cz) + CELL / 2, radius: 9, damage: 500, punch: 1.2 });
+    }
+    for (let i = 0; i < 40 && d.busy; i++) d.update(1 / 20);
+    n = d.cutter.stats.tiles;
+    d.reset();
+  }
+  world.heaps = was.heaps; world.lying = was.lying;
+  return n;
+}
+
+/** What it takes to knock over, or to bits. */
+const THING = { post: 55, stele: 210, small: 38 };
+
+/** What a thing that stands by itself is; nothing for a parked car, which has a life of its own. */
+function sortOf(th) {
+  const high = th.y1 - th.y0, a = Math.min(th.wx, th.wz), b = Math.max(th.wx, th.wz);
+  if (th.mat === MAT.STELE) return 'stele';
+  if (high > 1.15 && high < 1.9 && a > 1.4 && b > 2.2) return null;
+  if (high > 2.4 && high > b * 1.5) return 'post';
+  return high < 3 ? 'small' : null;
 }

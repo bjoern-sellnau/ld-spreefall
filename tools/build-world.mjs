@@ -2707,7 +2707,7 @@ function buildLandmarkCards(attractions, landmarkIndex) {
 // ---------------------------------------------------------------------------
 // Tiling and binary packing
 
-function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid = COLLISION_GRID) {
+export function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid = COLLISION_GRID) {
   const tileCountX = Math.ceil(world.width / TILE_SIZE);
   const tileCountZ = Math.ceil(world.depth / TILE_SIZE);
   const tileOf = (x, z) => {

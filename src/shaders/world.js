@@ -3,77 +3,34 @@ import { GBUFFER_OUT } from './gbuffer.js';
 import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG } from '../shared/constants.js';
 import { SURFACE_LAYER as SL, SURFACE_SCALE as SS } from '../engine/surfaces.js';
 import { ROOMS } from './rooms.js';
+import { INSIDE } from './inside.js';
 import { LAWN_GREEN } from './green.js';
 
-// What a blast does to the shape of the city, shared by the colour pass and
-// the shadow pass so a flattened building does not go on casting a standing
-// shadow.
+// What a blast does to the ground, shared by the colour pass, the shadow pass
+// and the map of the lawn.
 //
-// A site is a circle on the ground with a progress from zero to one. Inside
-// it, anything that is not ground is pulled down towards the ground and
-// pushed outward, which is a building folding in on itself; the ground itself
-// is pulled into a bowl, which is a crater. The profile is deliberately
-// simple and is mirrored exactly in src/game/demolition.js, because the
-// collision has to agree with what you can see: if the two drift, you fall
-// through a street that looks solid or walk on air over a crater.
+// A site is a circle on the ground with a progress from zero to one, and the
+// ground in it is pulled into a bowl. The profile is mirrored exactly in
+// src/shared/crater.js, because the collision has to agree with what you can
+// see: if the two drift, you fall through a street that looks solid or walk on
+// air over a crater. What a blast does to a house is not done here at all any
+// more: a house loses cells, and its tile is put together again without them
+// (src/game/lattice.js and cut.js).
 export const MAX_COLLAPSE = 16;
 
 export const COLLAPSE = `
-uniform vec4 uCollapse[${16}];      // xyz centre at ground level, w collapse radius
-uniform vec4 uCollapseInfo[${16}];  // x level, y crater depth, z crater radius, w heap (negative: crater only)
+uniform vec4 uCollapse[${16}];      // xyz centre at ground level, w how far it reaches
+uniform vec4 uCollapseInfo[${16}];  // x level, y crater depth, z crater radius
 uniform int uCollapseCount;
 uniform vec4 uShield;    // xy the middle of the memorial's force field, z its radius, w 1 while open
 // The sites the memorial has been put back from since they opened, a bit
 // each: under an open field they are left out.
 uniform int uSpared;
 
-// How far the fall runs ahead of itself at the middle of a site. A whole
-// district does not come down in one piece: the centre goes first and the
-// edge follows a beat later.
-const float COLLAPSE_WAVE = 0.7;
-// The furthest a falling vertex is thrown sideways, in metres of fall. See
-// SCATTER_FALL in src/game/bake.js, which this has to match.
-const float SCATTER_FALL = 10.0;
 // The ejecta ring around a crater, as a share of its depth, and how far out
 // it reaches as a multiple of its radius.
 const float CRATER_RIM = 0.18;
 const float CRATER_RIM_OUT = 1.75;
-
-// A cheap deterministic value in 0..1 from a position, so two vertices in the
-// same place agree and a wall does not tear as it comes down.
-float collapseHash(vec3 p) {
-  return fract(sin(dot(floor(p * 2.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-}
-
-// Which four metre column of a frontage a point stands in, as a number from
-// nought to one. Whole numbers on purpose, small enough to be exact in a
-// float, so the JavaScript in src/game/bake.js gets the same answer.
-float columnHash(vec2 xz) {
-  vec2 c = floor(xz / 4.0);
-  return fract(mod(c.x * 73.0 + c.y * 151.0, 257.0) * 0.618034 + 0.1);
-}
-
-// Whether a column comes down or stays up, as a sharp step with a ragged edge.
-// It was the distance from the middle of the site, smoothly, and a frontage
-// cut back by a smooth share of its height became a ramp: the roof slid down
-// into a slope, the windows smeared along it, and a block of flats looked
-// like a tent. A building does not fail by degrees across its width. A
-// column of it goes or it does not.
-float columnShare(float bite, float h) {
-  return smoothstep(0.3, 0.55, bite * (0.6 + 0.8 * h));
-}
-
-// How far into a site a point is: one at the middle, zero at the rim.
-float collapseBite(vec3 p, vec4 site) {
-  float d = length(p.xz - site.xz);
-  return 1.0 - smoothstep(site.w * 0.30, site.w, d);
-}
-
-// The level this particular point has reached. The middle of a site is ahead
-// of the edge, so a big collapse rolls outward instead of dropping flat.
-float collapseLocal(float level, float bite) {
-  return clamp(level * (1.0 + COLLAPSE_WAVE) - COLLAPSE_WAVE * (1.0 - bite), 0.0, 1.0) * bite;
-}
 
 /**
  * What the ground does: a bowl inside the crater radius and a raised ring of
@@ -98,110 +55,51 @@ float craterAt(vec2 p, vec4 site, float depth, float craterRadius, float level) 
 }
 
 /**
- * Moves one vertex. Returns how far gone it is, 0 to 1, which the colour pass
- * uses to turn a facade into rubble. A vertex below the line the building has
- * been cut back to does not move and does not get marked, so a block that has
- * lost its top two storeys is still a block for the two below them.
- *
- * @param height the building's own height, from the vertex attribute
+ * What all the holes that are being dug have done to a point of the ground so
+ * far: how far it has moved, and how much it has been turned over, which is
+ * craterBurn() in src/game/ground.js.
  */
-float applyCollapse(inout vec3 p, inout vec3 n, bool isGround, float height) {
-  float worst = 0.0;
+vec2 craterDoes(vec2 p) {
   // Under the force field nothing moves while it holds, whatever went off
   // outside it. Open, with you inside, only what has happened since.
-  bool inField = uShield.z > 0.0 && length(p.xz - uShield.xy) < uShield.z;
-  if (inField && uShield.w < 0.5) return 0.0;
-  // Every site is read from where the vertex was built, and a wall takes the
-  // one site that brings it furthest down rather than every site in turn.
-  // Taking them in turn moved each corner from where the last site had left
-  // it: a dozen shells into one frontage threw its top a few metres a shell
-  // and left its foot where it was, and the frontage came down as spikes
-  // twenty metres long. A column falls once.
-  vec3 p0 = p;
-  vec2 cell = (floor(p0.xz / 4.0) + 0.5) * 4.0;
-  vec3 move = vec3(0.0);
-  float most = 0.0;
+  bool inField = uShield.z > 0.0 && length(p - uShield.xy) < uShield.z;
+  if (inField && uShield.w < 0.5) return vec2(0.0);
+  vec2 does = vec2(0.0);
   for (int i = 0; i < ${16}; i++) {
     if (i >= uCollapseCount) break;
     if (inField && ((uSpared >> i) & 1) != 0) continue;
-    vec4 site = uCollapse[i];
-    if (site.w <= 0.0) continue;
-    if (uCollapseInfo[i].x <= 0.0) continue;
-
-    if (isGround) {
-      if (collapseBite(p0, site) <= 0.0) continue;
-      p.y += craterAt(p0.xz, site, uCollapseInfo[i].y, uCollapseInfo[i].z,
-                      min(1.0, uCollapseInfo[i].x));
-      continue;
-    }
-    // A wall is read by the four metre column it stands in, not corner by
-    // corner. Every corner of a piece used to take its own bite, its own
-    // heap and its own throw, and the corners of one piece landed metres
-    // apart. The pieces are cut on these lines (src/game/remesh.js), so
-    // every corner of one now moves with the rest of it.
-    float bite = collapseBite(vec3(cell.x, p0.y, cell.y), site);
-    if (bite <= 0.0) continue;
-    // A column that goes comes all the way down; one that stays loses its
-    // broken top, more of it near the middle.
-    float colH = columnHash(cell);
-    float share = columnShare(bite, colH);
-    float level = collapseLocal(uCollapseInfo[i].x, max(share, bite * 0.45 * (0.6 + 0.8 * colH)));
-    if (level <= 0.0) continue;
-
-    // A negative heap means this site digs its crater and leaves every wall
-    // in it standing: the buildings switch in the cheat menu was off when it
-    // opened. The sign carries it because both uniform vectors are full and
-    // a heap of rubble is never less than nothing.
-    if (uCollapseInfo[i].w < 0.0) continue;
-
-    // Where this building has been cut back to. At a quarter gone it is the
-    // top quarter that is missing; at one it is the whole thing.
-    float above = p0.y - site.y;
-    if (above <= 0.001) continue;
-    float full = max(height, above);
-    float cut = full * (1.0 - level);
-    // A roof has no wall under it but at the edge: inside, the column it
-    // stands in is air from the roof to the street. A column that has
-    // started to go takes its roof all the way down to the heap, or the
-    // inside of a ruin is a stack of roofs hanging at each column's height.
-    if (n.y > 0.5 && above > full * 0.75) cut = 0.0;
-    if (above <= cut) continue;
-
-    float jitter = collapseHash(vec3(cell.x, 0.0, cell.y));
-    float heap = uCollapseInfo[i].w * (0.3 + jitter * 0.8) * bite;
-    // Each storey lands on the one under it as a thin slab, so what came
-    // down is a stack of floors and not one long sheet. Up to a metre of
-    // stack: past that a tower is rubble like anything else, and a heap you
-    // cannot climb over is a wall.
-    float landed = min(above, cut + heap + min((above - cut) * 0.08, 1.0));
-    float fell = above - landed;
-    worst = max(worst, clamp(fell / max(1.0, above), 0.0, 1.0));
-    if (fell <= most) continue;
-    most = fell;
-    // What fell spreads out as it lands, by how far it fell rather than by
-    // how tall the building was, so a top storey coming off scatters and a
-    // whole block folding in piles up. Up to a point: past SCATTER_FALL it
-    // is rubble, and a landmark forty metres up is not thrown four times as
-    // far as a house, it is pulled apart into sheets.
-    float spread = min(fell, SCATTER_FALL);
-    vec2 away = cell - site.xz;
-    float l = max(0.001, length(away));
-    vec2 throwXZ = (away / l) * spread * (0.09 + jitter * 0.13);
-    throwXZ.x += (jitter - 0.5) * spread * 0.30;
-    throwXZ.y += (collapseHash(vec3(cell.y, 1.0, cell.x)) - 0.5) * spread * 0.30;
-    move = vec3(throwXZ.x, -fell, throwXZ.y);
+    if (uCollapse[i].w <= 0.0 || uCollapseInfo[i].x <= 0.0) continue;
+    float level = min(1.0, uCollapseInfo[i].x), wide = max(uCollapseInfo[i].z, 0.01);
+    does.x += craterAt(p, uCollapse[i], uCollapseInfo[i].y, uCollapseInfo[i].z, level);
+    does.y = max(does.y, (1.0 - smoothstep(0.45, 1.6, length(p - uCollapse[i].xz) / wide)) * level);
   }
-  p += move;
-  // Rubble has no walls left in it: the normals go flat as the fall completes,
-  // or a collapsed facade lights like a facade lying down.
-  // An underside turned towards up passes through nothing on the way, and
-  // normalising nothing is not a number: that drew the crumpled top of a
-  // building caving in as a black seam down its corner.
-  if (worst > 0.0 && !isGround) {
-    vec3 m = mix(n, vec3(0.0, 1.0, 0.0), worst * 0.8);
-    n = dot(m, m) > 1e-6 ? normalize(m) : vec3(0.0, 1.0, 0.0);
-  }
-  return worst;
+  return does;
+}
+float craterShift(vec2 p) { return craterDoes(p).x; }
+`;
+
+// What is on its way down: src/game/falling.js. A piece of a house keeps the
+// corners it was cut with, counted from its own middle, and how it is turned
+// and where it is comes out of a small texture, two texels a piece. It is the
+// same shader as for the house, so a wall that falls is the wall that stood.
+//
+// The slot is one nobody else has: the men and machines set the plain value of
+// theirs, and a value of the wrong sort in this one is a tile not drawn.
+export const BODY_SLOT = 15;
+export const PIECES = `
+layout(location = ${BODY_SLOT}) in uint aBody;
+uniform int uPieces;                  // 1 while what is falling is drawn
+uniform highp sampler2D uBodies;      // how it is turned, then where it is and how bent
+vec3 turnBy(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void placePiece(inout vec3 p, inout vec3 n) {
+  ivec2 at = ivec2(int(aBody & 63u) * 2, int(aBody >> 6u));
+  vec4 turned = texelFetch(uBodies, at, 0), to = texelFetch(uBodies, at + ivec2(1, 0), 0);
+  // What has hit something is not square any more: bent() in game/falling.js
+  // says the same. Nought is a piece that is not there yet.
+  float own = float(aBody);
+  if (to.w > 1.0) p += (to.w - 1.0) * sin(vec3(p.y * 1.7 + p.z * 1.1, p.x * 1.3 + p.z * 1.9, p.x * 1.5 + p.y * 1.2) + own * vec3(0.7, 1.3, 2.1));
+  p = turnBy(turned, p) * min(to.w, 1.0) + to.xyz;
+  n = turnBy(turned, n);
 }
 `;
 
@@ -216,7 +114,9 @@ layout(location = 3) in uvec4 aPacked;
 layout(location = 4) in uint aHeight;
 
 uniform vec3 uTileOrigin;
+uniform float uInside;    // 1 while the damaged tiles are drawn inside out
 ${COLLAPSE}
+${PIECES}
 
 out vec3 vWorld;
 out vec3 vNormal;
@@ -227,7 +127,6 @@ flat out uint vLevels;
 flat out uint vFlags;
 flat out float vHeight;
 out float vAo;
-out float vFall;
 // How burnt the ground is here, kept in the storeys byte of a ground vertex,
 // which a street has no use for. Written once by the bake when a crater has
 // finished, so the mark stays after the ring of sixteen blast marks has
@@ -236,23 +135,19 @@ out float vFall;
 out float vBurnt;
 
 void main() {
-  vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)} + uTileOrigin;
+  vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)};
   vec3 nrm = normalize(aNormal.xyz);
-  float bHeight = float(aHeight) * ${(1 / HEIGHT_SCALE).toFixed(8)};
+  if (uPieces != 0) placePiece(p, nrm); else p += uTileOrigin;
   // Bit 16 is FACADE_FLAG.GROUND. It used to read bit 1, which is the shop
   // window band at the bottom of a wall, so streets were treated as walls and
   // never moved: the collision had a crater in it and the picture did not.
-  // A wall that a finished site already put on the ground stays where it
-  // was put: the sites still open read it from where it lies, which is not
-  // the column it was cut in, and threw its corners apart a second time.
-  bool baked = (aPacked.w & ${FACADE_FLAG.RUBBLE}u) != 0u
-    && (aPacked.w & ${FACADE_FLAG.GROUND}u) == 0u;
-  vFall = uCollapseCount > 0 && !baked
-    ? applyCollapse(p, nrm, (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u, bHeight)
-    : 0.0;
-  // A ruin that was baked into the buffers is rubble for good, whether or not
-  // the site that made it still has a slot.
-  if ((aPacked.w & ${FACADE_FLAG.RUBBLE}u) != 0u) vFall = max(vFall, 1.0);
+  bool street = (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u;
+  vBurnt = street ? float(aPacked.z) / 255.0 : 0.0;
+  if (uCollapseCount > 0 && street) {
+    vec2 does = craterDoes(p.xz);
+    p.y += does.x;
+    vBurnt = max(vBurnt, does.y);
+  }
   // The fallback plane, pushed down by about what the depth buffer loses at
   // this distance. A twenty four bit buffer resolves roughly the square of
   // the distance over the near plane, so the correction is quadratic too: a
@@ -272,8 +167,19 @@ void main() {
   vSeed = aPacked.y;
   vLevels = aPacked.z;
   vFlags = aPacked.w;
-  vBurnt = (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u ? float(aPacked.z) / 255.0 : 0.0;
-  vHeight = bHeight;
+  vHeight = float(aHeight) * ${(1 / HEIGHT_SCALE).toFixed(8)};
+  // The rooms of a torn house are cut to the very plane of the front they lie
+  // behind, and a corner is only kept to a sixty fourth of a metre, so all
+  // along a storey a hair of floor stuck out through the wall. They are drawn
+  // a hand's breadth further off than they are, straight away from the eye:
+  // that way nothing moves in the picture and the front covers them.
+  if (aPacked.x >= ${MAT.INSIDE}u && (aPacked.w & ${FACADE_FLAG.WRECK}u) == 0u) {
+    uint part = aPacked.x == ${MAT.INSIDE}u ? aPacked.w & 7u : 2u;
+    vec3 away = p - uCamPos.xyz;
+    p += away * (part == 5u ? 0.0 : part == 4u ? 0.03 : 0.08) / max(length(away), 0.4);
+    // They have two sides already and need no lining.
+    if (uInside > 0.5) p = uCamPos.xyz;
+  }
   gl_Position = uViewProj * vec4(p, 1.0);
 }
 `;
@@ -296,7 +202,6 @@ flat in uint vLevels;
 flat in uint vFlags;
 flat in float vHeight;
 in float vAo;
-in float vFall;
 in float vBurnt;
 
 // Distance to the eye, per fragment. It used to be a varying, which is wrong the
@@ -323,6 +228,7 @@ uniform int uDebugMode;   // 0 off, 1 material, 2 normals, 3 uv, 4 world positio
 // 1 while the damaged tiles are drawn inside out, to fill the holes a blast
 // leaves in one sided geometry. See Renderer.renderScene.
 uniform float uInside;
+uniform highp int uPieces;      // 1 while what is falling is drawn
 // The surface maps, built when the page loaded: one layer a material, with a
 // slope in the first two channels, a multiplier on the albedo in the third
 // and how buried the point is in its own relief in the fourth.
@@ -340,6 +246,15 @@ const uint FLAG_LANDMARK = 2u;
 const uint FLAG_ROOF_SLOPE = 4u;
 const uint FLAG_NO_WINDOWS = 8u;
 const uint FLAG_IS_GROUND = ${FACADE_FLAG.GROUND}u;
+const uint FLAG_RUBBLE = ${FACADE_FLAG.RUBBLE}u;
+const uint FLAG_WRECK = ${FACADE_FLAG.WRECK}u;
+
+// What is behind the windows of the wall at hand. 0: glass, and a room. 1:
+// nothing, because it is seen from behind or has come off its house. 2: the
+// street, because this is the wall as the room behind it has it.
+int bare = 0;
+// How much of the glass here a blast has had, 0 to 1.
+float shattered = 0.0;
 
 // Procedural detail has no mip chain, so it has to be faded by hand or it turns
 // into moire the moment a pixel covers more than about half a feature. These
@@ -482,6 +397,7 @@ Surface facade(vec3 base, int wallKind) {
   }
   wall *= wg.albedo * (0.88 + 0.12 * wg.ao);
   s.normal = bend(vNormal, wg.slope);
+  if (bare == 2) wall = base;
 
   // How wide and how tall the openings on this building are, as a share of a
   // bay and of a storey. Worked out here rather than where they are used,
@@ -529,6 +445,7 @@ Surface facade(vec3 base, int wallKind) {
     vec3 col = wall * mix(0.66, 1.04, channel);
     float opening = step(0.5 - 0.10, fx) * step(fx, 0.5 + 0.10)
                   * step(1.3, y) * step(y, groundH - 1.0);
+    if (bare > 0 && opening > 0.5) discard;
     col = mix(col, vec3(0.045, 0.052, 0.062), opening);
     s.albedo = col * (0.74 + 0.26 * vAo);
     s.roughness = opening > 0.5 ? 0.2 : wallRough;
@@ -541,6 +458,7 @@ Surface facade(vec3 base, int wallKind) {
     float bay = fract(x / (bandW * 1.5));
     float fascia = smoothstep(groundH - 0.78, groundH - 0.58, y);
     if (y > 1.05 && y < groundH - 0.85 && bay > 0.12 && bay < 0.88) {
+      if (bare > 0) discard;
       float lit = step(0.42, hash12(vec2(colIndex, 3.0) + seedF));
       s.emissive = vec3(1.0, 0.86, 0.62) * 2.2 * lit * uMisc.y;
       s.albedo = vec3(0.055, 0.070, 0.085);
@@ -592,6 +510,7 @@ Surface facade(vec3 base, int wallKind) {
       s.roughness = 0.55;
       return s;
     }
+    if (bare > 0) discard;
     s.albedo = vec3(0.050, 0.064, 0.082) * (0.6 + 0.8 * roll);
     s.roughness = 0.10;
     s.metallic = 0.06;
@@ -774,6 +693,48 @@ Surface gravel() {
   s.albedo = col * (0.72 + 0.28 * g.ao);
   s.roughness = 0.94;
   return s;
+}
+
+// How much of what is here is bare earth, nought to one.
+float fresh = 0.0;
+
+// Where the ground has been dug up. What was laid on it has gone, a slab, a
+// stone or a plate at a time; what is left round the hole has been lifted and
+// lies askew with gaps in between; and what comes to light is what this city
+// was built on, which is sand. Some of it lies about on the street as well.
+void dugUp(inout Surface s, uint m) {
+  vec2 gx = dFdx(vWorld.xz), gy = dFdy(vWorld.xz);
+  if (vBurnt < 0.03) return;
+  float px = sqrt(max(length(gx) * length(gy), 1e-8));
+  float own, seam = 1.0;
+  if (m == ${MAT.PAVEMENT}u) {
+    vec2 p = vWorld.xz / 0.75, f = min(fract(p), 1.0 - fract(p));
+    own = hash12(floor(p) + 7.7);
+    seam = min(f.x, f.y) * 0.75;
+  } else if (m == ${MAT.GRASS}u || m == ${MAT.WOODLAND}u || m == ${MAT.GRAVEL}u) {
+    own = vnoise(vWorld.xz * 1.9) * 0.55 + vnoise(vWorld.xz * 6.3) * 0.45;
+  } else {
+    float to = m == ${MAT.COBBLE}u ? 9.5 : 0.95;
+    vec3 c = cells(vWorld.xz * to);
+    own = c.z;
+    seam = c.y / to * 0.6;
+  }
+  float at = vBurnt + (own - 0.5) * 0.40;
+  fresh = smoothstep(0.60, 0.62 + px * 0.6, at);
+  float loose = smoothstep(0.20, 0.55, at) * (1.0 - fresh);
+  s.normal = normalize(s.normal + vec3(fract(own * 57.0) - 0.5, 0.0, fract(own * 91.0) - 0.5) * 0.55 * loose);
+  fresh = max(fresh, loose * (1.0 - smoothstep(0.012, 0.045 + px, seam)));
+  float lump = vnoise(vWorld.xz * 0.9) * 0.6 + vnoise(vWorld.xz * 3.7) * 0.4;
+  float crumbs = mix(vnoise(vWorld.xz * 11.0) * 0.6 + vnoise(vWorld.xz * 27.0) * 0.4, 0.5, smoothstep(0.012, 0.06, px));
+  fresh = max(fresh, smoothstep(0.80, 1.0, lump * 0.55 + crumbs * 0.5 + vBurnt * 0.55) * smoothstep(0.02, 0.2, vBurnt) * 0.85);
+  if (fresh < 0.003) return;
+  vec4 g = textureGrad(uSurf, vec3(vWorld.xz / ${SS.gravel.toFixed(2)}, float(${SL.gravel})), gx / ${SS.gravel.toFixed(2)}, gy / ${SS.gravel.toFixed(2)});
+  // Damp and dark further down, dry and pale where it was thrown.
+  vec3 earth = mix(vec3(0.235, 0.190, 0.130), vec3(0.105, 0.081, 0.056), clamp(smoothstep(0.62, 1.0, vBurnt) * 0.7 + (lump - 0.5) * 0.8, 0.0, 1.0));
+  earth *= (0.35 + 1.3 * g.z) * (0.55 + 0.45 * g.w) * (0.82 + 0.36 * crumbs);
+  s.albedo = mix(s.albedo, earth, fresh);
+  s.normal = normalize(mix(s.normal, bend(vNormal, (g.xy - 0.5) * 2.6 + (vec2(lump, own) - 0.5) * 0.35), fresh));
+  s.roughness = mix(s.roughness, 0.97, fresh);
 }
 
 // The river's surface, in metres above where it lies flat: four trains of
@@ -975,6 +936,7 @@ Surface glassPanel() {
   vec2 p = vec2(vUv.x / 1.5, vUv.y / 3.4);
   vec2 f = fract(p);
   float mull = smoothstep(0.0, 0.055, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+  if (bare > 0 && mull > 0.9) discard;
   vec3 view = normalize(uCamPos.xyz - vWorld);
   vec3 refl = reflect(-view, vNormal);
   vec3 sky = mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(refl.y * 1.5, 0.0, 1.0));
@@ -1002,12 +964,20 @@ Surface metalPanel() {
   return s;
 }
 
+${INSIDE}
 // ---------------------------------------------------------------------------
 
 void main() {
   vViewDist = length(vWorld - uCamPos.xyz);
   uint m = vMat;
   Surface s;
+  bool ground = (vFlags & FLAG_IS_GROUND) != 0u;
+  bool wreck = !ground && (vFlags & FLAG_WRECK) != 0u;
+  if (wreck || !gl_FrontFacing) bare = 1;
+  for (int i = 0; i < uScarCount; i++) {
+    float t = 1.0 - length(vWorld - uScars[i].xyz) / max(uScars[i].w, 0.01);
+    if (t > 0.0) shattered = max(shattered, smoothstep(0.1, 0.75, t) * uScarInfo[i].x);
+  }
   // Anything with storeys and no explicit ban gets a facade cut into it, so a
   // stone or brick block is a building rather than a slab.
   bool wantWindows = (vFlags & FLAG_NO_WINDOWS) == 0u && vLevels > 0u && vHeight > 3.0;
@@ -1036,7 +1006,17 @@ void main() {
   else if (m == ${MAT.BRICK}u) s = brick();
   else if (m == ${MAT.GRAVEL}u) s = gravel();
   else if (m == ${MAT.METAL}u) s = metalPanel();
+  else if (m == ${MAT.INSIDE}u) s = insideOf();
+  else if (m >= ${MAT.LINING}u && m < ${MAT.LINING + 4}u) {
+    // The wall to the street as the room has it: painted, with the windows
+    // where the front has them.
+    bare = 2;
+    vec3 paint = mix(paperOf(fract(floor(vAo * 63.5 + 0.5) / 64.0 * 7.13 + 0.11)), vec3(0.31, 0.295, 0.27), 0.25);
+    if (wantWindows) s = facade(paint, int(m) - ${MAT.LINING});
+    else { s = stone(paint, 0.9, 0.9, ${SL.plaster}, ${SS.plaster.toFixed(2)}); }
+  }
   else s = pavement();
+  if (ground && m != ${MAT.WATER}u) dugUp(s, m);
 
 #ifndef GBUFFER
   if (uDebugMode != 0) {
@@ -1071,7 +1051,8 @@ void main() {
   // It is lit with the normal turned round and then taken down to almost
   // nothing, because the inside of the world has no light in it, and a black
   // bite reads as damage where a bright one reads as a bug.
-  float inside = (gl_FrontFacing && uInside < 0.5) ? 1.0 : 0.0;
+  // The back of a front is the far side of a house with its rooms gone: dim.
+  float inside = (gl_FrontFacing && uInside < 0.5) || wreck ? 1.0 : wantWindows && abs(vNormal.y) < 0.5 ? 0.20 : 0.0;
   if (!gl_FrontFacing) n = -n;
 #ifndef GBUFFER
   vec3 L = uSunDir.xyz;
@@ -1095,28 +1076,28 @@ void main() {
   ambient *= mix(0.62, 1.0, vAo);
   // Contact darkening near the ground so buildings sit on the street.
   ambient *= mix(0.80, 1.0, clamp(vWorld.y * 0.28, 0.0, 1.0));
+  // Little of the sky gets into a room, even one with a wall missing.
+  if (m >= ${MAT.INSIDE}u && !(m == ${MAT.INSIDE}u && int(vFlags & 7u) == PART_HEAP)) ambient *= 0.55;
 #endif
 
   // --- what came down ------------------------------------------------------
-  // A fragment that has been moved by a collapse is no longer a facade. The
-  // render goes to broken concrete and brick dust, the windows go with it, and
-  // the whole thing roughens. This is the colour half of what the vertex
-  // shader did to the shape.
-  if (vFall > 0.001) {
-    float grit = vnoise(vWorld.xz * 2.6 + vWorld.y * 1.4) * 0.5
-               + vnoise(vWorld.xz * 11.0) * 0.25;
-    // Dust grey: what comes down is coated in the powder of itself, which
-    // is paler than the wall it was, not darker.
-    vec3 rubble = vec3(0.235, 0.222, 0.204) * (0.6 + grit * 0.8);
-    // Only what has properly come down. The share is interpolated across a
-    // piece of wall, so a piece with one corner fallen and three standing
-    // turned grey all over, and a frontage standing with its windows in it
-    // read as a sheet of rubble standing on end.
-    float down = smoothstep(0.2, 0.55, vFall);
-    s.albedo = mix(s.albedo, rubble, down);
-    s.roughness = mix(s.roughness, 0.97, vFall);
-    s.metallic = mix(s.metallic, 0.0, vFall);
-    s.emissive *= 1.0 - down;
+  // A wall that has come off its house is under the powder of the rest of it,
+  // which is paler than the wall it was, not darker.
+  if (wreck && m != ${MAT.INSIDE}u) {
+    if (!gl_FrontFacing) s.albedo = paperOf(fract(float(vSeed) * 0.0371 + vHeight * 0.13)) * 0.8;
+    float grit = vnoise(vUv * 1.6 + float(vSeed)) * 0.6 + vnoise(vUv * 7.0) * 0.4;
+    s.albedo = mix(s.albedo, vec3(0.31, 0.295, 0.27), 0.18 + 0.42 * smoothstep(0.35, 0.8, grit));
+    s.roughness = mix(s.roughness, 0.95, 0.6);
+    s.emissive = vec3(0.0);
+  }
+  // And a car that has burnt out: scale and rust, no paint and no glass.
+  bool burntOut = !ground && (vFlags & FLAG_RUBBLE) != 0u;
+  if (burntOut) {
+    float rust = vnoise(vWorld.xz * 5.0 + vWorld.y * 7.0) * 0.6 + vnoise(vWorld.xz * 21.0 + vWorld.y * 17.0) * 0.4;
+    s.albedo = mix(vec3(0.030, 0.027, 0.025), vec3(0.150, 0.072, 0.036), smoothstep(0.45, 0.75, rust));
+    s.roughness = 0.88;
+    s.metallic = 0.0;
+    s.emissive = vec3(0.0);
   }
 
   // --- what the explosions did ---------------------------------------------
@@ -1125,18 +1106,7 @@ void main() {
   // left on everything that is still standing.
   float scorch = 0.0;
   float shatter = 0.0;
-  // A wall with a hole blown in it, which is the same loop. What stops a
-  // shell is a frontage, so this is for frontages: not the ground, which
-  // craters instead, and not a roof, because the inside of a building is
-  // only drawn where a blast has already marked the tile and a hole in a
-  // roof you can see down through from the air is a different piece of work.
-  //
-  // The inside out pass punches too, and it has to. It draws the same tile a
-  // second time with the faces reversed, so without this the back of the very
-  // wall you just blew open is drawn across the hole and the hole looks like
-  // nothing happened. What you see through it is whatever is behind: the
-  // inside of the far wall, or the floor of the building.
-  bool punchable = (vFlags & FLAG_IS_GROUND) == 0u && abs(vNormal.y) < 0.55;
+  bool punchable = !ground && abs(vNormal.y) < 0.55;
   for (int i = 0; i < uScarCount; i++) {
     vec3 d = vWorld - uScars[i].xyz;
     float r = uScars[i].w;
@@ -1166,11 +1136,6 @@ void main() {
     mark *= sev;
     scorch = max(scorch, mark);
     shatter = max(shatter, smoothstep(0.1, 0.75, t) * sev);
-    // And the hole itself. The ragged edge is the same noise, so the rim of
-    // the hole and the soot around it are the same shape, which is what makes
-    // it read as torn rather than as a circle cut with a compass.
-    float hole = uScarInfo[i].z;
-    if (punchable && hole > 0.0 && dist < hole * (1.0 + edge * 0.9)) discard;
   }
   // And the ground a crater was dug in, burnt for good. A ragged edge out of
   // the same noise as the blast marks, so the soot reads as thrown rather
@@ -1179,9 +1144,13 @@ void main() {
     float rag = vnoise(vWorld.xz * 0.9) * 0.45 + vnoise(vWorld.xz * 3.1) * 0.2;
     scorch = max(scorch, smoothstep(0.05, 0.7, vBurnt + rag - 0.3) * 0.85);
   }
+  // Earth that has been turned over is as much fresh as it is burnt.
+  scorch *= 1.0 - fresh * 0.62;
   // What has come all the way down is under its own dust, which covers the
-  // soot: a heap of rubble is pale, whatever the wall it was had on it.
-  scorch *= 1.0 - smoothstep(0.45, 0.9, vFall) * 0.75;
+  // soot: a heap of rubble is pale, whatever the wall it was had on it. And
+  // into the rooms round a hole not much of it gets.
+  if (wreck) scorch *= 0.25;
+  else if (m >= ${MAT.INSIDE}u) scorch *= m == ${MAT.INSIDE}u && int(vFlags & 7u) == PART_HEAP ? 0.3 : 0.6;
   if (scorch > 0.001) {
     // Soot: darker, rougher, and it kills the specular on whatever it is on.
     // Not black: burnt render is a dark warm grey with some of the wall
@@ -1235,7 +1204,7 @@ void main() {
       float wet = uWeather.y * mix(0.35, 1.0, smoothstep(0.5, 0.9, faceUp));
       s.albedo *= mix(1.0, soft ? 0.78 : 0.62, wet);
       s.roughness = mix(s.roughness, soft ? 0.6 : 0.18, wet * 0.85);
-      if ((vFlags & FLAG_IS_GROUND) != 0u && !soft && faceUp > 0.8) {
+      if (ground && !soft && faceUp > 0.8) {
         float pool = smoothstep(0.6, 0.7, vnoise(vWorld.xz * 0.11) * 0.7 + vnoise(vWorld.xz * 0.45) * 0.3);
         pool *= smoothstep(0.35, 0.95, uWeather.y);
         s.albedo = mix(s.albedo, s.albedo * 0.35, pool);
@@ -1265,12 +1234,14 @@ void main() {
   }
 
 #ifdef GBUFFER
-  // The back of the world is as good as black here too, except in a heap.
-  float seen = max(inside, smoothstep(0.3, 0.8, vFall));
-  s.albedo *= mix(0.09, 1.0, seen);
-  s.emissive *= mix(0.09, 1.0, seen);
-  writeSurface(s.albedo, m == ${MAT.WATER}u ? 1.0 : mix(0.55, 1.0, vAo), n, s.roughness,
-    s.metallic > 0.5 ? 1.0 : s.metallic < -0.5 ? 2.0 : 0.0, s.emissive);
+  // The back of the world is as good as black here too.
+  s.albedo *= mix(0.09, 1.0, inside);
+  s.emissive *= mix(0.09, 1.0, inside);
+  float sky = m == ${MAT.WATER}u ? 1.0 : mix(0.55, 1.0, vAo);
+  if (m >= ${MAT.LINING}u) sky = 0.30;
+  else if (m == ${MAT.INSIDE}u && int(vFlags & 7u) != PART_HEAP) sky = mix(0.16, 0.62, vAo);
+  writeSurface(s.albedo, sky, n, s.roughness,
+    (s.metallic > 0.5 ? 1.0 : s.metallic < -0.5 ? 2.0 : 0.0) + (uPieces != 0 ? 4.0 : 0.0), s.emissive);
 #else
   vec3 diffuse = s.albedo * (direct + ambient + lampLight(vWorld - uCamPos.xyz, n));
 
@@ -1289,9 +1260,9 @@ void main() {
   // a little of the surface left so the shape is still readable, and the fog
   // still on top so a hole three streets away is not a black hole punched in
   // the picture.
-  // Except in a heap of rubble, where the pieces lie every way up and the
+  // Except in what has come down, where the pieces lie every way up and the
   // back of one is as much in the light as the front of the next.
-  colour = mix(colour * 0.09, colour, max(inside, smoothstep(0.3, 0.8, vFall)));
+  colour = mix(colour * 0.09, colour, inside);
   colour = applyFog(colour, vWorld, uCamPos.xyz, uSunDir.xyz,
                     uSkyHorizon.rgb, uSkyZenith.rgb, uFog, uSkyZenith.w);
   fragColour = vec4(colour, 1.0);
@@ -1304,19 +1275,14 @@ precision highp float;
 precision highp int;
 layout(location = 0) in ivec3 aPos;
 layout(location = 3) in uvec4 aPacked;
-layout(location = 4) in uint aHeight;
 uniform mat4 uLightViewProj;
 uniform vec3 uTileOrigin;
 ${COLLAPSE}
+${PIECES}
 void main() {
-  vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)} + uTileOrigin;
-  vec3 nrm = vec3(0.0, 1.0, 0.0);
-  bool baked = (aPacked.w & ${FACADE_FLAG.RUBBLE}u) != 0u
-    && (aPacked.w & ${FACADE_FLAG.GROUND}u) == 0u;
-  if (uCollapseCount > 0 && !baked) {
-    applyCollapse(p, nrm, (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u,
-      float(aHeight) * ${(1 / HEIGHT_SCALE).toFixed(8)});
-  }
+  vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)}, n = vec3(0.0, 1.0, 0.0);
+  if (uPieces != 0) placePiece(p, n); else p += uTileOrigin;
+  if (uCollapseCount > 0 && (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u) p.y += craterShift(p.xz);
   gl_Position = uLightViewProj * vec4(p, 1.0);
 }
 `;

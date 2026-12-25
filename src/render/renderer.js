@@ -13,6 +13,7 @@ import {
 import { mat4, vec3, Frustum, clamp } from '../engine/math.js';
 import { SKY_VS, SKY_FS } from '../shaders/sky.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../shaders/bedrock.js';
+import { Wreck, BODY_UNIT } from './wreck.js';
 import { WORLD_VS, WORLD_FS, SHADOW_VS, SHADOW_FS, MAX_COLLAPSE } from '../shaders/world.js';
 import { TREE_VS, TREE_FS, TREE_SHADOW_VS, TREE_SHADOW_FS, MAX_FIRES } from '../shaders/trees.js';
 import { FULLSCREEN_VS, BRIGHT_FS, BLUR_FS, COMPOSITE_FS } from '../shaders/post.js';
@@ -36,9 +37,11 @@ const OFF = {
 export const QUALITY = {
   // Trees are drawn whole out to treeDist and as their crown alone, one
   // billboard and two triangles, out to farTreeDist, so a wood past the
-  // first does not turn into a lawn.
-  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, treeDist: 240, farTreeDist: 700 },
-  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, treeDist: 420, farTreeDist: 1100 },
+  // first does not turn into a lawn. Of a house that comes down no more than
+  // so many pieces are drawn at once, and the rubble with a corner every one
+  // or two metres and so many lumps to a square of it.
+  low: { shadow0: 1024, shadow1: 1024, bloom: false, fxaa: false, scale: 0.72, shadows: true, lamps: 3, treeDist: 240, farTreeDist: 700, pieces: 128, rubble: { fine: 1, lumps: 0.5 } },
+  medium: { shadow0: 1536, shadow1: 1024, bloom: true, fxaa: true, scale: 0.9, shadows: true, lamps: 6, treeDist: 420, farTreeDist: 1100, pieces: 256, rubble: { fine: 2, lumps: 0.7 } },
   // From here on the frame goes through the second renderer. The scale is
   // smaller because the picture is put together again out of several frames
   // at the size of the screen.
@@ -47,17 +50,19 @@ export const QUALITY = {
     aoSlices: 1, aoSteps: 5, aoRadius: 1.7, bounce: 7, lamps: 32, lampSteps: 0, ssrSteps: 16, ssrTaps: 7, shaftSteps: 7,
     skyWidth: 1536, skyHeight: 384, skySteps: 60, skyLight: 5,
     treeTufts: 42, treeDist: 700, farTreeDist: 1600, lawnReach: 16, lawnThick: 0.42, lawnMap: 224,
+    pieces: 512, rubble: { fine: 2, lumps: 1 },
   },
   ultra: {
     next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
     aoSlices: 2, aoSteps: 6, aoRadius: 2.2, bounce: 10, lamps: 64, lampSteps: 8, ssrSteps: 28, ssrTaps: 12, shaftSteps: 14,
     skyWidth: 2560, skyHeight: 640, skySteps: 84, skyLight: 6,
     treeTufts: 64, treeDist: 900, farTreeDist: 2200, lawnReach: 34, lawnThick: 1, lawnMap: 448,
+    pieces: 640, rubble: { fine: 2, lumps: 1.5 },
   },
 };
 
 /** The best the first renderer can do, for a card that cannot run the second. */
-const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600 };
+const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600, pieces: 384, rubble: { fine: 2, lumps: 1 } };
 
 const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 /** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
@@ -107,6 +112,9 @@ export class Renderer {
     this.progComposite = createProgram(gl, FULLSCREEN_VS, COMPOSITE_FS, 'composite');
 
     this.emptyVao = gl.createVertexArray();
+    // What has come off a house: src/render/wreck.js.
+    this.wreck = new Wreck(gl);
+    this.progShadow.first((p) => p.int('uBodies', BODY_UNIT).int('uPieces', 0));
 
     const pal = new Float32Array(64 * 3);
     const src = world.manifest.facadePalette || [];
@@ -247,7 +255,7 @@ export class Renderer {
     prog.first((p) => {
       const loc = p.loc('uPalette');
       if (loc) this.gl.uniform3fv(loc, this.palette);
-      p.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0).int('uSurf', 6);
+      p.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0).int('uSurf', 6).int('uBodies', BODY_UNIT).int('uPieces', 0);
     });
   }
 
@@ -373,11 +381,7 @@ export class Renderer {
       this.collapseInfo[i * 4] = s.shown;
       this.collapseInfo[i * 4 + 1] = s.depth;
       this.collapseInfo[i * 4 + 2] = s.craterRadius;
-      // The heap goes in negative for a site that digs its hole and leaves
-      // the walls alone, which is the buildings switch turned off. The world
-      // shader reads the sign; see the comment there.
-      this.collapseInfo[i * 4 + 3] = s.walls === false
-        ? -Math.max(0.01, s.rubble) : s.rubble;
+      this.collapseInfo[i * 4 + 3] = 0;
     }
     this.collapseCount = n;
     let spared = 0;
@@ -796,6 +800,7 @@ export class Renderer {
       const list = this.tiles.collectBox(x0, z0, x1, z1, this._boxTiles);
 
       this.progShadow.use().mat4('uLightViewProj', this.lightVp[i]);
+      this.wreck.bind();
       this._uploadCollapses(this.progShadow);
       for (const tile of list) {
         if (!tile.vao) continue;
@@ -803,6 +808,10 @@ export class Renderer {
         gl.bindVertexArray(tile.vao);
         gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
         draws++;
+      }
+
+      if (this.wreck.any) {
+        draws += this.wreck.draw(this.progShadow, (index, l) => !(l.ox + 104 < x0 || l.ox - 4 > x1 || l.oz + 104 < z0 || l.oz - 4 > z1)).draws;
       }
 
       if (i !== 1 && this.drawActors) {
@@ -924,7 +933,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.shadowFbo[1].depth);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.surfaces.texture);
-    gl.activeTexture(gl.TEXTURE0);
+    this.wreck.bind();
 
     let draws = 0, tris = 0;
 
@@ -987,8 +996,15 @@ export class Renderer {
       gl.cullFace(gl.BACK);
     }
 
-    // Trees. Two sided, so culling off.
+    // What has come down and what is on its way, and the trees. Two sided, so
+    // culling off.
     gl.disable(gl.CULL_FACE);
+    if (this.wreck.any) {
+      const at = camera.position, far = this.q.shadows ? 1400 : 700;
+      const got = this.wreck.draw(prog.use(), (index, l) => camera.frustum.containsAabb(l.ox - 4, l.minY, l.oz - 4, l.ox + 104, l.maxY, l.oz + 104)
+        && Math.hypot(l.ox + 50 - at[0], l.oz + 50 - at[2]) < far);
+      draws += got.draws; tris += got.tris;
+    }
     if (set.woods) {
       const w = set.woods.draw(camera, visible, this.q);
       const g = set.lawn.draw(camera, this.q, 2 / (camera.proj[5] * this.height));
@@ -1149,6 +1165,7 @@ export class Renderer {
     this._fieldTime = time;
     this.frameIndex++;
     this.updateSky(camera, time);
+    this.wreck.update();
     // The debug views are the first renderer's: they show a shader's own
     // numbers, and there is nothing to light.
     if (this.q.next && this.next && !this.debugMode) {

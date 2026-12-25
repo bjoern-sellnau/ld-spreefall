@@ -140,9 +140,10 @@ async function run() {
     s.shoot();
     const born = s.projectiles.count;
     let bounced = 0;
+    const onBounce = s.projectiles.onBounce;
     s.projectiles.onBounce = () => { bounced++; };
     for (let i = 0; i < 60 * 6 && s.projectiles.count; i++) s.projectiles.update(1 / 60);
-    s.projectiles.onBounce = null;
+    s.projectiles.onBounce = onBounce;
     return { born, bounced, left: s.projectiles.count };
   });
   check('a plasma bolt bounces off the street and then goes off',
@@ -182,9 +183,10 @@ async function run() {
     s.shoot();
     s.projectiles.launch = launch;
     let bounced = 0;
+    const onBounce = s.projectiles.onBounce;
     s.projectiles.onBounce = () => { bounced++; };
     for (let i = 0; i < 60 * 6 && s.projectiles.count; i++) s.projectiles.update(1 / 60);
-    s.projectiles.onBounce = null;
+    s.projectiles.onBounce = onBounce;
     // And the next shot is the ordinary kind again.
     let next = null;
     s.projectiles.launch = (kind, o) => { next = kind; return launch(kind, o); };
@@ -468,14 +470,14 @@ async function run() {
   const voidHole = await opening('void', [[-150, 90], [520, -80], [700, 40]]);
   const gained = (h) => h.after - h.before;
   check('the void cannon opens a frontage, not a window',
-    !voidHole.error && !rpgHole.error && gained(voidHole) > 5 * Math.max(3, gained(rpgHole)),
+    !voidHole.error && !rpgHole.error && gained(voidHole) > 45 && gained(voidHole) > 2.5 * gained(rpgHole),
     voidHole.error || rpgHole.error
       || `${gained(rpgHole)} of 315 rays through after a rocket, ${gained(voidHole)} after the ball, ${voidHole.dist} m off`);
   // Measured along the wall it hit, which is where a corner or the end of
   // a frontage cuts it short: eighteen metres of sphere, of which the wall
-  // in this test has eleven or so to give.
-  check('and the hole is ten metres across or more, where a rocket makes four',
-    voidHole.span >= 10 && voidHole.span >= 2.5 * rpgHole.span,
+  // in this test has eleven or so to give, less the teeth at either end.
+  check('and the hole is nine metres across or more, where a rocket opens a room or two',
+    voidHole.span >= 9 && rpgHole.span <= 9 && voidHole.span > rpgHole.span,
     `${voidHole.span} m, against ${rpgHole.span} m for the rocket`);
   check('and the street in front of it is still there', voidHole.floor);
   check('and you can fire it at a wall that close and walk away',
@@ -831,6 +833,8 @@ async function run() {
   await page.evaluate(() => {
     const s = window.spreefall;
     s.soldiers.reset();
+    // On a street as it was built: in a ruin the arc ends at the first slab.
+    s.demolition.reset(); s.renderer.clearCollapses();
     s.teleport(81, 0);
     s.weapon.select('grenade'); s.state.holstered = false; s.look(90, 8);
   });
@@ -1041,15 +1045,14 @@ async function run() {
     // for one round is anything up to four times it, by where it landed.
     const peak = () => { let n = 0; for (const v of s.demolition.damage.values()) n = Math.max(n, v); return n; };
     const out = {}, peaks = {};
-    // Six metres from a rocket going off is close enough to kill you, and a
-    // frontage that has taken a few of them is not there for a rifle after.
-    // So nobody dies here, and the ones that go off come last.
+    // Six metres from a rocket going off is close enough to kill you, so
+    // nobody dies here, and the ones that go off come last.
     s.setCheat('godmode', true);
     // The two moves first, while the frontage is still whole: a kick, and
     // the butt of the rifle.
     const moves = {};
     for (const move of ['kick', 'bash']) {
-      s.demolition.damage.clear();
+      s.demolition.reset();
       const found = findWall();
       if (!found) { moves[move] = -1; continue; }
       const wall = found.h, ang = found.ang;
@@ -1062,12 +1065,15 @@ async function run() {
       s.weapon.select('m16');
       s.state.kickLeft = 0; s.state.bashLeft = 0;
       s[move]();
+      for (let i = 0; i < 6; i++) s.fixedForTest(1 / 60);
       moves[move] = Math.round(total());
     }
     const blasts = (id) => (s.weapons[id].splash ? 1 : 0);
     const order = [...s.loadout].filter((id) => id !== 'warhead').sort((a, b) => blasts(a) - blasts(b));
     for (const id of order) {
-      s.demolition.damage.clear();
+      // The front whole again for each: what the last one brought down lies
+      // in front of it, and a round into rubble does nothing to a house.
+      s.demolition.reset(); s.renderer.clearCollapses();
       s.projectiles.clear();
       const spec = s.weapons[id];
       const found = findWall();
@@ -1089,6 +1095,9 @@ async function run() {
         s.shoot();
       }
       for (let i = 0; i < 60 * 4 && s.projectiles.active.some((b) => !b.stuck || b.fuse !== Infinity); i++) s.fixedForTest(1 / 60);
+      // A house is worked out for so many milliseconds a frame, and a hit that
+      // finds them spent waits for the next.
+      for (let i = 0; i < 6; i++) s.fixedForTest(1 / 60);
       // The fire ring takes a second to reach anything, and the C4 and the
       // rubber duck wait for T.
       if (spec.ring) for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
@@ -1116,7 +1125,7 @@ async function run() {
   check('and a kick and the butt of a rifle wear it down as well',
     !walls.skip && moves.kick > 0 && moves.bash > 0, walls.skip ? '' : `kick ${moves.kick}, bash ${moves.bash}`);
   check('and one rifle round is a dent in it, where one rail shot is many times that',
-    !walls.skip && peaks.m16 > 5 && peaks.m16 < 30 && peaks.railgun > peaks.m16 * 5,
+    !walls.skip && peaks.m16 >= 1 && peaks.m16 < 12 && peaks.railgun > peaks.m16 * 5,
     walls.skip ? '' : `in the cell it hit: m16 ${peaks.m16}, railgun ${peaks.railgun}, minigun ${peaks.minigun}`
       + `; over every cell: m16 ${walls.m16}, railgun ${walls.railgun}`);
 

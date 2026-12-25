@@ -13,6 +13,20 @@ export const ATTRIB = {
   INSTANCE: 5,
 };
 
+/** Which attribute is which in the twenty bytes of a corner. */
+export function cityLayout(gl) {
+  gl.enableVertexAttribArray(ATTRIB.POSITION);
+  gl.vertexAttribIPointer(ATTRIB.POSITION, 3, gl.SHORT, VERTEX_STRIDE, 0);
+  gl.enableVertexAttribArray(ATTRIB.NORMAL);
+  gl.vertexAttribPointer(ATTRIB.NORMAL, 4, gl.BYTE, true, VERTEX_STRIDE, 6);
+  gl.enableVertexAttribArray(ATTRIB.UV);
+  gl.vertexAttribIPointer(ATTRIB.UV, 2, gl.UNSIGNED_SHORT, VERTEX_STRIDE, 10);
+  gl.enableVertexAttribArray(ATTRIB.PACKED);
+  gl.vertexAttribIPointer(ATTRIB.PACKED, 4, gl.UNSIGNED_BYTE, VERTEX_STRIDE, 14);
+  gl.enableVertexAttribArray(ATTRIB.HEIGHT);
+  gl.vertexAttribIPointer(ATTRIB.HEIGHT, 1, gl.UNSIGNED_SHORT, VERTEX_STRIDE, 18);
+}
+
 export class TileManager {
   constructor(gl, world, opts = {}) {
     this.gl = gl;
@@ -151,16 +165,7 @@ export class TileManager {
       gl.bufferData(gl.ARRAY_BUFFER,
         new Uint8Array(m.buffer, m.vOff, m.vCount * VERTEX_STRIDE), gl.STATIC_DRAW);
 
-      gl.enableVertexAttribArray(ATTRIB.POSITION);
-      gl.vertexAttribIPointer(ATTRIB.POSITION, 3, gl.SHORT, VERTEX_STRIDE, 0);
-      gl.enableVertexAttribArray(ATTRIB.NORMAL);
-      gl.vertexAttribPointer(ATTRIB.NORMAL, 4, gl.BYTE, true, VERTEX_STRIDE, 6);
-      gl.enableVertexAttribArray(ATTRIB.UV);
-      gl.vertexAttribIPointer(ATTRIB.UV, 2, gl.UNSIGNED_SHORT, VERTEX_STRIDE, 10);
-      gl.enableVertexAttribArray(ATTRIB.PACKED);
-      gl.vertexAttribIPointer(ATTRIB.PACKED, 4, gl.UNSIGNED_BYTE, VERTEX_STRIDE, 14);
-      gl.enableVertexAttribArray(ATTRIB.HEIGHT);
-      gl.vertexAttribIPointer(ATTRIB.HEIGHT, 1, gl.UNSIGNED_SHORT, VERTEX_STRIDE, 18);
+      cityLayout(gl);
 
       const ibo = gl.createBuffer();
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
@@ -173,7 +178,7 @@ export class TileManager {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
 
       tile.vao = vao; tile.vbo = vbo; tile.ibo = ibo;
-      tile.bytes = m.vCount * VERTEX_STRIDE + ibytes;
+      tile.bytes = tile.meshBytes = m.vCount * VERTEX_STRIDE + ibytes;
     }
 
     const trees = world.trees(index);
@@ -218,6 +223,33 @@ export class TileManager {
       this.evict(index);
       this.upload(index);
     }
+  }
+
+  /**
+   * A tile was put together again (src/game/cut.js): its corners and triangles
+   * go to the card in the place of the old ones. Its trees stay as they are,
+   * and so does whoever keeps a list of them.
+   */
+  remesh(index) {
+    const gl = this.gl, tile = this.resident.get(index), rec = this.world.tiles[index];
+    if (!tile || !rec) return;
+    const m = tileMesh(rec);
+    if (!tile.vao || !m.iCount) { this.evict(index); this.upload(index); return; }
+    const ibytes = m.iCount * (m.i32 ? 4 : 2);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tile.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(m.buffer, m.vOff, m.vCount * VERTEX_STRIDE), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tile.ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(m.buffer, m.iOff, ibytes), gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    tile.bytes += m.vCount * VERTEX_STRIDE + ibytes - (tile.meshBytes || 0);
+    tile.meshBytes = m.vCount * VERTEX_STRIDE + ibytes;
+    tile.count = m.iCount;
+    tile.indexType = m.i32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    tile.tris = m.tris;
+    tile.minX = tile.ox + m.min[0]; tile.minY = m.min[1]; tile.minZ = tile.oz + m.min[2];
+    tile.maxX = tile.ox + m.max[0]; tile.maxY = m.max[1]; tile.maxZ = tile.oz + m.max[2];
   }
 
   /**

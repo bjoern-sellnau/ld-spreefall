@@ -41,9 +41,7 @@ import { Ultra, ULTRA, ULTRA_STATE, VOID_STORM } from './game/ultra.js';
 import { Gibs } from './game/gibs.js';
 import { Cars, CAR_HEALTH } from './game/cars.js';
 import { Trains, TRAIN } from './game/trains.js';
-import { bakeCrush } from './game/bake.js';
-import { fineGround, fineWalls, fineWallsByTile, holeInWall } from './game/remesh.js';
-import { Demolition, DEMO, bite, craterAt } from './game/demolition.js';
+import { Demolition, DEMO, craterAt, rehearse } from './game/demolition.js';
 import { Travel, TRAVEL } from './game/travel.js';
 import { Cinema, CINEMA } from './game/cinema.js';
 import { Fires } from './game/fires.js';
@@ -342,65 +340,32 @@ async function main() {
   // A finished site that reaches into the field while it is open is not
   // baked yet: baked, what it did to the memorial could not be taken back.
   demolition.holdBake = (site) => combat.fieldOpen && reachesField(site);
-  // A ruin that has stopped moving is written into the city's own bytes, and
-  // the card needs the new ones. Nothing else changes: the same ruin, drawn
-  // from the buffers instead of from a uniform slot, which is then free for
-  // the next explosion somewhere else entirely.
+  // What falls and what lies about has buffers of its own on the card.
+  demolition.attach(renderer.wreck);
+  // A tile that something has happened in is put together again, out of what
+  // it was and what has gone from it, and goes to the card in the place of
+  // the old one. It is also drawn once more inside out, which is what one
+  // sees through a gap where no room was put behind it.
   demolition.onBaked = (indices) => {
-    tiles.refresh(indices);
-    // A ruin written into the bytes is still a ruin with holes in it.
-    for (const i of indices) renderer.scarredTiles.add(i);
+    for (const i of indices) { tiles.remesh(i); renderer.scarredTiles.add(i); }
   };
-  // And the city remembers it. The bytes a ruin was written into are thrown
-  // away when the district is unloaded, so the record goes to the world,
-  // which puts it back the next time the district is loaded.
+  // And the city remembers its holes. The ground they were cut into is thrown
+  // away when the district is unloaded, so the record goes to the world, which
+  // puts it back the next time the district is loaded. What has gone from the
+  // houses the demolition keeps itself, room by room.
   demolition.onScar = (scar) => world.recordScar(scar);
 
-  // A crater needs vertices inside it to move, and the ground is a quad grid
-  // at 12.5 m in the middle of town. Before anything is displaced the ground
-  // around the hole is cut down to three metres an edge, which is finer than
-  // the collision field it has to agree with, and the tiles that changed go
-  // back to the card. The worked area is wider than the crater's own reach so
-  // that the join between cut and uncut ground sits where nothing moves.
-  //
-  // How fine depends on the hole. The collision is the bowl itself, so the
-  // picture has to be close to it everywhere, and a flat piece across a
-  // curved bowl is furthest out in the middle, by about an eighth of its
-  // edge squared times the curvature there. Keeping that under fifteen
-  // centimetres is an edge of a metre in a rocket's hole and three in a
-  // warhead's; three everywhere left the middle of a small crater a metre
-  // shallower in the picture than underfoot, which is standing inside the
-  // ground and looking out of the bottom of the map.
-  demolition.onCrater = (site) => {
-    const reach = site.craterRadius * DEMO.rimOut + 6;
-    const edge = Math.max(0.7, Math.min(3.0,
-      site.craterRadius * Math.sqrt(0.1 / Math.max(0.05, site.depth))));
-    const changed = fineGround(world, site.x, site.z, reach, edge);
-    if (changed.length) tiles.refresh(changed);
-  };
-
   /**
-   * Puts the ruins back in a district that has just been loaded.
+   * Puts back what has happened in a district that has just been loaded: the
+   * rooms that are missing, the rubble and what lies on it, and the holes in
+   * the street.
    *
-   * Everything about a finished ruin is in eight numbers, and replaying them
-   * is the same code the live collapse ends with, so what you walk back into
-   * is what you left: same cut, same heap, same crater.
-   *
-   * @param {string} id the district
+   * @param {object} district as it came out of the file
    */
-  function restoreScars(id) {
-    const list = world.scarsFor(id);
-    if (!list.length) return 0;
-    const touched = new Set();
-    for (const scar of list) {
-      // Cut the same way it was the first time, so the ruin replayed is
-      // the ruin that was left.
-      refineSite({ ...scar });
-      for (const i of demolition.replay(scar)) touched.add(i);
-      scarTiles(scar.x, scar.z, scar.radius);
-    }
-    if (touched.size) tiles.refresh([...touched]);
-    return list.length;
+  function restoreScars(district) {
+    const list = world.scarsFor(district.id);
+    for (const scar of list) demolition.replay(scar);
+    return demolition.restore(district.indices) + list.length;
   }
   // A tree that has burnt down is struck off the tile it stood in, and that
   // tile's instance buffer is built again without it. It does not come back
@@ -942,8 +907,9 @@ async function main() {
   // flamethrower so much a second, an arrow or a saw blade a little, and the
   // quake hammer a blast of its own. round, pierce: the share of a round;
   // radius: how far a hit spreads; stream: a second of the flamethrower;
-  // arrow, saw: one of each.
-  const WALL = { round: 0.3, pierce: 0.8, radius: 1.5, stream: 35, arrow: 25, saw: 45 };
+  // arrow, saw: one of each; bounce: the share of its charge that a bolt of
+  // plasma leaves where it comes off a wall.
+  const WALL = { round: 0.3, pierce: 0.8, radius: 1.5, stream: 35, arrow: 25, saw: 45, bounce: 0.6 };
   function hitWall(x, y, z, amount, radius = WALL.radius) {
     if (!(amount > 0)) return;
     state.wallHits = (state.wallHits || 0) + 1;
@@ -963,6 +929,9 @@ async function main() {
     if (hit.kind !== 'wall') return;
     hitWall(hit.x, hit.y, hit.z, b.spec.arrow ? WALL.arrow : WALL.saw);
   };
+  projectiles.onBounce = (b, hit) => {
+    if (hit.kind === 'wall' && b.spec.bounces && b.splash) hitWall(hit.x, hit.y, hit.z, b.splash.damage * WALL.bounce);
+  };
 
   /**
    * A blast, wherever it came from. Everything inside the radius takes damage
@@ -971,6 +940,7 @@ async function main() {
    */
   function explode(x, y, z, splash, body) {
     const dist = Math.hypot(player.x - x, player.y + PLAYER.eye - y, player.z - z);
+    let punch = 0;      // how wide a hole it cuts into a wall that holds
     // Heard a great deal further than a rifle, and run from accordingly.
     soldiers.scare(x, z, Math.max(90, splash.radius * 3));
     if (tactics.enabled) {
@@ -1055,31 +1025,11 @@ async function main() {
       // it leaves a wreck. Giving it a punch took the wreck away again, and
       // the lamp post beside it with it.
       // A weapon built to open a building says how far, in its own row.
-      const punch = splash.punch === false ? 0
+      punch = splash.punch === false ? 0
         : typeof splash.punch === 'number' ? splash.punch
           : (splash.damage >= 90 ? Math.min(3.0, splash.radius * 0.21) : 0);
       renderer.addScar(x, y, z, splash.radius * 1.5,
         Math.min(1, splash.damage / 180), punch);
-      // A hole has to have something behind it. The tiles round a blast are
-      // drawn a second time inside out, which is what fills a hole with the
-      // inside of the building instead of with the sky, and until now only a
-      // collapse asked for that.
-      if (punch > 0) scarTiles(x, z, splash.radius);
-      // And the hole is cut into the wall rather than only drawn over it. The
-      // shader's version is one of sixteen marks and goes when the ring comes
-      // round again; this one is in the buffers and in the collision, so what
-      // you can see through you can also shoot and walk through, and it is
-      // still there an hour later.
-      // With the buildings switch off the city stays standing, and that
-      // includes not having holes cut in it.
-      if (punch > 0 && demolition.buildings) {
-        const opened = holeInWall(world, x, y, z, punch);
-        if (opened.length) {
-          tiles.refresh(opened);
-          for (const i of opened) renderer.scarredTiles.add(i);
-        }
-        demolition.punch(x, y, z, punch);
-      }
       debris(x, y, z, splash.radius);
     }
     const big = splash.nuke || splash.fusion;
@@ -1200,7 +1150,7 @@ async function main() {
     // people: the void cannon kills across a square and opens a frontage,
     // and bringing the whole block down on top of the hole was not the idea.
     const wreck = splash.wreck || splash;
-    demolition.blast(x, y, z, wreck.radius, wreck.damage, splash.crater !== false);
+    demolition.blast(x, y, z, wreck.radius, wreck.damage, splash.crater !== false, punch);
     // Anything that leaves a mark sets light to the trees in it. The radius
     // is wider than the blast, because fire spreads and a blast does not.
     fires.ignite(x, y, z, splash.radius * (splash.nuke || splash.fusion ? 1.15 : 1.9),
@@ -1487,10 +1437,10 @@ async function main() {
   }
 
   /**
-   * What the frontage you are aiming at has taken, and what it has left. The
-   * damage is kept on a grid of cells about one Berlin block frontage
-   * across, which is the unit that comes down, so what this answers is the
-   * cell your shot would land in rather than some notion of a building.
+   * What the house you are aiming at has left where you are aiming. A house
+   * is kept as rooms, four metres by four by a storey, and what comes down is
+   * what those that are left cannot hold any more, so what this answers is
+   * the rooms over each other at that place, from the street to the roof.
    *
    * Only while the menu asks for it, and only on a wall: the ground and the
    * sky have nothing to say here.
@@ -1509,10 +1459,10 @@ async function main() {
     const d = demolition.damageAt(x, z);
     const tall = world.tallestNear(x, z, 10);
     el.buildInfo.classList.remove('hidden');
-    el.buildInfo.innerHTML = tall < 2.5
+    el.buildInfo.innerHTML = tall < 2.5 || !d.stages
       ? `<i>nothing standing here</i>`
-      : `<b>${d.left}</b> left of <b>${d.whole}</b> <i>stage ${d.stage} of ${d.stages}, `
-        + `${Math.round(tall)} m standing, ${Math.round(hit.t)} m away</i>`;
+      : `<b>${d.left}</b> left of <b>${d.whole}</b> <i>${d.house}, ${d.stages - d.stage} of `
+        + `${d.stages} storeys, ${Math.round(tall)} m standing, ${Math.round(hit.t)} m away</i>`;
   }
 
   /**
@@ -1849,7 +1799,6 @@ async function main() {
         if (hit) {
           effects.impact(end.x, end.y, end.z, hit.nx || 0, hit.ny || 1, hit.nz || 0, 'wall');
           demolition.blast(end.x, end.y, end.z, 2.4, arm.damage * 0.5);
-          scarTiles(end.x, end.z, 3);
         }
         mechHit(from, d, reach, arm.damage);
       }
@@ -1920,7 +1869,6 @@ async function main() {
         effects.flash(end.x, end.y, end.z, 2.0, 1.0, 0.55, 0.2, 0.07);
         effects.impact(end.x, end.y, end.z, hit.nx || 0, hit.ny || 1, hit.nz || 0, 'wall');
         demolition.blast(end.x, end.y, end.z, 3.0, arm.damage);
-        scarTiles(end.x, end.z, 4);
         hitCar(end.x, end.y, end.z, arm.damage);
         // It cuts, and what it cuts smoulders. Not every shot, or a held
         // trigger would set a street alight in a second and a half.
@@ -2095,8 +2043,8 @@ async function main() {
   // did to it back. It used to be put back by hand at the two places that
   // waited for a fetch; the streamer fetches without waiting for anything, so
   // the record is restored where the bytes arrive instead.
-  world.onDistrict = (d) => { restoreScars(d.id); cars.add(d); trains.gather(); };
-  world.onDrop = (d) => { cars.drop(d); };
+  world.onDistrict = (d) => { restoreScars(d); cars.add(d); trains.gather(); };
+  world.onDrop = (d) => { demolition.drop(d.indices); cars.drop(d); };
   // Anything already in memory by the time this is wired up, which is the
   // district the game boots into.
   for (const d of world.districts.values()) cars.add(d);
@@ -2106,40 +2054,11 @@ async function main() {
 
   // --- the parked cars ------------------------------------------------------
   // A car is four boxes baked into a tile with a collision box beside it, so
-  // what is left of one that has gone up has to be written back into the same
-  // bytes: the geometry onto the road and the collision box down with it.
-  cars.onFlatten = (car) => {
-    const { tiles: changed } = bakeCrush(world, car.x, car.z, 3.1, 2.2);
-    if (changed.length) {
-      tiles.refresh(changed);
-      for (const i of changed) renderer.scarredTiles.add(i);
-    }
-    // And nothing to walk into any more. The segments inside the footprint
-    // are cut to the road, which is what the collapse of a frontage does to
-    // its walls, through the same per tile split so the whole street does not
-    // come down with the car.
-    const base = world.groundHeight(car.x, car.z);
-    const seen = new Set();
-    world.forEachSegmentTile(car.x - 3, car.z - 3, car.x + 3, car.z + 3,
-      (segs, count, index) => { seen.add(index); });
-    for (const index of seen) {
-      const segs = demolition.splitTile(index);
-      const count = segs.length / 6;
-      for (let i = 0; i < count; i++) {
-        const o = i * 6;
-        const mx = (segs[o] + segs[o + 2]) * 0.5;
-        const mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-        if (Math.hypot(mx - car.x, mz - car.z) > 2.9) continue;
-        // Only what is car sized. A frontage that happens to run past the
-        // kerb is metres tall and is left exactly where it is.
-        if (segs[o + 5] - segs[o + 4] > 2.4) continue;
-        // Still something to bump into: a burnt out shell is knee high and
-        // solid, not a mark on the road.
-        if (segs[o + 5] > base + 0.72) { segs[o + 5] = base + 0.72; }
-      }
-    }
-    world.heightCache.clear();
-  };
+  // what is left of one that has gone up is a thing that has happened to that
+  // tile: the geometry onto the road and the collision box down with it.
+  // Down onto its wheels, and still something to bump into: a burnt out shell
+  // is knee high and solid, not a mark on the road.
+  cars.onFlatten = (car) => { demolition.crush(car.x, car.z, 3.1, 2.2); };
 
   // What setting one off looks like. The blast itself goes through the same
   // explode() everything else uses, so it hurts what is standing next to it,
@@ -2441,165 +2360,138 @@ async function main() {
       camera.position[0], camera.position[1], camera.position[2], false);
     if (damage > 0 && combat.health > 0) combat.hurt(damage, s.x, s.z, player.x, player.z);
   };
-  // Coming apart. The soldier is already off the active list by the time this
-  // runs, so everything here is about what is left behind.
-  // Each stage of a building coming apart: the dust and the pieces come off
-  // the line it has been cut back to, not out of the ground, so a top storey
-  // going is a top storey going and not a puff at your feet.
-  /**
-   * Marks the tiles a blast has taken a bite out of, so the renderer can draw
-   * them inside out afterwards and a hole shows the inside of the world
-   * instead of the sky behind it. Costs one pass over a handful of tiles, and
-   * nothing at all in a city nobody has hit yet.
-   */
-  function scarTiles(x, z, radius) {
-    const w = world;
-    const r = radius + 6;
-    const tx0 = Math.max(0, Math.floor((x - r - w.minX) / w.tileSize));
-    const tx1 = Math.min(w.nx - 1, Math.floor((x + r - w.minX) / w.tileSize));
-    const tz0 = Math.max(0, Math.floor((z - r - w.minZ) / w.tileSize));
-    const tz1 = Math.min(w.nz - 1, Math.floor((z + r - w.minZ) / w.tileSize));
-    for (let tz = tz0; tz <= tz1; tz++) {
-      for (let tx = tx0; tx <= tx1; tx++) renderer.scarredTiles.add(tz * w.nx + tx);
+  // --- what comes down --------------------------------------------------------
+  // The demolition says what breaks, what gives, what falls and what lands.
+  // This is what that looks and sounds like, and what it does to whoever
+  // stands under it.
+  const BRUISE = {
+    // Harm for each metre a second it comes down with and each metre across
+    // it is: a slab of wall off the third floor is most of a life, a room of
+    // a house all of it.
+    perSpeed: 9, most: 600, you: 0.45,
+  };
+
+  /** Whoever is where a piece of a house comes down. */
+  function underneath(x, y, z, wide, speed, volume) {
+    if (speed < 3) return;
+    const hurt = Math.min(BRUISE.most, BRUISE.perSpeed * speed * Math.max(0.6, Math.cbrt(volume)));
+    const under = (o, extra) => Math.hypot(o.x - x, o.z - z) < wide + extra && Math.abs(o.y - y) < 3.5;
+    for (const sd of [...soldiers.active]) {
+      if (!sd.alive || sd.health <= 0 || sd.state === 5 || !under(sd, 0.3)) continue;
+      const l = Math.hypot(sd.x - x, sd.z - z) || 1;
+      if (soldiers.damage(sd, hurt, { x: (sd.x - x) / l, y: 0, z: (sd.z - z) / l })) creditTarget(sd, false, 'soldier');
+    }
+    for (const mk of [...mechs.active]) {
+      if (mk.health > 0 && under(mk, 1.2) && mechs.damage(mk, hurt * 0.5)) creditTarget(mk, false, 'mech');
+    }
+    for (const v of [...vehicles.active]) {
+      if (v.health > 0 && under(v, 1.6)) vehicles.blast(v, hurt * 0.8, x, z);
+    }
+    for (const car of cars.near(x, z, wide + 1.2)) cars.hurt(car, hurt * 0.4);
+    if (!state.inMech && !state.inVehicle && combat.health > 0 && under(player, 0.35)) {
+      combat.hurt(hurt * BRUISE.you, x, z, player.x, player.z);
+      effects.shake = Math.min(1.6, effects.shake + 0.5);
     }
   }
 
-  /**
-   * Which walls a collapse site actually has, and where. Ten rays out from
-   * the middle just above the pavement, keeping the first point on each
-   * separate face.
-   *
-   * A site is a damage cell about a Berlin block frontage across, and its
-   * middle is usually in the road. Rubble was being dropped in a disc around
-   * that middle, so half of it came down in the carriageway with nothing
-   * above it. What comes off a building comes off its frontage.
-   *
-   * @returns {{x: number, z: number, t: number}[]} points a step off each face
-   */
-  function facesAround(x, y, z, radius, most = 6) {
-    const out = [];
-    const start = Math.random() * Math.PI * 2;
-    for (let i = 0; i < 10 && out.length < most; i++) {
-      const a = start + (i / 10) * Math.PI * 2;
-      const hit = world.raycast(x, y, z, Math.cos(a), 0, Math.sin(a), radius * 1.15);
-      if (!hit || hit.kind === 'ground') continue;
-      if (out.some((p) => Math.hypot(p.x - hit.x, p.z - hit.z) < 4)) continue;
-      out.push({ x: hit.x + hit.nx * 0.5, z: hit.z + hit.nz * 0.5, t: hit.t });
-    }
-    return out;
-  }
+  // A room knocked out of a front: the wall goes out into the street in
+  // front of the dust of it.
+  demolition.onBreak = (x, y, z, nx, nz, kind, size) => {
+    if (kind === 'rubble') { gibs.rubble(x, y, z, size, 6, 1.5); effects.crush(x, y, z, size, 5, 4); return; }
+    if (kind === 'thing') { gibs.spall(x, y, z, nx, 0.4, nz, 6, 0.8, 22); effects.impact(x, y, z, nx, 0.3, nz, 'wall'); return; }
+    effects.breach(x, y, z, nx, nz, size);
+    gibs.spall(x, y, z, nx, nx || nz ? 0.15 : 1, nz, kind === 'glass' ? 6 : 10, 0.6 + size * 0.16);
+  };
 
-  /**
-   * Cuts the buildings in a site into pieces before it starts to fall, once
-   * per site, so it has columns and storeys to break along. Past seventy
-   * metres everything in it comes down to the ground anyway, and cutting a
-   * district that size into storeys is a second's work for nothing.
-   */
-  function refineSite(site) {
-    if (site.walls === false) return;
-    // Cut as far out as the site now reaches. A site grows when the next
-    // shell lands beside it, and it used to be cut only the first time: the
-    // ring it grew into was left in whole pieces, a roof or a wall whose
-    // corners stood in different columns, and where one column came down
-    // and the next stood the piece hung between them as a slab in the air.
-    // So each time it grows, the new ring is cut as well.
-    const want = site.radius * 1.05;
-    const done = site.finedRadius || 0;
-    if (want <= done + 0.5) return;
-    const edge = Math.max(2.5, Math.min(4.5, site.radius / 7));
-    // A warhead's site is cut as well, coarser. It was never cut at all, for
-    // the cost, and even its middle does not come down whole: some columns
-    // stand to a storey or two while their neighbours go, and an uncut roof
-    // across them hung from the ones still standing. A third of a second
-    // once, against the warhead itself.
-    const inner = done > 0 ? done : 0;
-    site.finedRadius = want;
-    if (site.radius > 70) {
-      // A warhead's worth is cut a tile at a time over the next frames, so
-      // the third of a second it takes does not land in one of them. It
-      // falls over seconds, so the cut is done well before much has moved.
-      const job = fineWallsByTile(world, site.x, site.z, want, 4.5, inner);
-      refineJobs.push({ ...job, at: 0 });
+  // Something is about to give: it says so, and lets go of its plaster.
+  demolition.onCreak = (x, y, z, rooms) => {
+    const away = Math.hypot(player.x - x, player.z - z);
+    if (away < 220) audio.creak(away, Math.min(1, 0.3 + rooms * 0.06));
+    for (let i = 0; i < 3; i++) effects.crumble(x + (Math.random() - 0.5) * 6, y + 3 + Math.random() * 8, z + (Math.random() - 0.5) * 6, 1.2, -2);
+  };
+
+  // And it comes down.
+  demolition.onCollapse = (c) => {
+    const away = Math.round(Math.hypot(player.x - c.x, player.z - c.z));
+    const size = Math.cbrt(c.rooms);
+    audio.collapse(away, Math.min(80, 6 + size * 9));
+    effects.shake = Math.min(1.4, effects.shake + Math.max(0, 1 - away / (40 + size * 30)) * Math.min(1, size * 0.22));
+    state.collapses = (state.collapses || 0) + 1;
+    if (c.rooms < 2) return;
+    // It breaks along the top of what is left, and the dust starts there.
+    const n = Math.min(12, 3 + Math.round(size * 2));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * c.radius * 0.7;
+      effects.crumble(c.x + Math.cos(a) * r, c.y + Math.random() * c.height, c.z + Math.sin(a) * r, 2.4, -1);
+    }
+    feed(c.over ? `<i>going over</i> ${Math.round(c.height)} m of house, ${away} m away`
+      : c.rooms > 9 ? `<i>collapsed</i> ${Math.round(c.radius * 2)} m across, ${away} m away`
+        : `<i>caving in</i> ${c.rooms} rooms, ${away} m away`);
+  };
+
+  // A piece of it meets the street. What was in its walls goes out from under
+  // it along the ground at the height of a man, and hangs there.
+  const landed = { left: 0, at: 0, sound: 0 };
+  demolition.onLand = (x, y, z, volume, speed, body) => {
+    const away = Math.hypot(player.x - x, player.z - z), size = Math.cbrt(volume);
+    underneath(x, y, z, Math.max(body.hx, body.hz), speed, volume);
+    if (away > 900) return;
+    if (landed.at !== state.time) { landed.at = state.time; landed.left = Math.min(60, landed.left + 14); }
+    if (body.kind === 'slab') {
+      if (speed > 2.5 && landed.left > 0) { landed.left -= 1; effects.crush(x, y, z, 0.8, speed * 0.4, 2); }
+      if (speed > 4 && away < 60) gibs.spall(x, y + 0.2, z, 0, 1, 0, 2, 0.4);
+    } else {
+      const n = Math.min(landed.left, 3 + Math.round(size * 1.6));
+      landed.left -= n;
+      effects.crush(x, y, z, size, speed, n);
+      if (away < 160) gibs.rubble(x, y + 1.5, z, size * 0.9, 3 + Math.round(size), 1);
+      if (size > 2) flattenTrees(x, z, Math.max(body.hx, body.hz));
+      effects.shake = Math.min(1.5, effects.shake + Math.max(0, 1 - away / 70) * Math.min(0.5, size * speed * 0.006));
+    }
+    // A hundred of these in two seconds is one roar and a few blows on top.
+    if (speed > 3 && state.time - landed.sound > 0.07 && away < 260) {
+      landed.sound = state.time;
+      audio.crash(away, Math.min(1, 0.12 + size * speed * 0.016));
+    }
+  };
+  demolition.onOver = (x, y, z, height) => {
+    const away = Math.hypot(player.x - x, player.z - z);
+    effects.impact(x, y + 0.2, z, 0, 1, 0, 'wall');
+    if (away < 160) audio.crash(away, 0.3, true);
+    underneath(x, y, z, 1.2, height * 1.4, 0.3);
+  };
+
+  // Whoever is still there where a big piece comes to lie is not walled in.
+  demolition.falling.taken = (x, z, r) => {
+    const near = (o) => Math.hypot(o.x - x, o.z - z) < r;
+    return near(player) || soldiers.active.some((sd) => sd.alive && near(sd)) || mechs.active.some(near) || vehicles.active.some(near);
+  };
+
+  /** The dust that comes off whatever is in the air, a puff or two a frame. */
+  function fallingStep() {
+    demolition.eye.x = camera.position[0]; demolition.eye.z = camera.position[2];
+    demolition.falling.most = renderer.q.pieces; demolition.detail = renderer.q.rubble;
+    const list = demolition.falling.list;
+    if (!list.length) {
+      // While nothing is going on, the houses round here are read, and then
+      // the ones that are looked at however far away, so that the first shell
+      // at one of them does not have to do it.
+      if (state.mode === 'walk' && !demolition.busy && loop.frame - (state.warmed || 0) > 30) {
+        state.warmed = loop.frame;
+        if (!demolition.warm(player.x, player.z)) {
+          const e = camera.position, f = camera.forward, hit = world.raycast(e[0], e[1], e[2], f[0], f[1], f[2], 500);
+          if (hit && hit.kind === 'wall') demolition.warm(hit.x, hit.z, 45);
+        }
+      }
       return;
     }
-    const t0 = performance.now();
-    const changed = fineWalls(world, site.x, site.z, want, edge, inner);
-    state.refineMs = performance.now() - t0;
-    if (changed.length) tiles.refresh(changed);
+    for (let i = 0, n = Math.min(3, 1 + (list.length >> 4)); i < n; i++) {
+      const b = list[(Math.random() * list.length) | 0];
+      if (b.kind !== 'chunk' || b.vy > -2) continue;
+      if (Math.hypot(b.x - player.x, b.z - player.z) > 500) continue;
+      effects.crumble(b.x + (Math.random() - 0.5) * b.hx * 1.6, b.y + b.hy * 0.7, b.z + (Math.random() - 0.5) * b.hz * 1.6, Math.min(3.2, Math.cbrt(b.volume) * 0.7), b.vy * 0.4);
+    }
   }
-
-  // The big cuts in progress, and a few milliseconds of them a frame.
-  const refineJobs = [];
-  const REFINE_BUDGET_MS = 8;
-  function refineStep() {
-    if (!refineJobs.length) return;
-    const t0 = performance.now();
-    const changed = [];
-    while (refineJobs.length && performance.now() - t0 < REFINE_BUDGET_MS) {
-      const job = refineJobs[0];
-      if (job.at >= job.tiles.length) { refineJobs.shift(); continue; }
-      const index = job.tiles[job.at++];
-      if (job.cut(index)) changed.push(index);
-    }
-    state.refineMs = (state.refineMs || 0) + (performance.now() - t0);
-    if (changed.length) tiles.refresh(changed);
-  }
-
-  demolition.onRefine = refineSite;
-
-  demolition.onStage = (site, level, was) => {
-    scarTiles(site.x, site.z, site.radius);
-    const share = level - was;
-    const chunks = Math.min(40, 6 + Math.round(site.radius * share * 1.4));
-    const faces = facesAround(site.x, site.y + 2.5, site.z, site.radius);
-    // Each face breaks at its own height. The break line used to be the
-    // tallest wall anywhere in the site, and the chunks went down every
-    // face the rays found at that height: a rocket between a six storey
-    // block and the two storey house beside it dropped stone out of empty
-    // air twelve metres over the house. Measured, two chunks in five came
-    // from more than two metres above anything that was standing under them.
-    const broken = [];
-    for (const f of faces) {
-      const tall = world.tallestNear(f.x, f.z, 1.5);
-      if (tall < 2) continue;
-      broken.push({ ...f, tall, at: site.y + tall * (1 - was) });
-    }
-    let dustAt = site.y + 2;
-    if (broken.length) {
-      // Down the front of the building, a share of the chunks to each face,
-      // and a cloud at the foot of the nearest two: a facade coming down puts
-      // as much dust into the street as it does at the break.
-      const each = Math.max(2, Math.round(chunks / broken.length));
-      broken.sort((a, b) => a.t - b.t);
-      for (let i = 0; i < broken.length; i++) {
-        const f = broken[i];
-        gibs.rubble(f.x, f.at, f.z, Math.min(5, Math.max(2, site.radius * 0.3)),
-          each, f.tall * share);
-        if (i < 2) effects.dust(f.x, site.y + 3, f.z, site.radius * 0.3);
-        dustAt = Math.max(dustAt, f.at);
-      }
-    } else {
-      // Nothing found standing round the middle. Whatever is there comes off
-      // whatever is under the middle itself, and if that is nothing the
-      // chunks are kicked up off the ground rather than dropped out of the sky.
-      const tall = world.tallestNear(site.x, site.z, 4);
-      const at = site.y + Math.max(1, tall * (1 - was));
-      gibs.rubble(site.x, at, site.z, Math.min(site.radius, 6), Math.min(chunks, 12),
-        Math.max(1, tall * share));
-      dustAt = at;
-    }
-    effects.dust(site.x, dustAt, site.z, site.radius * (0.5 + share * 0.6));
-    // And the cloud a building makes coming down, which is most of what you
-    // see of it: it rolls out along the street at the height of a man and
-    // hangs there, grey and thick enough to hide the street behind it.
-    effects.collapseDust(site.x, site.y, site.z, site.radius * (0.4 + share * 0.8),
-      Math.max(6, dustAt - site.y));
-    const away = Math.round(Math.hypot(player.x - site.x, player.z - site.z));
-    audio.collapse(away, site.radius * (0.4 + share));
-    feed(level >= 1
-      ? `<i>collapsed</i> ${Math.round(site.radius * 2)} m across, ${away} m away`
-      : `<i>caving in</i> ${Math.round(level * 100)}%, ${away} m away`);
-  };
 
   fires.onFlame = (tree, strength) => effects.flame(tree.x, tree.y, tree.z, tree.height, strength);
   fires.onBurst = (tree) => {
@@ -11323,7 +11215,7 @@ async function main() {
       updateReactors(worldDt);
       warlordStep(worldDt);
       memorialStep();
-      refineStep();
+      fallingStep();
       bombStep(worldDt);
       runawayStep(worldDt);
       convoyStep(worldDt);
@@ -11588,7 +11480,7 @@ async function main() {
     updateReactors(worldDt);
     warlordStep(worldDt);
     memorialStep();
-    refineStep();
+    fallingStep();
     bombStep(worldDt);
     runawayStep(worldDt);
     convoyStep(worldDt);
@@ -12203,6 +12095,7 @@ async function main() {
   });
   loop.hold = () => gate.full();
 
+  rehearse(world, player.x, player.z);
   el.loading.classList.add('hidden');
   el.title.classList.remove('hidden');
   loop.start();
@@ -12230,7 +12123,7 @@ async function main() {
     world, renderer, tiles, camera, player, loop, state, landmarks, audio, input, minimap,
     combat, drones, weapon, effects, projectiles, reflex, jets, pickups, cheats, gibs, cars,
     trains, trainSpec: TRAIN,
-    demolition, demoSpec: DEMO, demoBite: bite, demoCrater: craterAt, travelSpec: TRAVEL,
+    demolition, demoSpec: DEMO, demoCrater: craterAt, travelSpec: TRAVEL,
     fires,
     explode(x, y, z, splash, body) { return explode(x, y, z, splash, body || null); },
     pickupSpecs: PICKUP,
@@ -12298,7 +12191,6 @@ async function main() {
     convoys, sendConvoy: (site, run, count) => sendConvoy(site, run, count), convoySpec: CONVOY,
     rigVehicle: (v, kind) => rig(v, kind), blowRemote: () => blowRemote(), rigging: () => rigging,
     leaveVehicle: (thrown) => leaveVehicle(!!thrown),
-    refineJobs, refineStep: () => refineStep(),
     bloodRain, gushes,
     poisonClouds, burningCount: () => burning.length,
     vehicles, vehicleSpec: VEHICLE,

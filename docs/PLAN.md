@@ -6288,7 +6288,7 @@ Asked for: "ich habe keine waffen im kampfjet".
   still for the picture, because a software renderer is slower than the
   streaks last) and [rockets](screenshots/jet-02-rockets.png) going in.
 
-## Plan: destruction that follows the structure (proposed, not built yet)
+## Plan: destruction that follows the structure (built in phase 157, stages A to D)
 
 Asked for: "plane eine noch dynamischere Zerstörungsfunktion es soll
 realistischer sein".
@@ -7006,6 +7006,128 @@ any tier, hour and weather, for comparing two states of a shader.
   [under the limes](screenshots/v2-13-linden.png),
   [a street at ten](screenshots/v2-14-night.png),
   [the main station](screenshots/v2-15-station.png).
+
+## 157. v2: a house comes down because nothing holds it up
+
+- This is the plan from after phase 148, stages A to D, built. Until now a
+  collapse was a circle on the ground: sixteen places at once bent the city
+  round them in the vertex shader, and which column came down was the throw
+  of a hash. All of that is gone (`bake.js`, `remesh.js`, the sites in the
+  shader), and there is an order of things in its place.
+- **What holds** (`src/game/lattice.js`). The city is ruled in columns four
+  metres square, each with the storeys of the house on it, so that a cell is
+  about a room. Nothing about storeys and walls is in the bundles, so the
+  cells are read back out of the triangles, a tile at a time, two
+  milliseconds each, while nobody is shooting: first where you stand, then
+  where you look. A room stands if its weight has a way to the ground,
+  straight down or across.
+  - Across is two rooms in brick and stone, four in concrete and glass, which
+    also stick out one and two past the last thing that holds them. Brick over
+    a gap carries itself as an arch, and only a triangle half as high as the
+    gap is wide hangs on the lintel
+    ([Masonry Design and Detailing](https://www.uop.edu.jo/PDF%20File/uop%20%5BArchitecture_Ebook%5D_Masonry_Design_and_Detailing_For_Architects_and_Contractors-20615_Part185.pdf),
+    [when that is so](https://www.cmha.org/resource/tek-17-01d/),
+    [brick arches](https://www.gobrick.com/media/file/31a-structural-design-of-brick-masonry-arches.pdf)),
+    as long as there is wall enough on either side. How many rooms that comes
+    to is my reckoning, not theirs.
+  - What hangs weighs on what it hangs on. Past two to three times what it was
+    built to carry a room creaks for a second or two, and then what hangs tears
+    off. It does not take the room with it. Buildings can be designed so that
+    a collapse ends where a joint gives way before what it joins
+    ([Starossek](https://www.tuhh.de/bs/prof-uwe-starossek/publications/progressive-collapse),
+    [a project after him](https://cordis.europa.eu/project/id/101000396/results));
+    here all of them are, because the other way round one hole ran through a
+    glass block from end to end.
+  - A tower is stiff. If a whole side of its foot goes, the rooms along the cut
+    carry more than the ones across from them, by the rule for a post that is
+    loaded off its middle
+    ([P/A and M/S](https://skyciv.com/docs/skyciv-foundation/isolated-footings/footing-subject-in-eccentricity/)).
+    When that is too much they are crushed, and the tower goes over that side
+    in one piece, breaks up on the way and lands on whatever is there.
+    Demolition crews do that on purpose: weaken the foot on one side and it
+    turns that way
+    ([the hinge method](https://www.forconstructionpros.com/equipment/article/21133055/national-demolition-association-what-is-the-hinge-method-for-controlled-demolition)).
+    From which height it applies, twenty four metres and one and a half times
+    the width, is my choice: I found no figure for it.
+- **What a hit does.** It is measured to each room, not to a point on the map,
+  and falls with the square of the distance inside a fixed radius, so that
+  what lies on a room counts and what lies two rooms off hardly does. Real
+  pressure falls off quickly too
+  ([FEMA 426](https://www.scribd.com/doc/238029336/fema426-ch4)), by a law of
+  the distance and the size of the charge
+  ([NASA](https://ntrs.nasa.gov/api/citations/19670030622/downloads/19670030622.pdf),
+  [DTIC](https://apps.dtic.mil/sti/tr/pdf/AD0481144.pdf)); the square is a
+  game's way of saying it. A rocket opens two or three rooms of brick and one
+  of concrete, a grenade one now and then, a rifle leaves a dent, and all of it
+  adds up in the room it was done to.
+- **What is left** (`src/game/cut.js`). The bytes a tile came with are not
+  written to any more. What has gone is kept as a list, and the tile is put
+  together from the two whenever the list changes. Where a room beside a gap
+  still stands you see into it: the floor broken off, the ceiling, how thick
+  the wall is, and the wallpaper of whoever lived there, or their tiles
+  (`src/shaders/inside.js`). A break shows courses of brick, blocks of stone,
+  or concrete with the steel sticking out. A shell hole is a hole, for the eye,
+  for a bullet and for you.
+- **What comes down** (`src/game/falling.js`, `src/render/wreck.js`). Rooms
+  with the windows still in them, crushed from below as they land, and slabs
+  off their fronts that fly, turn over, knock a corner and come to lie on the
+  slope. What they land on takes damage: the next house, a car, a lamp,
+  whoever stands there. Then they lie about. You can stand behind a big one
+  until somebody shoots that away too, and what lay on a floor goes when the
+  floor does. Up to 640 pieces are drawn at ultra and 128 at low, in one call.
+- **What it leaves** (`src/game/heap.js`). A third of the volume of the house.
+  FEMA reckons debris that way, length by width by height by 0.33
+  ([FEMA 329](https://portal.ct.gov/-/media/demhs/_docs/leop/fema329debrisestimatingfieldguidepdf.pdf)),
+  the third being for the air in the rooms
+  ([Berks County](https://berkspa.gov/getmedia/dd901a9a-4514-4d93-be92-95ca9fed4f06/Debris-Management-Operations.pdf)).
+  It slides until it lies at 36 degrees, between the
+  [figures](https://www.engineeringtoolbox.com/dumping-angles-d_1531.html) for
+  concrete, 30, brick, 40, and rubble, 45, and is ground from then on: you
+  climb it, a tank climbs it, a shell goes off on it.
+- **Craters** are cut out of the street itself (`src/game/ground.js`), in edges
+  short enough for the size of the hole, and one that is deep enough beside a
+  house takes its footing. What was laid there is gone, a slab, a sett or a
+  plate of asphalt at a time, what is left round the edge has cracked and lies
+  askew, and under it is sand.
+- Both switches in the menu work as they did. A district that is let go comes
+  back as it was left, and the memorial comes back whole.
+- What went wrong, for the next time:
+  - The first law for a hit was a straight line to the nearest corner of a
+    room, and one rocket took three columns with every storey on them.
+  - Rooms that carried too much used to be crushed, so the next ones had more
+    to carry, and so on through the house for fifteen seconds. A unit test
+    counts the rooms now.
+  - The tower at Potsdamer Platz went over and left a strip of itself standing,
+    a hundred metres high and four wide. It was in the next tile, and nobody
+    had read that yet.
+  - Half a road lay over a crater like a lid. A road is kept in one piece by
+    the tile its middle is in, and only the tiles under the hole were dug.
+    The old destruction had that too.
+  - A check said that a hole eighteen metres across took 195 rooms. It took 21.
+    The rest was a tank from the check before it, which nobody was in any more
+    and which was still going.
+  - A Titan would not fire its last gun. Its EMP bomb used to fly through the
+    hole its cannon had made in the street front across from it. Now the front
+    is still there, thirty metres off, and the pulse stops the one who fired it.
+  - Cornices have an underside now, or you saw the sky through them from
+    below. That is in the builder, so the live city gets it with its next
+    build.
+- Cost on this machine, which has four cores and draws in software. While the
+  game loads it knocks a corner off a house nobody is looking at and puts it
+  back, so that the code has run once: a third of a second. After that a
+  rocket is 1 to 16 ms to work out, 60 at worst. What falls takes less than a
+  millisecond a step for a corner of a house and 1 to 7 for the tower, 2817
+  rooms and up to 369 pieces, but the step in which it lets go takes 140, and
+  the one in which a warhead does 205. Those are hitches one can see.
+- Checks: lattice.test.mjs twelve, cut.test.mjs ten, heap.test.mjs eight,
+  ground.test.mjs five and demolition.test.mjs twenty four, on a town of its
+  own put through the real builder. All twelve browser suites on this state.
+- Screenshots: [a rocket into a corner](screenshots/v2-16-corner.png),
+  [a front in the air](screenshots/v2-17-blast.png),
+  [the rooms behind it](screenshots/v2-18-rooms.png),
+  [a tower going over](screenshots/v2-19-tower.png),
+  [what it left](screenshots/v2-20-heap.png),
+  [a crater](screenshots/v2-21-crater.png).
 
 ## CI: the woods put the site over a gigabyte
 

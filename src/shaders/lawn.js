@@ -18,7 +18,7 @@ import { VERSION, CAMERA_BLOCK, NOISE } from './common.js';
 import { GBUFFER_OUT } from './gbuffer.js';
 import { COLLAPSE } from './world.js';
 import { LAWN_GREEN } from './green.js';
-import { MAT, POS_SCALE, HEIGHT_SCALE, FACADE_FLAG } from '../shared/constants.js';
+import { MAT, POS_SCALE, FACADE_FLAG } from '../shared/constants.js';
 
 /** How large a patch is, in metres. */
 export const PATCH = 2;
@@ -28,7 +28,6 @@ precision highp float;
 precision highp int;
 layout(location = 0) in ivec3 aPos;
 layout(location = 3) in uvec4 aPacked;
-layout(location = 4) in uint aHeight;
 uniform vec3 uTileOrigin;
 uniform vec4 uMapAt;      // xz of its middle, half its size, and the height it counts from
 ${COLLAPSE}
@@ -37,11 +36,8 @@ out float vHigh;
 out float vBurnt;
 void main() {
   vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)} + uTileOrigin;
-  vec3 n = vec3(0.0, 1.0, 0.0);
   bool ground = (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u;
-  if (uCollapseCount > 0 && !((aPacked.w & ${FACADE_FLAG.RUBBLE}u) != 0u && !ground)) {
-    applyCollapse(p, n, ground, float(aHeight) * ${(1 / HEIGHT_SCALE).toFixed(8)});
-  }
+  if (uCollapseCount > 0 && ground) p.y += craterShift(p.xz);
   vMat = aPacked.x;
   vHigh = p.y - uMapAt.w;
   vBurnt = ground ? float(aPacked.z) / 255.0 : 0.0;

@@ -217,7 +217,8 @@ export function facadeBand(mesh, ring, y, height, out, mat, seed, hgt, minEdge =
     const u1 = mesh.vertex(b[0], y, b[1], 0, -1, 0, run + len, 0, mat, seed, 0, flags, hgt, 120);
     const u2 = mesh.vertex(bx, y, bz, 0, -1, 0, run + len, ob, mat, seed, 0, flags, hgt, 120);
     const u3 = mesh.vertex(ax, y, az, 0, -1, 0, run, oa, mat, seed, 0, flags, hgt, 120);
-    mesh.quad(u0, u1, u2, u3);
+    // Facing down, to whoever looks up at it from the street.
+    mesh.quad(u3, u2, u1, u0);
     run += len;
   }
 }
@@ -225,7 +226,8 @@ export function facadeBand(mesh, ring, y, height, out, mat, seed, hgt, minEdge =
 /**
  * How far a point on a wall can be moved out along the wall's normal and
  * still be in the same four metre column of the world as the wall, up to
- * `out`. The columns are the collapse's (src/shaders/world.js, bake.js).
+ * `out`. The columns are the lattice's (src/game/lattice.js), in which a
+ * house is held up and comes down.
  */
 export function inColumn(x, z, nx, nz, out, cell = 4) {
   let t = out;

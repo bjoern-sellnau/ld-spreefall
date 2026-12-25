@@ -2099,6 +2099,9 @@ async function run() {
         s.holdFire(false);
         for (let k = 0; k < 120; k++) s.fixedForTest(1 / 60);
         rows.push({ id: `${key} ${arm.id}`, fired: m.mags[i] < arm.magazine });
+        // Its own EMP bomb goes off on the front across the street, which is
+        // near enough to stop the one that fired it for seven seconds.
+        m.stun = 0;
         s.projectiles.clear(); s.jets.reset();
       }
       s.toggleVehicle();

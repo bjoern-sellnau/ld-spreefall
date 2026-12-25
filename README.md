@@ -236,8 +236,8 @@ field nothing can be damaged. A blast there or one that reaches into it brings
 no stele down, digs no crater, sets no tree alight and leaves no scorch mark,
 while the street outside the circle comes down as it would anywhere else. The
 field is a low dome of hexagons, faint until something lands on it and then lit
-from the point of the hit outward. It is enforced in the shader, the baked
-ruins, the collision and the ground alike, and the combat test checks each.
+from the point of the hit outward. It is enforced for the walls, the ground,
+the picture of both and what you bump into, and the combat test checks each.
 
 What is under the hood:
 
@@ -466,8 +466,8 @@ The two destruction switches are separate because the two halves of a blast
 are separate: a warhead with the buildings switch off digs its crater in a
 square where every frontage is still standing, and with the ground switch off
 it brings the block down onto a street that stays level. Both are honoured by
-the picture, by the collision and by the ruin that is written into the city
-afterwards, so what you walk on is always what you can see.
+the picture and by the collision, which are put together from the same list, so
+what you walk on is always what you can see.
 
 What the seven gore switches actually are:
 
@@ -1112,56 +1112,52 @@ or a kiosk down, and then it shelters nobody.
 
 ## Destruction
 
-Buildings come down, and the ground craters. This section used to say the
-opposite, and the reasoning for that is still in `docs/PLAN.md`, because the
-constraint that drove it has not changed: the city is baked into per tile
-vertex buffers at build time, and nothing here rebuilds geometry in the middle
-of a frame. What happens instead is that the vertex shader bends the city
-around a short list of collapse sites.
+A house comes down because nothing holds it up any more, and only that part of
+it. The city is still baked into per tile vertex buffers at build time and the
+bundles still know nothing about storeys or rooms, so the game reads them back
+out of the triangles while nobody is shooting: the city is ruled in columns
+four metres square, each with the storeys of the house on it, which makes a
+cell about a room.
 
-- **A building comes apart in stages, from the top.** Damage accumulates on a
-  22 m grid, about the width of one Berlin apartment block. Each step takes
-  another quarter off: the shader cuts the building back to the share of its
-  own height that is left, so at a quarter gone it is the top quarter that is
-  missing and the storeys below it are still a building with windows in them.
-  Five rockets into the same frontage take it from standing to a heap, one
-  piece at a time, and each step throws its own rubble off the line it broke
-  at and makes its own noise.
-- **A collapse pulls what is above the cut down onto what is below it** and
-  pushes it outward, with a per vertex scatter, so a facade folds into a heap
-  rather than squashing flat. The normals go to vertical, the render goes to
-  broken concrete and brick dust, and the lit windows go out, but only for the
-  part that moved. The shadow pass runs the same displacement, or a flattened
-  building would go on casting a standing shadow. A big collapse rolls
-  outward from its middle rather than dropping flat.
-- **The collision follows, partway through the fall rather than at the end**,
-  so you are never stopped by a wall that is visibly no longer there. Walls
-  are stored as one quad per building edge and an edge can be thirty metres
-  long, so the first time a collapse touches a tile its long walls are cut
-  into five metre pieces; otherwise a whole facade would open up or not
-  depending on which side of the blast its midpoint happened to be. Each piece
-  then loses its own height, measured from what it was before any of this
-  started.
-- **A warhead craters the ground, and the crater is nothing like the size of
-  the blast.** A hundred and seventy metres of blast digs a hole thirty six
-  metres across and eleven deep, with a ring of thrown up ground around the
-  lip and flat street again well inside the collapse. The collision height
-  field is dug with the same profile the vertex shader draws, so a crater you
-  can see is a crater you can walk into. Small blasts do not crater at all:
-  the ground mesh is a 12.5 m grid, so a hole eight metres across would have
-  no vertices to move and would be an invisible trap in the collision.
-- **The rubble has weight.** A lump of concrete lands once and stays where it
-  fell; a lighter piece skips. Whatever is still sliding rolls as it goes, and
-  the roll is what takes the last of the speed out of it. Pieces come off the
-  line the building broke at rather than out of the ground, and they pile up
-  towards the middle of a collapse rather than lying flat across it.
-- **Sixteen sites at once.** A new collapse that overlaps an old one grows it
-  rather than taking a slot, and when all sixteen are taken the nearest one
-  swallows the new one. Nothing is ever evicted, because evicting a site would
-  stand a flattened building back up. An undamaged city leaves the count at
-  zero and the vertex shader skips the loop entirely, so nobody pays for this
-  until they have knocked something down.
-- The memorial does not come down, by the same rule as everything else.
+- **A room stands if its weight has a way to the ground**, straight down or
+  across to the next column that does: two rooms in brick and stone, four in
+  concrete and glass. Brick arches over a gap, concrete slabs stick out a
+  little past what holds them. Shoot the corner out of a ground floor and the
+  corner above it comes down and the rest of the house stays. What hangs on a
+  room that cannot carry it makes it creak for a second or two, and then it
+  tears off.
+- **Damage is done to rooms, and it adds up.** A rocket opens two or three
+  rooms of a brick house and one of a concrete one, a grenade one now and
+  then, a burst of fire leaves dents and holes, and five rockets into one
+  front take it apart where they land and nowhere else.
+- **You see into what is left.** Where a room beside a gap still stands there
+  is its floor, broken off, its ceiling, how thick the wall is, and somebody's
+  wallpaper. The break shows bricks, blocks of stone, or concrete with the
+  steel sticking out of it. A shell hole is a hole for the eye, for a bullet
+  and for you.
+- **What falls is a body.** Rooms come down with the windows still in them and
+  are crushed from below as they land; slabs of the front fly, turn over,
+  knock a corner and come to lie on the slope. They take the next house with
+  them if they hit it, or a car, or whoever is standing there. A tower whose
+  foot has been shot away on one side goes over that side in one piece.
+- **It leaves a heap**, a third of the volume of the house, which slides until
+  it lies no steeper than rubble does. It is ground from then on: you climb
+  it, a tank climbs it, a shell goes off on it. The larger pieces on top are
+  cover until somebody shoots them away too.
+- **Holes in the street** are cut into the ground itself, in edges short enough
+  for the size of the hole, from a metre or so across to the thirty six metres
+  of a warhead. The slabs, setts or asphalt are gone from them, what is left
+  round the edge has cracked and lies askew, and under it is sand. A deep one
+  beside a house takes its footing.
+- **The bytes a tile came with are never written to.** What has gone is kept
+  as a list and the tile is put together from the two whenever the list
+  changes, the picture and the walls you bump into from the same one. A
+  district you leave and come back to is as you left it.
+- The memorial does not come down, unless you are inside its field to do it,
+  and it is whole again when you have gone.
+
+Where the numbers come from, what is a source and what is a choice, and what
+went wrong on the way is in `docs/PLAN.md`, phase 157.
 
 ## Trees burn
 
@@ -1435,16 +1431,9 @@ work, because the shadow line under a projecting band is what makes a frontage
 read as relief. Only in the middle, where you walk: it costs a quarter of the
 triangles of that district and is only worth that from the pavement.
 
-**A shell opens the wall it goes off against.** A hole is a `discard` inside
-the same ragged noise edge the shader already drew the soot with, so the rim
-and the scorching are the same shape and it reads as torn rather than cut. The
-tiles round a blast are drawn a second time inside out, which is what fills
-the hole with the inside of the building instead of the sky. Measured by
-drawing the frame twice, once with the hole and once with the same scar at
-nought: 2.31 m of hole and 40.5 per cent of the frame different between them.
-Two limits worth knowing: the hole is in the picture only, so the collision
-still has the wall whole and a shot through it stops, and it lives as long as
-the sixteen most recent blast marks. What is permanent is the collapse.
+**A shell opens the wall it goes off against.** For good, and in the
+collision as well as in the picture: the room behind it is there to be seen
+and to be shot through. How that works is under Destruction above.
 
 **The city streams.** Walking into another district used to be a card and a
 wait. The neighbour now comes down while you are still nine hundred metres

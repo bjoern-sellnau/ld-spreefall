@@ -62,9 +62,16 @@ Wall wallHere() {
   if (dot(ax, w.run) * du.x + dot(ay, w.run) * du.y < 0.0) w.run = -w.run;
   vec3 v = normalize(vWorld - uCamPos.xyz);
   // Never quite nought in any of the three, they are divided by.
-  w.look = vec3(dot(v, w.run), v.y, max(-dot(v, n), 0.03));
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  if ((vFlags & FLAG_WRECK) != 0u) {
+    // It can lie any way up, so which way is up on it comes from the chart.
+    vec2 dv = vec2(dFdx(vUv.y), dFdy(vUv.y));
+    vec3 along = (ax * dv.y - ay * dv.x) * sign(du.x * dv.y - du.y * dv.x);
+    if (dot(along, along) > 1e-12) { w.run = normalize(along - n * dot(along, n)); up = cross(n, w.run); up *= dot(ax, up) * dv.x + dot(ay, up) * dv.y < 0.0 ? -1.0 : 1.0; }
+  }
+  w.look = vec3(dot(v, w.run), dot(v, up), max(-dot(v, n), 0.03));
   w.look.xy += vec2(w.look.x < 0.0 ? -1e-4 : 1e-4, w.look.y < 0.0 ? -1e-4 : 1e-4);
-  w.sun = vec3(dot(uSunDir.xyz, w.run), uSunDir.y, dot(uSunDir.xyz, n));
+  w.sun = vec3(dot(uSunDir.xyz, w.run), dot(uSunDir.xyz, up), dot(uSunDir.xyz, n));
   w.step_ = vec4(dFdx(vUv), dFdy(vUv));
   w.px = max(fwidth(vUv.x), fwidth(vUv.y));
   w.bent = n;
@@ -455,7 +462,7 @@ Surface shopFront(vec3 wall, float rough, float x, float h, float bay, float id,
   const float PIER = 0.30, TOP = 2.86;
   float mid = X - wide * 0.5, halfW = wide * 0.5 - PIER;
 
-  if (h > 2.98 && h < 3.72 && abs(mid) < halfW + 0.06) {
+  if (bare < 2 && h > 2.98 && h < 3.72 && abs(mid) < halfW + 0.06) {
     // The board. Letters stand out from it a little, so the light catches them.
     vec3 back = boardOf(more.y), ink = dot(back, vec3(0.33)) > 0.25 ? vec3(0.03, 0.03, 0.035)
       : more.z < 0.55 ? vec3(0.78, 0.76, 0.70) : more.z < 0.8 ? vec3(0.80, 0.55, 0.12) : vec3(0.70, 0.10, 0.07);
@@ -482,6 +489,7 @@ Surface shopFront(vec3 wall, float rough, float x, float h, float bay, float id,
   vec2 at = vec2(mid, h);
   vec3 side;
   if (h < 0.0) return s;
+  if (!gl_FrontFacing) { if (h > 0.46) discard; return s; }
   if (w.px < 0.22 && reveal(at, halfW, TOP, 0.24, w.look, side)) {
     vec3 n = side.x != 0.0 ? w.run * side.x : side;
     return trimOf(wall * 0.92, n, rough, 0.6, w);
@@ -510,6 +518,8 @@ Surface shopFront(vec3 wall, float rough, float x, float h, float bay, float id,
     bar = edge < 0.045 || at.y < 0.53 || at.y > TOP - 0.07;
   }
   if (bar) return trimOf(frame, vNormal, 0.45, shaded, w);
+  // The glass of a shop is the first to go, and it goes all at once.
+  if (bare > 0) discard;
 
   // Shops keep their lights on by day as well. It is only that nobody sees.
   vec3 tint = sort == 1 ? vec3(1.0, 0.70, 0.40) : sort == 0 ? vec3(0.92, 1.0, 1.0) : vec3(1.0, 0.86, 0.68);
@@ -530,7 +540,7 @@ bool houseDoor(float x, float h, float bay, float id, vec3 wall, float rough, Wa
   float mid = x - (k + 0.5) * every;
   const float HALF = 0.78, TOP = 2.75;
   s = trimOf(wall, w.bent, rough, 0.0, w);
-  if (h < 0.0 || h > TOP + 0.14 || abs(mid) > HALF + 0.14) return false;
+  if (h < 0.0 || h > TOP + 0.14 || abs(mid) > HALF + 0.14 || !gl_FrontFacing) return false;
   w.lit = w.px < 0.30 && w.sun.z > 0.0 ? shadowFactor(vWorld, w.sun.z, vViewDist) : 0.0;
   if (abs(mid) > HALF || h > TOP) { s.albedo = mix(wall, vec3(0.52, 0.50, 0.46), 0.6); return true; }
   vec2 at = vec2(mid, h);
@@ -545,6 +555,7 @@ bool houseDoor(float x, float h, float bay, float id, vec3 wall, float rough, Wa
   float half_ = abs(at.x);                          // from the middle, where the two wings meet
   vec2 leaf = vec2(abs(half_ - 0.40), abs(at.y - 1.52));
   bool glass = (leaf.x < 0.20 && leaf.y < 0.42) || (at.y > 2.28 && at.y < 2.66 && half_ < 0.70);
+  if (glass && bare > 0) discard;
   if (glass) {
     // The stairs behind it, with a light on a timer.
     float on = step(0.45, hash12(vec2(k + floor(uCamPos.w / 47.0), id * 7.0)));
@@ -571,7 +582,9 @@ Surface facade(vec3 base, int wallKind) {
   bool mon = (vFlags & FLAG_LANDMARK) != 0u;
   float total = max(vHeight, 3.0), levels = max(float(vLevels), 1.0);
   // What stands on the street is carried on a little below it.
-  bool street = vUv.y - vWorld.y > 0.35;
+  // A piece that has come off cannot be asked where it is: it was written
+  // down on it when it was cut.
+  bool street = (vFlags & FLAG_WRECK) != 0u ? (vFlags & 1u) != 0u : vUv.y - vWorld.y > 0.35;
   float x = vUv.x, y = vUv.y - (street ? ${SKIRT} : 0.0);
 
   // --- the wall itself -----------------------------------------------------
@@ -603,6 +616,7 @@ Surface facade(vec3 base, int wallKind) {
   } else {
     wall = base * (1.0 - fbm(vec2(x * 0.5, y * 0.5) + seedF * 3.0) * 0.14);
   }
+  if (bare == 2) { wall = base; rough = 0.92; }
   wall *= wg.albedo * (0.88 + 0.12 * wg.ao);
   // Where the street splashes it, and where nothing washes it under the eaves.
   if (street) wall *= mix(0.72, 1.0, smoothstep(0.0, 1.3, y + (wg.albedo - 1.0) * 0.6));
@@ -620,8 +634,6 @@ Surface facade(vec3 base, int wallKind) {
   Wall w = wallHere();
   w.bent = bent;
   Surface s = trimOf(wall * shade, bent, rough, 0.0, w);
-  // From behind there is no window in a wall.
-  if (!gl_FrontFacing) return s;
 
   // --- what kind of house it is --------------------------------------------
   float bay = mon ? mix(5.0, 7.0, rnd) : mix(2.5, 3.6, rnd);
@@ -677,8 +689,17 @@ Surface facade(vec3 base, int wallKind) {
     reach = halfW * sqrt(max(1.0 - t * t, 0.0));
   }
   bool inside_ = there && abs(at.x) < reach && at.y > 0.0 && at.y < tall;
+  // From behind it is a hole, and what one sees through it is the street.
+  if (!gl_FrontFacing) { if (inside_) discard; return s; }
   if (!inside_) {
     vec3 c = s.albedo;
+    if (bare == 2) {
+      // A window board, and a radiator under it.
+      if (there && abs(at.x) < halfW + 0.05 && at.y < 0.0 && at.y > -0.05) c = vec3(0.60, 0.58, 0.54);
+      else if (there && abs(at.x) < halfW * 0.86 && at.y < -0.14 && at.y > -0.74) c = vec3(0.52, 0.51, 0.47) * (abs(fract(at.x / 0.055) - 0.5) > 0.32 ? 0.5 : 1.0);
+      s.albedo = c;
+      return s;
+    }
     if (there && w.px < 0.12) {
       // Round an old window a moulding, over it a ledge, under it a sill, and
       // under that what the rain has carried off it.
@@ -705,6 +726,7 @@ Surface facade(vec3 base, int wallKind) {
   float deep = mon ? 0.35 : old ? 0.17 : 0.11;
   w.lit = w.px < 0.30 && w.sun.z > 0.0 ? shadowFactor(vWorld, w.sun.z, vViewDist) : 0.0;
   vec3 side;
+  if (bare == 2) deep = 0.26;
   if (w.px < 0.10 && !(mon && at.y > tall * 0.70) && reveal(at, halfW, tall, deep, w.look, side)) {
     vec3 n = side.x != 0.0 ? w.run * side.x : side;
     vec3 c = side.y > 0.5 ? vec3(0.42, 0.42, 0.41) : mix(wall, vec3(0.60, 0.58, 0.54), 0.35);
@@ -720,12 +742,19 @@ Surface facade(vec3 base, int wallKind) {
   float edge = min(fract(gx), 1.0 - fract(gx)) * 2.0 * halfW / parts;
   float rim = min(halfW - abs(at.x), min(at.y, tall - at.y));
   float thick = max(0.032, w.px * 0.35);
+  // Glass near a blast is gone, but for what sticks in the frame, and the
+  // frame of one in two of what came down with its wall.
+  float splinter = 0.05 + 0.20 * vnoise(at * 6.5 + own.xy * 43.0);
+  bool out_ = bare > 0 || shattered > 0.12 + 0.55 * own.y;
+  if (bare == 1 && own.x < 0.5) discard;
   if (rim < 0.055 || edge < thick || abs(at.y - cross_) < thick * 1.2) {
     vec3 n = normalize(vNormal + w.run * clamp((edge - 0.018) * 9.0, -0.3, 0.3) * step(0.055, rim));
     return trimOf(paint, n, 0.5, shaded, w);
   }
 
-  vec3 lamp = lampOf(cell, id, mon ? 0.55 : 0.40);
+  if (bare > 0) discard;
+
+  vec3 lamp = lampOf(cell, id, mon ? 0.55 : 0.40) * (out_ ? 0.0 : 1.0);
   vec3 seen = lamp * 0.30 + w.sky * 0.022;
   float fine = 1.0 - smoothstep(0.07, 0.22, w.px);
   if (fine > 0.0) {
@@ -734,7 +763,7 @@ Surface facade(vec3 base, int wallKind) {
     float first = two > 1.5 ? floor(col * 0.5) * 2.0 : col;
     if (two > 1.5) {
       vec2 room = vec2(first, row);
-      lamp = lampOf(room, id, 0.40);
+      lamp = lampOf(room, id, 0.40) * (out_ ? 0.0 : 1.0);
       own.z = hash12(room * 0.77 + id * 41.0 + 9.0);
     }
     vec3 box = vec3(bay * two, storey - 0.28, mon ? 9.0 : 3.6 + 1.6 * own.z);
@@ -745,6 +774,12 @@ Surface facade(vec3 base, int wallKind) {
     // The cloth hangs a hand behind the glass.
     vec4 cloth = curtainAt(at + w.look.xy * (0.09 / w.look.z), halfW, tall, own.xy, lamp, w);
     seen = mix(seen, mix(room, cloth.rgb, cloth.a), fine);
+  }
+  if (out_ && min(rim, edge) - 0.05 > splinter) {
+    s = trimOf(vec3(0.0), vNormal, 1.0, 0.0, w);
+    s.emissive = seen * 0.8;
+    isPane = true;
+    return s;
   }
   float mirrors = old ? 0.15 : 0.13;
   return paneOf(seen, mirrors, (own.yz - 0.5) * (old ? 0.022 : 0.010), old ? 0.030 : 0.0);
@@ -757,6 +792,7 @@ Surface glassPanel() {
   Surface s;
   vec2 p = vec2(vUv.x / 1.5, vUv.y / 3.4), f = fract(p);
   Wall w = wallHere();
+  if (bare > 0 && min(f.x, 1.0 - f.x) > 0.04 && min(f.y, 1.0 - f.y) > 0.03) discard;
   float edge = min(min(f.x, 1.0 - f.x) * 1.5, min(f.y, 1.0 - f.y) * 3.4);
   s.metallic = 0.0; s.emissive = vec3(0.0); s.normal = vNormal;
   // Small things of glass, lanterns and shelters, have no floors in them.

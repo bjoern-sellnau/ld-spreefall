@@ -82,6 +82,12 @@ export class World {
     // crater in the game was kept shallow enough to be a dent.
     this.craters = new Map();
     this.craterKeys = new Map();
+    // What lies on the ground where something has come down, if there is
+    // anything: see src/game/heap.js. The demolition puts it here.
+    this.heaps = null;
+    // And the big pieces on top of that, which are something to bump into:
+    // fn(tile index) hands out their walls, or nothing.
+    this.lying = null;
     // Trees that have burnt down, by tile index and ordinal within the tile.
     // Kept on the world rather than in the bundle bytes, because the bundle
     // is what a reload reads and a reload is meant to bring the city back.
@@ -615,7 +621,27 @@ export class World {
     const index = this.tileIndex(cx, cz);
     if (index < 0) return 0;
     if (!this.heightField(index)) return this._edgeHeight(index, cx, cz);
+    const earth = this._sampleGround(index, cx, cz) + this.craterOffset(index, cx, cz);
+    return this.heaps ? earth + this.heaps.at(cx, cz) : earth;
+  }
+
+  /** The same without the rubble that lies on it: the ground itself, holes and all. */
+  earthHeight(x, z) {
+    const cx = Math.min(this.maxX - 0.001, Math.max(this.minX, x));
+    const cz = Math.min(this.maxZ - 0.001, Math.max(this.minZ, z));
+    const index = this.tileIndex(cx, cz);
+    if (index < 0) return 0;
+    if (!this.heightField(index)) return this._edgeHeight(index, cx, cz);
     return this._sampleGround(index, cx, cz) + this.craterOffset(index, cx, cz);
+  }
+
+  /** And as it was built, before anything was dug in it. */
+  builtHeight(x, z) {
+    const cx = Math.min(this.maxX - 0.001, Math.max(this.minX, x));
+    const cz = Math.min(this.maxZ - 0.001, Math.max(this.minZ, z));
+    const index = this.tileIndex(cx, cz);
+    if (index < 0) return 0;
+    return this.heightField(index) ? this._sampleGround(index, cx, cz) : this._edgeHeight(index, cx, cz);
   }
 
   /** What the craters over a tile do to the ground at a point in it. */
@@ -793,6 +819,17 @@ export class World {
       segs[i * 6 + 4] = view.getInt16(p + 8, true) / 32;
       segs[i * 6 + 5] = view.getInt16(p + 10, true) / 32;
       p += 12;
+    }
+    return this.setWalls(index, segs);
+  }
+
+  /** The walls of a tile from now on, and whatever lies about in it with them. */
+  setWalls(index, segs) {
+    const more = this.lying ? this.lying(index) : null;
+    if (more && more.length) {
+      const all = new Float32Array(segs.length + more.length);
+      all.set(segs); all.set(more, segs.length);
+      segs = all;
     }
     this.collisionCache.set(index, segs);
     return segs;
@@ -1113,6 +1150,17 @@ export class World {
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
+  }
+
+  /** Where the trees stood that have gone from a tile. */
+  deadTrunks(index) {
+    const dead = this.deadTrees.get(index), rec = this.tiles[index];
+    if (!dead || !rec) return [];
+    const [ox, oz] = this.tileOrigin(index);
+    return [...dead].map((i) => {
+      const o = rec.trOff + i * 8;
+      return [rec.view.getInt16(o, true) / 64 + ox, rec.view.getInt16(o + 4, true) / 64 + oz];
+    });
   }
 
   /**

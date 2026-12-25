@@ -34,6 +34,12 @@ export const MAT = {
   STELE: 15,      // the memorial concrete, deliberately darker than the rest
   GOLD: 16,       // gilded bronze: the Victoria, and the rings on her column
   WOODLAND: 17,   // the floor of a wood, and the dark of its crowns past where trees are drawn
+  // What a house is on the inside, once it is torn open. Never in a bundle:
+  // src/game/cut.js puts it where a gap lets you see it. The wall behind a
+  // front has a number for each kind of front, because its windows are where
+  // that one has them.
+  INSIDE: 18,
+  LINING: 19,     // to 22: plaster, stone, brick, concrete
 };
 
 export const MATERIAL_NAMES = Object.keys(MAT);
@@ -74,6 +80,9 @@ export const FACADE_FLAG = {
   // the further away it is, by about what the depth buffer loses, and a plane
   // nobody can see is a plane that can go as deep as it likes.
   BASE: 64,
+  // Come off its house: the front of it still shows, but the glass has gone
+  // out of it and there is dust all over. Only ever set by the game.
+  WRECK: 128,
 };
 
 export const SPAWN = {

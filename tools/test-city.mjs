@@ -223,37 +223,79 @@ async function run() {
     `${missing.before} m with the tile, ${missing.after} m without it`);
 
   // --- damage adds up ------------------------------------------------------
-  const adds = await page.evaluate(() => {
+  // Seven rockets into the same place on a front, and after each of them how
+  // many of the house's rooms have gone. A house is asked for, rather than a
+  // coordinate that might be an empty square.
+  await page.evaluate(() => {
     const s = window.spreefall;
+    window.Ruin = {
+      /** The nearest front a ray from the player meets, seen square on, of a house that is tall enough. */
+      front(tall = 14, near = 8, far = 110) {
+        let best = null;
+        for (let i = 0; i < 120; i++) {
+          const a = (i / 120) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+          const h = s.world.raycast(s.player.x, s.player.y + 2.2, s.player.z, dx, 0, dz, far);
+          if (!h || h.kind !== 'wall' || h.t < near || -(dx * h.nx + dz * h.nz) < 0.7) continue;
+          if (s.world.tallestNear(h.x - h.nx, h.z - h.nz, 2) < tall || s.combat.isShielded(h.x, h.y, h.z)) continue;
+          const c = s.demolition.damageAt(h.x - h.nx * 0.5, h.z - h.nz * 0.5);
+          if (!c || !c.house || (best && h.t > best.t)) continue;
+          best = { x: h.x, y: h.y, z: h.z, nx: h.nx, nz: h.nz, t: h.t, kind: c.house };
+        }
+        return best;
+      },
+      /** Rooms that are not there any more, within so far of a place. */
+      gone(x = 0, z = 0, r = Infinity) {
+        const L = s.demolition.lattice;
+        let n = 0;
+        for (const c of L.cols.values()) {
+          if (!c.ys || Math.hypot(L.xOf(c.cx) + 2 - x, L.zOf(c.cz) + 2 - z) > r) continue;
+          for (let k = 0; k < c.n; k++) if ((c.st[k] & 1) && !c.stands(k)) n++;
+        }
+        return n;
+      },
+      /** And those that are, from a storey up. */
+      standing(x, z, r, from = 0) {
+        const L = s.demolition.lattice;
+        let n = 0;
+        L.prepare(x - r, z - r, x + r, z + r);
+        for (const c of L.cols.values()) {
+          if (!c.ys || Math.hypot(L.xOf(c.cx) + 2 - x, L.zOf(c.cz) + 2 - z) > r) continue;
+          for (let k = from; k < c.n; k++) if (c.stands(k)) n++;
+        }
+        return n;
+      },
+      /** Until it is over, by the demolition's own clock. */
+      settle(most = 40) {
+        let t = 0;
+        for (; t < most && (t < 0.1 || s.demolition.busy); t += 1 / 60) s.demolition.update(1 / 60);
+        return t;
+      },
+    };
+  });
+  const adds = await page.evaluate(() => {
+    const s = window.spreefall, R = window.Ruin;
     s.demolition.reset(); s.renderer.clearCollapses();
-    const x = s.player.x - 40, z = s.player.z + 10;
-    const y = s.world.groundHeight(x, z);
-    // The sites that take buildings with them. A blast also opens a hole in
-    // the road of its own, and that one is at level one from the moment it
-    // is made: it is a hole, it does not come apart in quarters.
-    const frontage = (v) => !v.craterOnly && Math.hypot(v.x - x, v.z - z) < 20;
-    const levels = [];
+    const at = R.front();
+    if (!at) return { skip: true };
+    const rooms = R.standing(at.x, at.z, 24), high = s.world.tallestNear(at.x, at.z, 6);
+    const gone = [], left = [];
     for (let i = 0; i < 7; i++) {
-      s.demolition.blast(x, y, z, 9, 150);
-      const site = s.demolition.sites.find(frontage);
-      levels.push(site ? site.level : 0);
+      s.demolition.blast(at.x + at.nx * 0.4, at.y, at.z + at.nz * 0.4, 9, 150);
+      R.settle();
+      gone.push(R.gone());
+      if (!i) left.push(+(s.world.tallestNear(at.x, at.z, 10) / high).toFixed(2));
     }
     s.demolition.reset(); s.renderer.clearCollapses();
-    const one = s.demolition.blast(x, y, z, 9, 150).filter((v) => !v.craterOnly).length;
-    const first = s.demolition.sites.find((v) => !v.craterOnly);
-    const afterOne = first ? first.level : 0;
-    s.demolition.reset(); s.renderer.clearCollapses();
-    return { levels, one, afterOne, stages: s.demoSpec.stages };
+    return { gone, rooms, left: left[0], kind: at.kind, back: R.gone() };
   });
-  check('one rocket does not bring any building down', adds.one === 0 && adds.afterOne === 0);
+  check('one rocket does not bring any building down', !adds.skip && adds.gone[0] <= 6 && adds.left > 0.9,
+    adds.skip ? 'no front found' : `${adds.gone[0]} rooms of ${adds.kind}, and ${Math.round(adds.left * 100)} percent of its height still there`);
   check('and a frontage comes apart a piece at a time rather than at once',
-    new Set(adds.levels).size >= 4 && adds.levels[adds.levels.length - 1] === 1
-    && adds.levels[1] > 0 && adds.levels[1] < 1,
-    adds.levels.join(' '));
+    !adds.skip && new Set(adds.gone).size >= 4 && adds.gone[6] > adds.gone[0], (adds.gone || []).join(' '));
   check('every step is a fraction of the building, not all of it',
-    adds.levels.every((v, i) => i === 0 || v >= adds.levels[i - 1])
-    && adds.levels.filter((v) => v > 0 && v < 1).length >= 2,
-    `${adds.stages} steps from standing to a heap`);
+    !adds.skip && adds.gone.every((v, i) => v >= (i ? adds.gone[i - 1] : 0) && v - (i ? adds.gone[i - 1] : 0) < adds.rooms * 0.35),
+    adds.skip ? '' : `${adds.rooms} rooms within twenty four metres of it`);
+  check('and put back, not a room is missing', adds.back === 0, `${adds.back} missing`);
 
   // --- what comes down stops being there -----------------------------------
   const walls = await page.evaluate(() => {
@@ -265,45 +307,36 @@ async function run() {
     // A ring of rays from the middle. Two ranges, because a collapse is not
     // uniform: the middle of it is flattened and the rim keeps most of its
     // height, which is both what a blast does and what the profile says.
-    const probe = (height, reach) => {
+    const probe = (height, reach, any = false) => {
       let hits = 0;
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
         const h = s.world.raycast(x, y + height, z, Math.cos(a), 0, Math.sin(a), reach);
-        if (h && h.kind === 'wall') hits++;
+        if (h && (any || h.kind === 'wall')) hits++;
       }
       return hits;
     };
-    const before = probe(5, 60);
+    const stood = window.Ruin.standing(x, z, 32);
+    const before = probe(5, 60), knee = probe(0.6, 32, true);
     s.demolition.blast(x, y, z, 90, 3000);
-    // Taken while it is still a site. A finished one is written into the tile
-    // buffers and gives its slot back, so by the end of this it is a ruin in
-    // the city rather than an entry in a list.
-    const radius = Math.round(s.demolition.sites[0].radius);
-    const halfway = (() => { for (let i = 0; i < 30; i++) s.demolition.update(1 / 60); return probe(5, 60); })();
-    for (let i = 0; i < 240; i++) s.demolition.update(1 / 60);
-    const inner = probe(5, 32);
+    // The moment it goes off. The front of it runs outward faster than
+    // anybody can, and what it has reached falls and is not simply gone.
+    const at = probe(5, 60);
+    let falling = 0;
+    const took = (() => { let t = 0; for (; t < 40 && (t < 0.1 || s.demolition.busy); t += 1 / 60) { s.demolition.update(1 / 60); falling = Math.max(falling, s.demolition.falling.count); } return +t.toFixed(1); })();
+    const stands = window.Ruin.standing(x, z, 32), upstairs = window.Ruin.standing(x, z, 32, 1);
     const rim = probe(5, 72);
-    const low = probe(0.6, 32);
-    return { before, halfway, inner, rim, low, radius };
+    const low = probe(0.6, 32, true);
+    return { before, knee, at, stood, stands, upstairs, rim, low, took, falling, volume: Math.round(s.demolition.heaps.volume) };
   });
   check('a square with buildings round it has walls in it', walls.before >= 6,
     `${walls.before} of 24 rays hit one`);
 
-  // The heights come down in steps, and only where the damage landed.
+  // Five rockets into one front, and only what they landed on comes down.
   const bySteps = await page.evaluate(() => {
-    const s = window.spreefall;
+    const s = window.spreefall, R = window.Ruin;
     s.demolition.reset(); s.renderer.clearCollapses();
-    // Somewhere with a real building on it, found by asking rather than by
-    // picking a coordinate that might be an empty square.
-    let at = null;
-    for (let d = 20; d <= 90 && !at; d += 4) {
-      for (let i = 0; i < 48; i++) {
-        const a = (i / 48) * Math.PI * 2;
-        const x = s.player.x + Math.cos(a) * d, z = s.player.z + Math.sin(a) * d;
-        if (s.world.tallestNear(x, z, 6) > 14) { at = { x, z }; break; }
-      }
-    }
+    const at = R.front();
     if (!at) return { skip: true };
     // And a second building well clear of the first, so the claim that the
     // damage stayed where it landed is measured on something that was never
@@ -316,54 +349,26 @@ async function run() {
         if (s.world.tallestNear(x, z, 6) > 14) { away = { x, z }; break; }
       }
     }
-    const y = s.world.groundHeight(at.x, at.z);
-    // The same reach the search used, or the point it found may have
-    // nothing inside a tighter circle and every reading comes back zero.
-    // The mean height of the walls within reach, a metre of wall at a time.
-    // The tallest was the measure once, but a building comes down column by
-    // column now with a ragged edge, and the tallest piece near the hit is
-    // the one column at the edge that stayed up while the rest came down.
-    const meanNear = (px, pz, r) => {
-      let sum = 0, n = 0;
-      s.world.forEachSegmentTile(px - r, pz - r, px + r, pz + r, (segs) => {
-        for (let i = 0; i + 5 < segs.length; i += 6) {
-          const len = Math.hypot(segs[i + 2] - segs[i], segs[i + 3] - segs[i + 1]);
-          const steps = Math.max(1, Math.ceil(len));
-          const tall = Math.max(0, segs[i + 5] - Math.max(0, segs[i + 4]));
-          for (let k = 0; k < steps; k++) {
-            const t = (k + 0.5) / steps;
-            const qx = segs[i] + (segs[i + 2] - segs[i]) * t;
-            const qz = segs[i + 1] + (segs[i + 3] - segs[i + 1]) * t;
-            if (Math.hypot(qx - px, qz - pz) > r) continue;
-            sum += tall * (len / steps);
-            n += len / steps;
-          }
-        }
-      });
-      return n ? sum / n : 0;
-    };
-    const here = () => Math.round(meanNear(at.x, at.z, 8) * 10) / 10;
-    // A rocket touches up to four cells of the damage grid, so a site can
-    // reach the far side of the frontage it hit. What it must not do is take
-    // the neighbours with it, which is what these two read.
-    const near = () => Math.round(s.world.tallestNear(at.x, at.z, 22) * 10) / 10;
-    const other = () => (away
-      ? Math.round(s.world.tallestNear(away.x, away.z, 6) * 10) / 10 : 0);
-    const steps = [{ hit: here(), rest: near(), other: other() }];
+    const look = () => ({
+      gone: R.gone(at.x, at.z, 20), all: R.gone(),
+      rest: Math.round(s.world.tallestNear(at.x, at.z, 22) * 10) / 10,
+      other: away ? Math.round(s.world.tallestNear(away.x, away.z, 6) * 10) / 10 : 0,
+    });
+    const steps = [look()];
     for (let i = 0; i < 5; i++) {
-      s.demolition.blast(at.x, y + 6, at.z, 9, 150);
-      for (let k = 0; k < 400; k++) s.demolition.update(1 / 60);
-      steps.push({ hit: here(), rest: near(), other: other() });
+      const u = (i - 2) * 1.5;
+      s.demolition.blast(at.x + at.nx * 0.4 - at.nz * u, at.y, at.z + at.nz * 0.4 + at.nx * u, 11, 240);
+      R.settle();
+      steps.push(look());
     }
     s.demolition.reset(); s.renderer.clearCollapses();
-    return { steps, away: !!away, apart: away
+    return { steps, away: !!away, kind: at.kind, apart: away
       ? Math.round(Math.hypot(away.x - at.x, away.z - at.z)) : 0 };
   });
-  check('a facade loses its height in steps rather than in one go',
-    !bySteps.skip && bySteps.steps.filter((v, i) => i > 0
-      && v.hit < bySteps.steps[i - 1].hit).length >= 3,
-    bySteps.skip ? 'no building found' : bySteps.steps.map((v) => v.hit).join(' to '));
   const last = bySteps.skip ? null : bySteps.steps[bySteps.steps.length - 1];
+  check('five rockets into one front take it apart where they land, and nowhere else',
+    !bySteps.skip && last.gone >= 4 && last.all === last.gone && new Set(bySteps.steps.map((v) => v.gone)).size >= 3,
+    bySteps.skip ? 'no front found' : `${bySteps.steps.map((v) => v.gone).join(' to ')} rooms of ${bySteps.kind}, ${last.all - last.gone} of them further off than twenty metres`);
   check('and the rest of the block keeps nearly all of its height',
     !bySteps.skip && last.rest >= bySteps.steps[0].rest - 2,
     bySteps.skip ? '' : `${bySteps.steps[0].rest} m at 22 m, still ${last.rest} m`);
@@ -371,27 +376,31 @@ async function run() {
     !bySteps.skip && (!bySteps.away || last.other >= bySteps.steps[0].other - 0.1),
     bySteps.skip || !bySteps.away ? 'no second building found'
       : `${bySteps.steps[0].other} m, still ${last.other} m, ${bySteps.apart} m away`);
-  check('the walls are still there while it is falling', walls.halfway === walls.before);
-  check('and gone at head height in the middle of it once it has fallen',
-    walls.inner === 0, `${walls.before} to ${walls.inner} within 32 m`);
-  check('while the rim of it keeps most of its height', walls.rim > 0,
-    `${walls.rim} of 24 out to 72 m, on a ${walls.radius} m site`);
-  check('and the heap is still there at knee height', walls.low > 0,
-    `${walls.low} of 24`);
+  check('the walls are still there the moment a warhead goes off', walls.at === walls.before);
+  check('what it has reached falls rather than being gone', walls.falling > 20 && walls.took > 1.5,
+    `${walls.falling} pieces in the air at once, quiet after ${walls.took} s`);
+  check('and in the middle of it nothing is left but a stump of a ground floor here and there',
+    walls.stood > 40 && walls.upstairs === 0 && walls.stands < walls.stood * 0.1,
+    `${walls.stood} rooms within 32 m, ${walls.stands} left, ${walls.upstairs} of them upstairs`);
+  check('while the rim of it keeps some of its walls', walls.rim > 0, `${walls.rim} of 24 out to 72 m`);
+  check('and there is a heap to climb where the houses were', walls.low > walls.knee + 6,
+    `${walls.low} of 24 rays at knee height meet something, ${walls.knee} before, ${walls.volume} cubic metres of rubble`);
 
   // --- the crater is real --------------------------------------------------
   const crater = await page.evaluate(() => {
     const s = window.spreefall;
     s.demolition.reset(); s.renderer.clearCollapses();
     const x = s.player.x + 400, z = s.player.z + 40;
-    const before = s.world.groundHeight(x, z);
-    s.demolition.blast(x, before, z, 170, 4000);
+    // The earth itself, without the rubble that lies on it by then.
+    const earth = (px, pz) => s.world.earthHeight(px, pz), blast = 170;
+    const before = earth(x, z);
+    s.demolition.blast(x, before, z, blast, 4000);
     const site = s.demolition.sites[0];
     for (let i = 0; i < 400; i++) s.demolition.update(1 / 60);
     // Walk out along one radius and record what the ground did.
     const profile = [];
-    for (let d = 0; d <= site.radius; d += 4) {
-      profile.push({ d, moved: Number((s.world.groundHeight(x + d, z) - before).toFixed(2)) });
+    for (let d = 0; d <= blast; d += 4) {
+      profile.push({ d, moved: Number((earth(x + d, z) - before).toFixed(2)) });
     }
     // The collision and the shape the shader draws are the same function,
     // compared number for number rather than by eye.
@@ -399,11 +408,11 @@ async function run() {
     for (const f of [0.05, 0.2, 0.4, 0.6, 0.85, 1.2, 1.6, 2.4]) {
       const px = x + site.craterRadius * f;
       const want = s.demoCrater(px, z, site);
-      const got = s.world.groundHeight(px, z) - before;
+      const got = earth(px, z) - before;
       worst = Math.max(worst, Math.abs(got - want));
     }
     return {
-      collapse: Math.round(site.radius),
+      collapse: blast,
       craterRadius: Math.round(site.craterRadius),
       depth: Number(site.depth.toFixed(2)),
       deepest: Math.min(...profile.map((p) => p.moved)),
@@ -417,10 +426,10 @@ async function run() {
     `${(-crater.deepest).toFixed(1)} m deep`);
   check('and the hole is a fraction of the blast, not all of it',
     crater.craterRadius < crater.collapse * 0.35,
-    `${crater.craterRadius} m of crater inside a ${crater.collapse} m collapse`);
+    `${crater.craterRadius} m of crater under a ${crater.collapse} m blast`);
   check('with a ring of thrown up ground round the lip', crater.highest > 0.5,
     `${crater.highest.toFixed(1)} m proud`);
-  check('and flat street again well inside the collapse',
+  check('and flat street again well inside the blast',
     crater.flatFrom > 0 && crater.flatFrom < crater.collapse,
     `level again ${crater.flatFrom} m out`);
   check('and the collision agrees with the shape the shader draws',
@@ -859,109 +868,95 @@ async function run() {
   await page.evaluate(() => window.spreefall.parkVehicles && window.spreefall.parkVehicles());
 
   // --- nothing left hanging in the air after a collapse -----------------------
-  // A piece of roof or wall whose corners stand in different collapse
-  // columns, one of which came down while another stood, is a slab hanging
-  // in the air. Counted after shells landing beside each other (the site
-  // grows) and after a warhead, from the tile bytes before and after.
+  // Asked three ways once it is quiet, after shells beside each other, after a
+  // hole eighteen metres across and after a warhead: whether the lattice
+  // knows of a room that nothing holds, whether what is drawn has anything of
+  // a house in the middle of a room that has gone, and whether what lies
+  // about touches what it lies on.
   const slabs = await page.evaluate(async () => {
     const s = window.spreefall;
     const W = await import('/src/engine/world.js');
     const C = await import('/src/shared/constants.js');
     s.soldiers.enabled = false; s.drones.enabled = false; s.soldiers.reset(); s.drones.reset();
-    const w = s.world;
-    const read = (index) => {
-      const rec = w.tiles[index]; if (!rec) return null;
-      const m = W.tileMesh(rec); const [ox, oz] = w.tileOrigin(index);
-      const v = m.view; const pos = []; const ground = []; const up = [];
-      for (let i = 0; i < m.vCount; i++) {
-        const o = m.vOff + i * C.VERTEX_STRIDE;
-        pos.push([v.getInt16(o, true) / C.POS_SCALE + ox, v.getInt16(o + 2, true) / C.POS_SCALE, v.getInt16(o + 4, true) / C.POS_SCALE + oz]);
-        ground.push((v.getUint8(o + 17) & C.FACADE_FLAG.GROUND) !== 0);
-        up.push(v.getInt8(o + 7) / 127);
-      }
-      const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
-      return { pos, ground, up, idx: Array.from(idx) };
-    };
+    // Nor the tank from the frontage above, which nobody is in any more: it
+    // was still going, and took a hundred and seventy rooms while this ran.
+    s.vehicles.reset();
+    const w = s.world, d = s.demolition, L = d.lattice, CELL = 4, SOLID = 1, GONE = 2;
     const out = [];
-    const runCase = (name, blasts, cx, cz, reach) => {
-      // The street before anything went off, and how high the heap can be:
-      // a roof that came down lies on the rubble, and over a warhead's
-      // crater that rubble is above the bottom of the hole.
-      const streetY = w.groundHeight(cx, cz);
-      const heapTop = Math.min(3.5, blasts[blasts.length - 1][2] * 0.11) * 1.1 + 1.3;
-      for (const [x, z, r, d] of blasts) {
-        const g = w.groundHeight(x, z);
-        s.demolition.blast(x, g + 2, z, r, d);
+    const runCase = (name, blasts) => {
+      d.reset(); s.renderer.clearCollapses();
+      for (const [x, z, r, dmg, up, punch] of blasts) d.blast(x, w.groundHeight(x, z) + (up || 2), z, r, dmg, true, punch || 0);
+      // How much is on its way at once, and what a frame of it costs.
+      let bodies = 0, worst = 0, t = 0;
+      for (; t < 40 && (t < 0.1 || d.busy); t += 1 / 60) {
+        const a = performance.now();
+        s.fixedForTest(1 / 60);
+        worst = Math.max(worst, performance.now() - a);
+        bodies = Math.max(bodies, d.falling.count);
       }
-      let frames = 0;
-      while (s.refineJobs.length && frames < 400) { s.refineStep(); frames++; }
-      // How high the heap can be is the site's to say, not the last blast's:
-      // shells landing beside each other merge into one site whose radius,
-      // and so whose rubble, grows with every one. A roof that came down lies
-      // at most the site's rubble (with its jitter) and a metre of slide over
-      // where the site stands.
-      const sites = s.demolition.sites.filter((x) => !x.craterOnly && x.level > 0
-        && Math.hypot(x.x - cx, x.z - cz) < reach + x.radius);
-      const heapAt = sites.length
-        ? Math.max(...sites.map((x) => x.y + x.rubble * 1.1 + 1.0)) - streetY + 0.3 : heapTop;
-      // Snapshot after every refine, before anything has moved.
-      const tiles = new Set();
-      w.forEachSegmentTile(cx - reach, cz - reach, cx + reach, cz + reach, (a, b, index) => tiles.add(index));
-      const snap = new Map();
-      for (const t of tiles) { const r = read(t); if (r) snap.set(t, r); }
-      for (let i = 0; i < 60 * 14; i++) s.fixedForTest(1 / 60);
-      s.demolition.bakeAll();
-      let sheets = 0, tris = 0, roofs = 0, roofsDown = 0, highest = 0; const where = [];
-      const cell = (v) => Math.floor(v / 4);
-      for (const [t, before] of snap) {
-        const after = read(t);
-        if (!after || after.pos.length < before.pos.length) continue;
-        for (let i = 0; i < after.idx.length; i += 3) {
-          const vs = [after.idx[i], after.idx[i + 1], after.idx[i + 2]];
-          if (vs.some((v) => v >= before.pos.length || before.ground[v])) continue;
+      const known = [...L.cols.values()].filter((c) => c.ys);
+      let rooms = 0, held = 0, hung = 0, tops = 0, roofs = 0;
+      for (const c of known) for (let k = 0; k < c.n; k++) if ((c.st[k] & SOLID) && (c.st[k] & GONE)) { rooms++; if (k === c.n - 1) tops++; }
+      for (const [c] of L.about(known).solve().falling()) if (!d.isShielded(c.cx * CELL + w.minX + 2, c.ground, c.cz * CELL + w.minZ + 2)) held++;
+      // What is drawn.
+      let tiles = 0, tris = 0;
+      for (const t of d.cutter.touched.keys()) {
+        const rec = w.tiles[t];
+        if (!rec || !rec.mesh) continue;
+        tiles++;
+        const m = W.tileMesh(rec), v = m.view, [ox, oz] = w.tileOrigin(t);
+        const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
+        for (let i = 0; i < idx.length; i += 3) {
+          const o = [0, 1, 2].map((k) => m.vOff + idx[i + k] * C.VERTEX_STRIDE);
+          // Not the street, nor what stood on it: a lamp can lie across a room.
+          if ((v.getUint8(o[2] + 17) & C.FACADE_FLAG.GROUND) || v.getUint8(o[2] + 14) === C.MAT.STELE || v.getUint8(o[2] + 14) === C.MAT.METAL) continue;
           tris++;
-          const P = vs.map((v) => before.pos[v]);
-          // A roof that came down with its column and still hangs above the
-          // heap, over the inside of the building where nothing holds it:
-          // what a partly fallen block left over Steglitz.
-          if (vs.every((v) => before.up[v] > 0.5)) {
-            const dropped = vs.map((v) => before.pos[v][1] - after.pos[v][1]);
-            if (Math.min(...dropped) > 0.5) {
-              roofsDown++;
-              const up = Math.min(...vs.map((v) => after.pos[v][1] - streetY));
-              if (up > heapAt) { roofs++; highest = Math.max(highest, up); }
-            }
-          }
-          const sameCell = P.every((p) => cell(p[0]) === cell(P[0][0]) && cell(p[2]) === cell(P[0][2]));
-          if (sameCell) continue;
-          const fall = vs.map((v) => before.pos[v][1] - after.pos[v][1]);
-          const k = fall.indexOf(Math.min(...fall));
-          const standing = after.pos[vs[k]][1] - w.groundHeight(after.pos[vs[k]][0], after.pos[vs[k]][2]);
-          if (Math.max(...fall) > 3 && Math.min(...fall) < 0.5 && standing > 2) {
-            sheets++;
-            const mx = (P[0][0] + P[1][0] + P[2][0]) / 3, mz = (P[0][2] + P[1][2] + P[2][2]) / 3;
-            where.push(Math.round(Math.hypot(mx - cx, mz - cz)));
-          }
+          let x = ox, y = 0, z = oz;
+          for (const q of o) { x += v.getInt16(q, true) / C.POS_SCALE / 3; y += v.getInt16(q + 2, true) / C.POS_SCALE / 3; z += v.getInt16(q + 4, true) / C.POS_SCALE / 3; }
+          const c = L.columnAt(x, z);
+          if (!c || !c.ys || !c.gone || L.cols.get(L.keyOf(L.cxOf(x), L.czOf(z))) !== c) continue;
+          const k = c.storey(y);
+          if (!(c.st[k] & GONE)) continue;
+          const fx = Math.min(x - L.xOf(c.cx), L.xOf(c.cx) + CELL - x), fz = Math.min(z - L.zOf(c.cz), L.zOf(c.cz) + CELL - z);
+          const fy = Math.min(k === 0 ? 9 : y - c.ys[k], k === c.n - 1 ? 9 : c.ys[k + 1] - y);
+          // In the air, so over what can stand there: a parked car, a wreck.
+          if (fx > 1.05 && fz > 1.05 && fy > 1.05 && y - c.ground > 2) { hung++; if (y > c.ys[c.n] - 0.5) roofs++; }
         }
       }
-      const R = blasts[blasts.length - 1][2];
-      out.push({ name, frames, sheets, roofs, roofsDown, heap: +heapAt.toFixed(2), highest: +highest.toFixed(2), tris, refineMs: Math.round(s.state.refineMs || 0), where: where.sort((a, b) => a - b), R });
+      // And what lies about: the lowest corner of each piece over what is under it.
+      let lie = 0, air = 0, high = 0;
+      for (const [t, list] of d.falling.rests) {
+        const [ox, oz] = w.tileOrigin(t);
+        for (const q of list) {
+          if (q.on) continue;
+          lie++;
+          const v = new DataView(q.bytes.buffer, q.bytes.byteOffset, q.bytes.length);
+          let up = Infinity;
+          for (let i = 0; i < q.n; i++) {
+            const o = i * C.VERTEX_STRIDE, x = v.getInt16(o, true) / C.POS_SCALE + ox, z = v.getInt16(o + 4, true) / C.POS_SCALE + oz;
+            up = Math.min(up, v.getInt16(o + 2, true) / C.POS_SCALE - w.groundHeight(x, z));
+          }
+          if (up > 0.6) { air++; high = Math.max(high, up); }
+        }
+      }
+      out.push({ name, at: blasts[0].slice(0, 2).map(Math.round), rooms, tops, held, hung, roofs, tiles, tris, lie, air, high: +high.toFixed(2), bodies, quiet: +t.toFixed(1), worst: Math.round(worst), rubble: Math.round(d.heaps.volume) });
     };
-    // Shells landing beside each other, so the site grows.
-    runCase('grown', [[300, -60, 10, 900], [312, -52, 10, 900], [322, -66, 10, 900], [306, -74, 10, 900], [316, -60, 12, 1400]], 312, -62, 70);
-    // A warhead.
-    runCase('warhead', [[700, 200, 120, 6000]], 700, 200, 140);
+    // Shells landing beside each other.
+    runCase('shells', [[300, -60, 10, 900], [312, -52, 10, 900], [322, -66, 10, 900], [306, -74, 10, 900], [316, -60, 12, 1400]]);
+    const front = window.Ruin.front();
+    if (front) runCase('void', [[front.x + front.nx * 0.4, front.z + front.nz * 0.4, 12, 200, 4, 9]]);
+    runCase('warhead', [[700, 200, 120, 6000]]);
+    d.reset(); s.renderer.clearCollapses();
     return out;
   });
-  const grown = slabs.find((x) => x.name === 'grown'), warhead = slabs.find((x) => x.name === 'warhead');
-  check('shells landing beside each other leave nothing hanging in the air',
-    grown && grown.sheets <= 2, JSON.stringify(grown));
-  check('and nor does a warhead, cut a few tiles a frame', warhead && warhead.sheets === 0 && warhead.frames > 1,
-    JSON.stringify(warhead));
-  check('and a roof whose column went comes down to the heap rather than hanging over the inside',
-    grown && warhead && grown.roofsDown + warhead.roofsDown > 0 && grown.roofs === 0 && warhead.roofs === 0,
-    `${grown && grown.roofs} and ${warhead && warhead.roofs} roof pieces left above the heap, `
-      + `of ${grown && grown.roofsDown} and ${warhead && warhead.roofsDown} that came down`);
+  for (const r of slabs) {
+    check({ shells: 'shells landing beside each other leave nothing hanging in the air',
+      void: 'and nor does a hole eighteen metres across', warhead: 'and nor does a warhead' }[r.name],
+    r.rooms > 3 && r.held === 0 && r.hung === 0 && r.air <= Math.ceil(r.lie * 0.02) && r.quiet < 39, JSON.stringify(r));
+  }
+  check('and a roof whose room went goes with it rather than hanging over the inside',
+    slabs.reduce((n, r) => n + r.tops, 0) > 20 && slabs.every((r) => r.roofs === 0),
+    `${slabs.map((r) => r.roofs).join(', ')} pieces of roof left over ${slabs.map((r) => r.tops).join(', ')} top rooms that went`);
   await page.evaluate(() => { const s = window.spreefall; s.soldiers.enabled = true; s.drones.enabled = true; });
 
   const fly = await page.evaluate(async () => {
@@ -1776,13 +1771,16 @@ async function run() {
     const index = s.world.tileIndex(at.x, at.z);
     const before = s.world.tiles[index] ? s.world.tiles[index].vCount : 0;
     // How many walls stand across the shot at the height it goes in at, and
-    // how near the nearest of them is.
+    // how near the nearest of them is. Only in the plane of that front: the
+    // room behind it has walls of its own, and one of them may be a step in.
     const crossing = (px, py, pz) => {
       let n = 0, near = 99;
       s.world.forEachSegmentTile(px - 5, pz - 5, px + 5, pz + 5, (sg, count) => {
         for (let i = 0; i < count; i++) {
           const o = i * 6;
           if (sg[o + 4] > py || sg[o + 5] < py) continue;
+          const off = (k) => Math.abs((sg[o + k] - solid.x) * solid.nx + (sg[o + k + 1] - solid.z) * solid.nz);
+          if (off(0) > 0.2 || off(2) > 0.2) continue;
           const ex = sg[o + 2] - sg[o], ez = sg[o + 3] - sg[o + 1];
           const len2 = ex * ex + ez * ez || 1;
           let t = ((px - sg[o]) * ex + (pz - sg[o + 1]) * ez) / len2;

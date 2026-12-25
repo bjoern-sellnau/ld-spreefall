@@ -195,7 +195,8 @@ async function run() {
       /** One warhead, and what it left behind once the dust had settled. */
       hit(at) {
         const s = window.spreefall;
-        const y = s.world.groundHeight(at.x, at.z);
+        // The street itself, not the rubble that lies on it by the end.
+        const y = s.world.earthHeight(at.x, at.z);
         // How tall the frontage is, measured from the street as it was
         // before any of this. The world measures a wall from the ground
         // under it, and the ground under this one is about to drop ten
@@ -214,7 +215,7 @@ async function run() {
         return {
           crater,
           lost: Number((tallBefore - tall()).toFixed(1)),
-          sank: Number((y - s.world.groundHeight(at.x, at.z)).toFixed(2)),
+          sank: Number((y - s.world.earthHeight(at.x, at.z)).toFixed(2)),
         };
       },
     };
@@ -1669,6 +1670,7 @@ async function run() {
     s.releaseNuke();
     const kinds = {};
     let damage = 0, bounces = 0;
+    const onBounce = s.projectiles.onBounce;
     s.projectiles.onBounce = (b) => { if (b.kind === 'ultraBlast') bounces++; };
     for (let i = 0; i < 60 * 14; i++) {
       s.fixedForTest(1 / 60);
@@ -1677,7 +1679,7 @@ async function run() {
         if (b.kind === 'ultraBlast') damage = b.splash.damage;
       }
     }
-    s.projectiles.onBounce = null;
+    s.projectiles.onBounce = onBounce;
     s.projectiles.clear();
     s.cheats.setUltra('blast', false);
     s.cheats.reset();

@@ -992,6 +992,49 @@ export class Effects {
     }
   }
 
+  /** One puff of what a house is held together with. */
+  _powder(x, y, z, vx, vy, vz, size, life) {
+    const s = this._get();
+    s.alive = true;
+    s.kind = 3;
+    s.ax = x; s.ay = y; s.az = z;
+    s.vx = vx; s.vy = vy; s.vz = vz;
+    s.gravity = -0.12;
+    s.maxLife = life; s.life = life;
+    const g = 0.5 + Math.random() * 0.12;
+    s.r = g * 1.05; s.g = g; s.b = g * 0.9;
+    s.size = size;
+    s.bx = 0; s.by = 0; s.bz = 0;
+  }
+
+  /**
+   * A piece of a house meeting the street: what was in its walls goes out from
+   * under it along the ground, the faster the harder it came down.
+   */
+  crush(x, y, z, size, speed, n = 6) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, out = (1.5 + speed * 0.7) * (0.45 + Math.random());
+      const c = Math.cos(a), d = Math.sin(a);
+      this._powder(x + c * size * 0.5, y + 0.5 + Math.random() * 1.4, z + d * size * 0.5, c * out, 0.3 + Math.random() * (0.6 + speed * 0.07), d * out,
+        1.2 + size * (0.45 + Math.random() * 0.5), 5 + Math.random() * 7);
+    }
+  }
+
+  /** What trails behind a piece that is falling, or runs out of a crack. */
+  crumble(x, y, z, size, vy = -1) {
+    this._powder(x, y, z, (Math.random() - 0.5) * 1.6, vy, (Math.random() - 0.5) * 1.6, size * (0.5 + Math.random() * 0.5), 2.2 + Math.random() * 2.4);
+  }
+
+  /** A room blown out of a front: its dust comes out ahead of everything else. */
+  breach(x, y, z, nx, nz, size) {
+    const n = Math.min(14, 5 + Math.round(size * 2.2));
+    for (let i = 0; i < n; i++) {
+      const out = (3 + Math.random() * 9) * (0.5 + size * 0.22), side = (Math.random() - 0.5) * 5, up = (Math.random() - 0.35) * 5;
+      this._powder(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, z + (Math.random() - 0.5) * 2,
+        nx * out - nz * side, up, nz * out + nx * side, 0.7 + size * (0.3 + Math.random() * 0.4), 2.4 + Math.random() * 3.6);
+    }
+  }
+
   update(dt) {
     this.shake = Math.max(0, this.shake - dt * 2.6);
     for (const s of this.pool) {
