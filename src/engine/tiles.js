@@ -25,6 +25,9 @@ export class TileManager {
     this.maxResident = opts.maxResident || 520;
     this.uploadsPerFrame = opts.uploadsPerFrame || 6;
     this.visible = [];
+    // Goes up by one whenever a tree comes or goes, so that whoever keeps a
+    // list of them knows when to make it again (src/render/next/woods.js).
+    this.treeTurn = 0;
     this.stats = { resident: 0, visible: 0, uploads: 0, triangles: 0, bytes: 0, skyline: 0 };
     this._queue = [];
 
@@ -134,7 +137,7 @@ export class TileManager {
       indexType: m.i32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
       tris: m.tris,
       vao: null, vbo: null, ibo: null,
-      treeVao: null, treeVbo: null, treeCount: 0,
+      treeVao: null, treeVbo: null, treeCount: 0, trees: null,
       bytes: 0,
       lastUsed: 0,
     };
@@ -191,7 +194,9 @@ export class TileManager {
       tile.treeVao = vao;
       tile.treeVbo = vbo;
       tile.treeCount = trees.length / 5;
+      tile.trees = trees;
       tile.bytes += trees.byteLength;
+      this.treeTurn++;
     }
 
     this.resident.set(index, tile);
@@ -224,6 +229,8 @@ export class TileManager {
     const tile = this.resident.get(index);
     if (!tile) return;
     const trees = this.world.trees(index);
+    tile.trees = trees;
+    this.treeTurn++;
     if (!trees) {
       if (tile.treeVao) gl.deleteVertexArray(tile.treeVao);
       if (tile.treeVbo) gl.deleteBuffer(tile.treeVbo);
@@ -246,6 +253,7 @@ export class TileManager {
     if (tile.ibo) gl.deleteBuffer(tile.ibo);
     if (tile.treeVao) gl.deleteVertexArray(tile.treeVao);
     if (tile.treeVbo) gl.deleteBuffer(tile.treeVbo);
+    if (tile.trees) this.treeTurn++;
     this.resident.delete(index);
   }
 

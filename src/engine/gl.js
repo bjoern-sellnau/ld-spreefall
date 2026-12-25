@@ -35,17 +35,20 @@ export function createContext(canvas, opts = {}) {
   return { gl, caps };
 }
 
-/**
- * Compile a shader and, on failure, print the source with line numbers and an
- * arrow at the line the driver complained about. Finding a typo in a 300 line
- * generated shader without this is miserable.
- */
-export function compileShader(gl, type, source, name) {
+/** Hands a shader over, without asking whether it is any good. */
+function handOver(gl, type, source) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, source);
   gl.compileShader(sh);
-  if (gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return sh;
+  return sh;
+}
 
+/**
+ * Why a shader did not compile: the source with line numbers and an arrow at
+ * the line the driver complained about. Finding a typo in a 300 line
+ * generated shader without this is miserable.
+ */
+function complain(gl, sh, source, kind, name) {
   const log = gl.getShaderInfoLog(sh) || '';
   const lines = source.split('\n');
   const bad = new Set();
@@ -59,14 +62,21 @@ export function compileShader(gl, type, source, name) {
       out.push(`${bad.has(n) ? '>>' : '  '} ${String(n).padStart(4)} | ${lines[i]}`);
     }
   }
-  gl.deleteShader(sh);
-  const kind = type === gl.VERTEX_SHADER ? 'vertex' : 'fragment';
-  throw new Error(`${kind} shader "${name}" failed to compile\n${log}\n${out.join('\n')}`);
+  return new Error(`${kind} shader "${name}" failed to compile\n${log}\n${out.join('\n')}`);
 }
 
+/** Programs that were handed over and not asked about yet, for each context. */
+const waiting = new WeakMap();
+
+/**
+ * A program, and at first only the order for one. A driver can work on
+ * several at a time, but the first question whether one of them has turned
+ * out well waits until it has. So nobody asks before the first use, or
+ * before settleAll, which is called when everything has been ordered.
+ */
 export function createProgram(gl, vsSource, fsSource, name, opts = {}) {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSource, `${name}.vert`);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSource, `${name}.frag`);
+  const vs = handOver(gl, gl.VERTEX_SHADER, vsSource);
+  const fs = handOver(gl, gl.FRAGMENT_SHADER, fsSource);
   const prog = gl.createProgram();
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
@@ -74,37 +84,81 @@ export function createProgram(gl, vsSource, fsSource, name, opts = {}) {
     for (const [loc, attr] of Object.entries(opts.attribs)) gl.bindAttribLocation(prog, +loc, attr);
   }
   gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(prog);
-    gl.deleteProgram(prog);
-    throw new Error(`program "${name}" failed to link\n${log}`);
-  }
-  return new Program(gl, prog, name);
+  const made = new Program(gl, prog, name, { vs, fs, vsSource, fsSource });
+  if (!waiting.has(gl)) waiting.set(gl, new Set());
+  waiting.get(gl).add(made);
+  return made;
+}
+
+/** Asks about everything that was ordered. Throws for the first that failed. */
+export function settleAll(gl) {
+  for (const p of [...(waiting.get(gl) || [])]) p.settle();
 }
 
 export class Program {
-  constructor(gl, handle, name) {
+  constructor(gl, handle, name, parts) {
     this.gl = gl;
     this.handle = handle;
     this.name = name;
-    this.uniforms = new Map();
+    this._parts = parts;
+    this._first = [];
+    this._uniforms = null;
+  }
+
+  /** What has to be said to it once, before it draws anything: the units its pictures are on. */
+  first(say) {
+    if (this._uniforms) { this.gl.useProgram(this.handle); say(this); } else this._first.push(say);
+    return this;
+  }
+
+  get uniforms() { return this._uniforms || this.settle(); }
+
+  /** Whether it worked, and what it wants to know. */
+  settle() {
+    if (this._uniforms) return this._uniforms;
+    const { gl, handle, name } = this;
+    if (waiting.has(gl)) waiting.get(gl).delete(this);
+    const { vs, fs, vsSource, fsSource } = this._parts;
+    if (!gl.getProgramParameter(handle, gl.LINK_STATUS)) {
+      // Only now is it worth asking which of the two it was.
+      const err = !gl.getShaderParameter(vs, gl.COMPILE_STATUS) ? complain(gl, vs, vsSource, 'vertex', `${name}.vert`)
+        : !gl.getShaderParameter(fs, gl.COMPILE_STATUS) ? complain(gl, fs, fsSource, 'fragment', `${name}.frag`)
+          : new Error(`program "${name}" failed to link\n${gl.getProgramInfoLog(handle)}`);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.deleteProgram(handle);
+      throw err;
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    this._parts = null;
+    this._uniforms = new Map();
     const count = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < count; i++) {
       const info = gl.getActiveUniform(handle, i);
       if (!info) continue;
       const base = info.name.replace(/\[0\]$/, '');
       const loc = gl.getUniformLocation(handle, info.name);
-      if (loc) this.uniforms.set(base, loc);
+      if (loc) this._uniforms.set(base, loc);
     }
     const blocks = gl.getProgramParameter(handle, gl.ACTIVE_UNIFORM_BLOCKS);
     for (let i = 0; i < blocks; i++) {
       const bn = gl.getActiveUniformBlockName(handle, i);
       if (bn === 'Camera') gl.uniformBlockBinding(handle, i, UBO_CAMERA);
     }
+    if (this._first.length) {
+      gl.useProgram(handle);
+      for (const say of this._first) say(this);
+      this._first.length = 0;
+    }
+    return this._uniforms;
   }
-  use() { this.gl.useProgram(this.handle); return this; }
+
+  use() {
+    if (!this._uniforms) this.settle();
+    this.gl.useProgram(this.handle);
+    return this;
+  }
   loc(name) { return this.uniforms.get(name) || null; }
   int(name, v) { const l = this.loc(name); if (l) this.gl.uniform1i(l, v); return this; }
   float(name, v) { const l = this.loc(name); if (l) this.gl.uniform1f(l, v); return this; }

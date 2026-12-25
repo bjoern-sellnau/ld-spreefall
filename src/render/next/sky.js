@@ -32,6 +32,10 @@ export const SKY = {
   shadeEvery: 24,         // frames
   // What the lamps of a city of four million send up at night.
   city: [0.050, 0.040, 0.031],
+  // And what of that reaches the bottom of a street from everywhere at once:
+  // off walls, out of windows, down from the haze. It is what you see by
+  // under a tree, where neither the moon nor the sky gets to.
+  town: [0.036, 0.032, 0.029],
   // The night itself, straight up and low over the roofs.
   nightTop: [0.008, 0.012, 0.026],
   nightRim: [0.032, 0.035, 0.050],
@@ -293,6 +297,7 @@ export class NextSky {
       const l = this.around[q] * 0.2126 + this.around[q + 1] * 0.7152 + this.around[q + 2] * 0.0722;
       for (let c = 0; c < 3; c++) this.around[q + c] += (l - this.around[q + c]) * 0.42;
     }
+    for (let c = 0; c < 3; c++) this.around[c] += SKY.town[c] * o.night * power * (1 - A) / 0.282095;
   }
 
   _harmonics(table, sunDir, out) {

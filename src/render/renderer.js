@@ -8,7 +8,7 @@
 // the draw calls, and does the rest itself.
 
 import {
-  createProgram, UniformBlock, UBO_CAMERA, Framebuffer, createTexture,
+  createProgram, settleAll, UniformBlock, UBO_CAMERA, Framebuffer, createTexture,
 } from '../engine/gl.js';
 import { mat4, vec3, Frustum, clamp } from '../engine/math.js';
 import { SKY_VS, SKY_FS } from '../shaders/sky.js';
@@ -46,13 +46,13 @@ export const QUALITY = {
     next: true, scale: 0.7, shadows: true, shadow0: 2048, shadow1: 1536, shadowN: 1536, shadowTaps: 8, contact: 6,
     aoSlices: 1, aoSteps: 5, aoRadius: 1.7, bounce: 7, lamps: 32, lampSteps: 0, ssrSteps: 16, ssrTaps: 7, shaftSteps: 7,
     skyWidth: 1536, skyHeight: 384, skySteps: 60, skyLight: 5,
-    treeDist: 700, farTreeDist: 1600,
+    treeTufts: 42, treeDist: 700, farTreeDist: 1600, lawnReach: 16, lawnThick: 0.42, lawnMap: 224,
   },
   ultra: {
     next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
     aoSlices: 2, aoSteps: 6, aoRadius: 2.2, bounce: 10, lamps: 64, lampSteps: 8, ssrSteps: 28, ssrTaps: 12, shaftSteps: 14,
     skyWidth: 2560, skyHeight: 640, skySteps: 84, skyLight: 6,
-    treeDist: 900, farTreeDist: 2200,
+    treeTufts: 64, treeDist: 900, farTreeDist: 2200, lawnReach: 34, lawnThick: 1, lawnMap: 448,
   },
 };
 
@@ -61,7 +61,7 @@ const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scal
 
 const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
 /** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
-const MOON = [0.060, 0.078, 0.118];
+const MOON = [0.050, 0.064, 0.096];
 
 /** How far round you the near shadow map reaches, in metres. */
 const NEAR_REACH = 22;
@@ -85,7 +85,7 @@ export class Renderer {
     this.options = { occlusion: true, bounce: true, shadows: true, reflections: true, shafts: true, bloom: true, grain: true };
     // How bright the picture is held, and how far the eye may go to hold it.
     this.eyeKey = 0.22;
-    this.eyeRange = [0.42, 2.6];
+    this.eyeRange = [0.42, 3.2];
     this.shaftStrength = 0.8;
     this.film = [1.28, 1.24];     // contrast and colour on top of the plain curve
     this.stats = { drawCalls: 0, triangles: 0, tiles: 0, shadowDraws: 0 };
@@ -139,7 +139,7 @@ export class Renderer {
     // inside out, so that a hole shows the inside of the world rather than
     // the sky. main.js marks them; nothing else here knows about damage.
     this.scarredTiles = new Set();
-    this.progTree.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progTree.first((p) => p.int('uShadow0', 4).int('uShadow1', 5));
 
     this.actors = new Actors(gl, caps);
     // Every light that is not the sun, see src/render/lights.js. The game
@@ -151,6 +151,9 @@ export class Renderer {
     // The dome over the memorial, see src/render/field.js.
     this.field = new ForceField(gl);
     this.precip = new Precip(gl);
+    // Everything is ordered; now see what came of it, while nothing is on the
+    // screen that could stand still for it.
+    settleAll(gl);
     this.drawActors = true;
     this.viewmodel = null;      // set by the game layer each frame, or null
     this.reflex = 0;            // 0 to 1, how far into slowed time we are
@@ -241,10 +244,11 @@ export class Renderer {
 
   /** The units and the palette every build of the city's shader needs. */
   setUpWorld(prog) {
-    prog.use();
-    const loc = prog.loc('uPalette');
-    if (loc) this.gl.uniform3fv(loc, this.palette);
-    prog.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0).int('uSurf', 6);
+    prog.first((p) => {
+      const loc = p.loc('uPalette');
+      if (loc) this.gl.uniform3fv(loc, this.palette);
+      p.int('uShadow0', 4).int('uShadow1', 5).int('uDebugMode', 0).int('uSurf', 6);
+    });
   }
 
   /** Whether the second renderer is there, building it the first time. */
@@ -811,7 +815,10 @@ export class Renderer {
         if (this.q.next) draws += this.actors.drawOtherShadows(this.lightVp[i]);
       }
 
-      if (i !== 1) {
+      if (this.q.next && this.next) {
+        const has = (tile) => !(tile.maxX < x0 || tile.minX > x1 || tile.maxZ < z0 || tile.minZ > z1);
+        draws += this.next.woods.shade(this.lightVp[i], this.keyDir, i === 2, has, camera.position, this.q);
+      } else if (i !== 1) {
         this.progTreeShadow.use().mat4('uLightViewProj', this.lightVp[i]);
         this._uploadFires(this.progTreeShadow);
         for (const tile of this.tiles.resident.values()) {
@@ -982,26 +989,33 @@ export class Renderer {
 
     // Trees. Two sided, so culling off.
     gl.disable(gl.CULL_FACE);
-    set.tree.use();
-    this._uploadFires(set.tree);
-    const td = this.q.treeDist;
-    const far = this.q.farTreeDist || td;
-    for (const tile of visible) {
-      if (!tile.treeVao || tile.dist > far) continue;
-      gl.bindVertexArray(tile.treeVao);
-      if (tile.dist <= td) {
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, tile.treeCount);
-        tris += tile.treeCount * 10;
-      } else {
-        // The middle one of the crown's three billboards, which is quad three
-        // of the five the vertex shader makes out of gl_VertexID: starting the
-        // draw at vertex eighteen hands the shader exactly those six. Past
-        // the whole trees, a wood was a lawn, and the Tiergarten seen from
-        // across it or from the air was bare.
-        gl.drawArraysInstanced(gl.TRIANGLES, 18, 6, tile.treeCount);
-        tris += tile.treeCount * 2;
+    if (set.woods) {
+      const w = set.woods.draw(camera, visible, this.q);
+      const g = set.lawn.draw(camera, this.q, 2 / (camera.proj[5] * this.height));
+      draws += w.draws + g.draws;
+      tris += w.tris + g.tris;
+    } else {
+      set.tree.use();
+      this._uploadFires(set.tree);
+      const td = this.q.treeDist;
+      const far = this.q.farTreeDist || td;
+      for (const tile of visible) {
+        if (!tile.treeVao || tile.dist > far) continue;
+        gl.bindVertexArray(tile.treeVao);
+        if (tile.dist <= td) {
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, tile.treeCount);
+          tris += tile.treeCount * 10;
+        } else {
+          // The middle one of the crown's three billboards, which is quad three
+          // of the five the vertex shader makes out of gl_VertexID: starting the
+          // draw at vertex eighteen hands the shader exactly those six. Past
+          // the whole trees, a wood was a lawn, and the Tiergarten seen from
+          // across it or from the air was bare.
+          gl.drawArraysInstanced(gl.TRIANGLES, 18, 6, tile.treeCount);
+          tris += tile.treeCount * 2;
+        }
+        draws++;
       }
-      draws++;
     }
     gl.enable(gl.CULL_FACE);
 

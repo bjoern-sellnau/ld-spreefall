@@ -65,6 +65,47 @@ export const ACTS = {
       s.effects.flame(x, s.world.groundHeight(x, z) + 0.5, z, 4, 1);
     },
   },
+  // The trees ahead of you alight, some seconds on.
+  burn: {
+    frames: 6,
+    run: (s) => {
+      const c = s.camera, f = c.forward;
+      const x = c.position[0] + f[0] * 22, z = c.position[2] + f[2] * 22;
+      s.fires.ignite(x, s.world.groundHeight(x, z), z, 16, 1);
+      for (let i = 0; i < 40; i++) s.fires.update(1 / 10, c.position);
+    },
+  },
+  // And later on, when some of them have gone over and some have burst.
+  fell: {
+    frames: 10,
+    run: (s) => {
+      const c = s.camera, f = c.forward;
+      const x = c.position[0] + f[0] * 22, z = c.position[2] + f[2] * 22;
+      s.fires.ignite(x, s.world.groundHeight(x, z), z, 16, 1);
+      for (let i = 0; i < 72; i++) s.fires.update(1 / 10, c.position);
+    },
+  },
+  // The front ahead of you brought down and a hole in the ground before it,
+  // all of it over: played through on the cheapest tier, looked at on yours.
+  ruin: {
+    frames: 14,
+    run: (s) => {
+      const c = s.camera, f = c.forward, p = c.position, tier = s.renderer.quality;
+      const l = Math.hypot(f[0], f[2]), fx = f[0] / l, fz = f[2] / l;
+      const met = s.world.raycast(p[0], p[1], p[2], fx, 0, fz, 90);
+      const wall = met ? Math.max(8, met.t || met.distance || 30) : 30;
+      const at = [s.player.x, s.player.z], had = s.cheats.godmode;
+      s.cheats.godmode = true;
+      s.setQuality('low');
+      for (let i = 0; i < 5; i++) s.explode(p[0] + fx * wall, p[1] + 1, p[2] + fz * wall, { radius: 16, damage: 400 });
+      s.explode(p[0] + fx * Math.min(9, wall * 0.5), s.world.groundHeight(p[0] + fx * 9, p[2] + fz * 9) + 0.2, p[2] + fz * Math.min(9, wall * 0.5), { radius: 9, damage: 120 });
+      for (let i = 0; i < 60; i++) { s.demolition.update(1 / 12); s.effects.update(1 / 12); if (i % 6 === 0) window.drive(1); }
+      window.drive(6);
+      s.cheats.godmode = had;
+      s.teleport(at[0], at[1]);
+      s.setQuality(tier);
+    },
+  },
   // Two cars with their lamps on, one coming and one going.
   cars: {
     frames: 4,

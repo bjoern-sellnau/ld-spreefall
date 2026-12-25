@@ -80,10 +80,24 @@ uniform highp sampler2D uSceneDepth;
 uniform vec4 uSoftLens;   // near, far, and one pixel of the screen
 uniform vec2 uSoftShake;  // where the small picture was held this frame
 float eyeDepth(float d) { return uSoftLens.x * uSoftLens.y / (uSoftLens.y - d * (uSoftLens.y - uSoftLens.x)); }
-/** 1 well in front of what is solid here, 0 behind it. */
+/**
+ * 1 well in front of what is solid here, 0 behind it. Asked of the four
+ * nearest pixels of the small picture and mixed after, not before: smoke
+ * behind a tree would otherwise be cut out in steps as large as those pixels.
+ */
 float inFront(float soft) {
-  float solid = eyeDepth(textureLod(uSceneDepth, gl_FragCoord.xy * uSoftLens.zw + uSoftShake, 0.0).r);
-  return clamp((solid - eyeDepth(gl_FragCoord.z)) / soft, 0.0, 1.0);
+  ivec2 size = textureSize(uSceneDepth, 0), most = size - 1;
+  vec2 at = (gl_FragCoord.xy * uSoftLens.zw + uSoftShake) * vec2(size) - 0.5;
+  vec2 f = fract(at);
+  ivec2 p = ivec2(floor(at));
+  float mine = eyeDepth(gl_FragCoord.z);
+  vec4 there;
+  for (int i = 0; i < 4; i++) {
+    float solid = eyeDepth(texelFetch(uSceneDepth, clamp(p + ivec2(i & 1, i >> 1), ivec2(0), most), 0).r);
+    there[i] = clamp((solid - mine) / soft, 0.0, 1.0);
+  }
+  vec2 row = mix(there.xz, there.yw, f.x);
+  return mix(row.x, row.y, f.y);
 }
 #endif
 `;

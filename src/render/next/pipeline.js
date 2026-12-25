@@ -27,13 +27,15 @@
 //
 // The sources of the methods and their numbers are in docs/PLAN.md, 151 on.
 
-import { createProgram, createTexture } from '../../engine/gl.js';
+import { createProgram, settleAll, createTexture } from '../../engine/gl.js';
 import { mat4 } from '../../engine/math.js';
 import { MAX_LAMPS } from '../lights.js';
 import { NextSky } from './sky.js';
+import { signTexture } from './signs.js';
+import { Woods } from './woods.js';
+import { Lawn } from './lawn.js';
 import { toGBuffer, toNext } from '../../shaders/gbuffer.js';
 import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
-import { TREE_VS, TREE_FS } from '../../shaders/trees.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
   FULLSCREEN_VS, AO_FS, AO_BLUR_FS, BOUNCE_BLUR_FS, LIGHT_FS, LAMP_VS, LAMP_FS, SSR_FS,
@@ -102,11 +104,15 @@ export class NextPipeline {
     // The city's own shaders, built to write their surface down.
     this.set = {
       world: createProgram(gl, WORLD_VS, toGBuffer(WORLD_FS), 'world.g'),
-      tree: createProgram(gl, TREE_VS, toGBuffer(TREE_FS), 'tree.g'),
       bedrock: createProgram(gl, BEDROCK_VS, toGBuffer(BEDROCK_FS), 'bedrock.g'),
       actors: r.actors.buildSet(toGBuffer, toNext),
     };
     r.setUpWorld(this.set.world);
+    // The words over the shops: src/render/next/signs.js.
+    this.signs = signTexture(gl);
+    this.set.world.first((p) => p.int('uSigns', 8));
+    this.woods = this.set.woods = new Woods(r, toGBuffer);
+    this.lawn = this.set.lawn = new Lawn(r, toGBuffer);
     this.sky = new NextSky(gl);
 
     const pass = (fs, name, vs = FULLSCREEN_VS) => createProgram(gl, vs, fs, name);
@@ -124,6 +130,10 @@ export class NextPipeline {
     this.progUp = pass(UP_FS, 'glow.up');
     this.progEye = pass(EYE_FS, 'eye');
     this.progFinish = pass(FINISH_FS, 'finish');
+    // All of it is ordered. Only now is anybody asked how it went, and then
+    // the trees have their pictures taken.
+    settleAll(gl);
+    this.woods.begin();
 
     // The shadow maps are read two ways: compared, by the hardware, and as
     // the plain depth of whatever threw the shadow, which says how far off
@@ -240,7 +250,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + this.sky.bytes;
+    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + this.sky.bytes + this.signs.bytes + this.woods.bytes + this.lawn.bytes;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -322,6 +332,7 @@ export class NextPipeline {
     r.camBlock.upload();
     r.renderShadows(camera);
     r.camBlock.upload();
+    this.lawn.chart(eye, q);
     const visible = r.tiles.cull(camera.frustum, eye[0], eye[2]);
 
     this.surfaces.bind();
@@ -333,6 +344,8 @@ export class NextPipeline {
     gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 1]);
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
     r.actors.useSet(this.set.actors);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, this.signs.texture);
     r.drawOpaque(camera, visible, this.set);
     r.drawHand(HAND_DEPTH);
 
@@ -549,6 +562,7 @@ export class NextPipeline {
   }
 
   dispose() {
+    this.lawn.dispose();
     this.sky.fresh = true;
     this.sky._dropMaps();
     this._drop(this.small);

@@ -1946,6 +1946,9 @@ export const MECH_MUZZLE = {
 
 // --- renderer --------------------------------------------------------------
 
+/** The units the two shadow maps are on. */
+const onShadows = (p) => p.int('uShadow0', 4).int('uShadow1', 5);
+
 export class Actors {
   constructor(gl, caps) {
     this.gl = gl;
@@ -1960,17 +1963,17 @@ export class Actors {
     // texture units they are on. Left at the default of zero it samples a
     // sampler2DShadow from a unit holding an ordinary texture, and every draw
     // fails with INVALID_OPERATION and renders nothing at all.
-    this.progDrone.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progDrone.first(onShadows);
     this.progSoldier = createProgram(gl, SOLDIER_VS, SOLDIER_FS, 'soldier');
     this.progSoldierShadow = createProgram(gl, SOLDIER_SHADOW_VS, DRONE_SHADOW_FS, 'soldierShadow');
-    this.progSoldier.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progSoldier.first(onShadows);
     // A mech rides the shared body shader with a transform of its own.
     this.progMech = createProgram(gl, MECH_VS, BODY_FS, 'mech');
-    this.progMech.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progMech.first(onShadows);
     this.progPickup = createProgram(gl, PICKUP_VS, BODY_FS, 'pickup');
-    this.progPickup.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progPickup.first(onShadows);
     this.progGib = createProgram(gl, GIB_VS, BODY_FS, 'gib');
-    this.progGib.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progGib.first(onShadows);
 
     // The bodies are drawn by one of two sets of programs: these, which light
     // what they draw, or the ones useSet is given, which write it down for

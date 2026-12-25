@@ -2,6 +2,8 @@ import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
 import { GBUFFER_OUT } from './gbuffer.js';
 import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG } from '../shared/constants.js';
 import { SURFACE_LAYER as SL, SURFACE_SCALE as SS } from '../engine/surfaces.js';
+import { ROOMS } from './rooms.js';
+import { LAWN_GREEN } from './green.js';
 
 // What a blast does to the shape of the city, shared by the colour pass and
 // the shadow pass so a flattened building does not go on casting a standing
@@ -410,7 +412,11 @@ vec3 bend(vec3 n, vec2 slope) {
 // ---------------------------------------------------------------------------
 // Facades. The window grid is derived from the level count so a five storey
 // block gets five rows of windows, and every building has its own rhythm.
+// The second renderer has its own, with rooms behind them: shaders/rooms.js.
 
+#ifdef GBUFFER
+${ROOMS}
+#else
 Surface facade(vec3 base, int wallKind) {
   Surface s;
   s.normal = vNormal;
@@ -603,6 +609,7 @@ Surface facade(vec3 base, int wallKind) {
   s.roughness = wallRough;
   return s;
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // Ground surfaces.
@@ -697,10 +704,27 @@ Surface pavement() {
   return s;
 }
 
+#ifdef GBUFFER
+${LAWN_GREEN}
+#endif
+
 Surface grass() {
   Surface s;
   s.metallic = 0.0;
   s.emissive = vec3(0.0);
+#ifdef GBUFFER
+  // What is under the blades of it and what is beyond them: shaders/lawn.js.
+  // Close to, it is what you see between them, and that is dark.
+  Grain gb = grainAt(${SL.grass}, vWorld.xz, ${SS.grass.toFixed(2)}, 0.8);
+  float deepIn = 1.0 - smoothstep(6.0, 26.0, vViewDist);
+  s.normal = bend(vNormal, gb.slope);
+  s.albedo = lawnGreen(vWorld.xz) * gb.albedo * (0.70 + 0.30 * gb.ao) * mix(0.92, 0.42, deepIn);
+  s.roughness = 0.95;
+  // Light goes through it as it goes through a leaf: main() writes it down
+  // as that.
+  s.metallic = -1.0;
+  return s;
+#endif
   // The slow change of colour across a lawn is still noise, because it is
   // metres across and a tiling map would repeat where you could see it. The
   // tufts come out of the map, which is what the mip chain is for.
@@ -945,6 +969,7 @@ Surface gilt() {
   return s;
 }
 
+#ifndef GBUFFER
 Surface glassPanel() {
   Surface s;
   vec2 p = vec2(vUv.x / 1.5, vUv.y / 3.4);
@@ -954,11 +979,7 @@ Surface glassPanel() {
   vec3 refl = reflect(-view, vNormal);
   vec3 sky = mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(refl.y * 1.5, 0.0, 1.0));
   float fres = pow(1.0 - clamp(dot(view, vNormal), 0.0, 1.0), 3.0);
-#ifdef GBUFFER
-  vec3 col = vec3(0.030, 0.044, 0.054);
-#else
   vec3 col = mix(vec3(0.035, 0.052, 0.068), sky * 0.55, mix(0.16, 0.92, fres));
-#endif
   col = mix(vec3(0.20, 0.21, 0.22), col, mull);
   float lit = step(0.6, hash12(floor(p)));
   s.emissive = vec3(1.0, 0.86, 0.64) * 1.6 * lit * uMisc.y * mull;
@@ -968,6 +989,7 @@ Surface glassPanel() {
   s.normal = vNormal;
   return s;
 }
+#endif
 
 Surface metalPanel() {
   Surface s;
@@ -1204,7 +1226,11 @@ void main() {
   // and not on the water.
   if (m != ${MAT.WATER}u) {
     float faceUp = clamp(n.y, 0.0, 1.0);
+#ifdef GBUFFER
+    if (uWeather.y > 0.001 && !isPane) {
+#else
     if (uWeather.y > 0.001) {
+#endif
       bool soft = m == ${MAT.GRASS}u || m == ${MAT.WOODLAND}u;
       float wet = uWeather.y * mix(0.35, 1.0, smoothstep(0.5, 0.9, faceUp));
       s.albedo *= mix(1.0, soft ? 0.78 : 0.62, wet);
@@ -1244,7 +1270,7 @@ void main() {
   s.albedo *= mix(0.09, 1.0, seen);
   s.emissive *= mix(0.09, 1.0, seen);
   writeSurface(s.albedo, m == ${MAT.WATER}u ? 1.0 : mix(0.55, 1.0, vAo), n, s.roughness,
-    s.metallic > 0.5 ? 1.0 : 0.0, s.emissive);
+    s.metallic > 0.5 ? 1.0 : s.metallic < -0.5 ? 2.0 : 0.0, s.emissive);
 #else
   vec3 diffuse = s.albedo * (direct + ambient + lampLight(vWorld - uCamPos.xyz, n));
 

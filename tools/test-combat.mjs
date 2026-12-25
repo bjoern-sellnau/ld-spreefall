@@ -292,24 +292,27 @@ async function run() {
     window.T.aimAt(window.T.bar);
   });
   await frames(4);
-  const readBars = () => page.evaluate(() => {
-    const bars = [...document.querySelectorAll('#healthbars .hbar:not(.hidden)')];
-    return bars.map((b) => {
+  await page.evaluate(() => {
+    window.T.bars = () => [...document.querySelectorAll('#healthbars .hbar:not(.hidden)')].map((b) => {
       const r = b.getBoundingClientRect();
       return { kind: b.dataset.kind, x: Math.round(r.left + r.width / 2), y: Math.round(r.top),
         w: Math.round(r.width),
         fill: parseFloat(b.querySelector('b').style.width), chip: parseFloat(b.querySelector('.chip').style.width) };
     });
   });
+  const readBars = () => page.evaluate(() => window.T.bars());
   const whole = await readBars();
-  await page.evaluate(() => {
+  // Read off in the page, in the very frame the hit shows in: asked for from
+  // out here, a slow machine may have drawn the next one by then, and at four
+  // frames a second the white part is gone in two.
+  const hit = await page.evaluate(async () => {
     const s = window.spreefall;
     window.T.aimAt(window.T.bar);
     s.weapon.spread = 0;
     s.shoot();
+    await s.frames(1);
+    return window.T.bars();
   });
-  await frames(1);
-  const hit = await readBars();
   await page.evaluate(() => {
     const s = window.spreefall;
     for (let i = 0; i < 12 && window.T.bar.health > 0; i++) {

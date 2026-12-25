@@ -467,7 +467,7 @@ void main() {
   float shadow = 1.0;
   if (ndl > 0.0 || kind == 2) {
     shadow = sunShadow(world, n, dist, turn);
-    if (shadow > 0.01 && kind != 3) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
+    if (shadow > 0.01 && kind != 3 && (kind != 2 || n.y > 0.7)) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
     shadow *= cloudShade(world);
   }
   vec4 near = kind == 3 || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
@@ -478,10 +478,12 @@ void main() {
   vec3 sun = uSunColour.rgb * shadow;
   float nl = max(ndl, 0.0);
   vec3 H = normalize(L + V);
-  float nv = max(dot(n, V), 1e-3);
+  float nv = max(dot(n, V), kind == 2 ? 0.55 : 1e-3);
   float a = max(rough * rough, 0.0045);
-  vec3 F = fresnel(f0, dot(V, H));
-  vec3 colour = (body * (1.0 - F) + F * min(ggxD(max(dot(n, H), 0.0), a) * ggxV(nv, nl, a) * PI, 60.0)) * sun * nl;
+  vec3 F = fresnel(f0, kind == 2 ? max(dot(V, H), 0.55) : dot(V, H));
+  // Of the shine of a leaf the next leaf takes the better part.
+  vec3 colour = (body * (1.0 - F) + F * (kind == 2 ? 0.45 : 1.0)
+    * min(ggxD(max(dot(n, H), 0.0), a) * ggxV(nv, nl, a) * PI, 60.0)) * sun * nl;
   if (kind == 2) {
     // A leaf lets a good third of the light through, yellower than it lets
     // it off again, and most of that goes on the way it was going.
@@ -981,7 +983,9 @@ void main() {
   float rough = max(roughOf(g1), 0.02);
   if (kind == 3) { dist = 0.6; }
   vec3 V = -dir;
-  float nv = max(dot(n, V), 1e-3);
+  // A crown is lit as a ball, but no leaf at the edge of it is held edge on
+  // because the ball is.
+  float nv = max(dot(n, V), kind == 2 ? 0.55 : 1e-3);
   vec3 f0 = kind == 1 ? max(g0.rgb, vec3(0.04)) : vec3(0.04);
   vec2 share = envShare(rough, nv);
   vec3 R = reflect(-V, n);
@@ -1291,6 +1295,12 @@ void main() {
     c.b = mix(c.b, textureLod(uScene, vUv - off, 0.0).b, 0.75);
   }
   c = mix(c, textureLod(uBloom, vUv, 0.0).rgb, uBloomShare);
+  // By night the eye sees shapes and next to no colour, and what is left of
+  // it leans to the blue. Where a lamp shines there are colours again.
+  if (uSkyZenith.w > 0.0) {
+    float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(c, y * vec3(0.84, 0.99, 1.28), (1.0 - smoothstep(0.004, 0.055, y)) * 0.66 * uSkyZenith.w);
+  }
   c *= uExposure * texelFetch(uEyeTex, ivec2(0), 0).r;
   c *= clamp(1.0 - dot(d, d) * uVignette, 0.0, 1.0);
   c = film(c, uFilm.x, uFilm.y);
