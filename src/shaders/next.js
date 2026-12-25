@@ -8,11 +8,9 @@
 //
 // Where the formulas are from is written down in docs/PLAN.md, phase 151 on.
 
-import {
-  VERSION, CAMERA_BLOCK, NOISE, SKY, FULLSCREEN_VS,
-} from './common.js';
+import { VERSION, CAMERA_BLOCK, NOISE, FULLSCREEN_VS } from './common.js';
 import { GBUFFER_IN } from './gbuffer.js';
-import { SKY_FULL } from './sky.js';
+import { SKY_PARTS, SKY_NEXT } from './clouds.js';
 
 export { FULLSCREEN_VS };
 
@@ -74,21 +72,22 @@ vec2 envShare(float rough, float nv) {
 }
 `;
 
-// What the sky gives a surface leaning this way: a street the whole dome,
-// mostly its top, and a wall the half of it that is in front of it, mostly
-// its rim, pulled towards grey because most of a hemisphere is pale. The
-// other half of what a wall sees is the street, and that gives back what it
-// gets itself. The first renderer gave a wall more of the sky than the ground
-// before it, which by day the sun covers up and by night nothing does: the
-// houses glowed over a black road.
+// What the sky gives a surface facing this way: a street the whole dome and
+// a wall the half of it that is in front of it, out of nine numbers a channel
+// (src/render/next/atmosphere.js). The other half of what a wall sees is the
+// street, and that gives back what it gets itself.
 const AMBIENT = `
+uniform vec3 uSkyLight[9];
+vec3 skyAround(vec3 n) {
+  return max(uSkyLight[0] * 0.282095
+    + (uSkyLight[1] * n.y + uSkyLight[2] * n.z + uSkyLight[3] * n.x) * 0.488603
+    + (uSkyLight[4] * (n.x * n.y) + uSkyLight[5] * (n.y * n.z) + uSkyLight[7] * (n.x * n.z)) * 1.092548
+    + uSkyLight[6] * (0.315392 * (3.0 * n.z * n.z - 1.0)) + uSkyLight[8] * (0.546274 * (n.x * n.x - n.y * n.y)), vec3(0.0));
+}
 vec3 skyLight(vec3 n, float near) {
-  float up = n.y * 0.5 + 0.5;
-  vec3 dome = mix(uSkyHorizon.rgb, uSkyZenith.rgb, 0.42 + 0.36 * up);
-  dome = mix(dome, vec3(lum(dome)), 0.60);
-  vec3 above = mix(uSkyHorizon.rgb, uSkyZenith.rgb, 0.78);
-  vec3 street = vec3(0.200, 0.186, 0.164) * (uSunColour.rgb * max(uSunDir.y, 0.0) * 0.75 + vec3(lum(above)));
-  return dome * up * 1.12 + street * (1.0 - up) * near;
+  vec3 street = vec3(0.200, 0.186, 0.164)
+    * (uSunColour.rgb * max(uSunDir.y, 0.0) * 0.75 + skyAround(vec3(0.0, 1.0, 0.0)));
+  return skyAround(n) + street * (0.5 - n.y * 0.5) * near;
 }
 vec3 skyLight(vec3 n) { return skyLight(n, 1.0); }
 `;
@@ -379,8 +378,7 @@ float sunShadow(vec3 world, vec3 n, float dist, float turn) {
 
 export const LIGHT_FS = `${HEAD}
 ${NOISE}
-${SKY}
-${SKY_FULL}
+${SKY_NEXT}
 ${DEPTH}
 ${DITHER}
 ${GBUFFER_IN}
@@ -445,7 +443,7 @@ void main() {
   float d = texelFetch(uDepth, px, 0).r;
   vec3 rel = placeAt(vUv, d);
   if (d >= 1.0) {
-    outColour = vec4(uDrawSky > 0.5 ? fullSky(normalize(rel)) : vec3(0.0), 1.0);
+    outColour = vec4(uDrawSky > 0.5 ? skyNext(normalize(rel)) : vec3(0.0), 1.0);
     return;
   }
   vec4 g0 = texelFetch(uG0, px, 0);
@@ -470,6 +468,7 @@ void main() {
   if (ndl > 0.0 || kind == 2) {
     shadow = sunShadow(world, n, dist, turn);
     if (shadow > 0.01 && kind != 3) shadow *= mix(1.0, contactShadow(rel, n, z, turn), uSunColour.w);
+    shadow *= cloudShade(world);
   }
   vec4 near = kind == 3 || uHaveAo < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : around(z);
   float seen = g0.a * near.a;
@@ -847,6 +846,7 @@ void main() {
 // whether the sun gets there. It is what makes shafts out of a row of trees.
 
 export const SHAFT_FS = `${HEAD}
+${SKY_PARTS}
 ${DEPTH}
 ${DITHER}
 uniform highp sampler2DShadow uShadow0;
@@ -885,6 +885,7 @@ void main() {
   float g = 0.62;
   float ahead = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-3), 1.5) * 0.25;
   float phase = mix(0.28, ahead, 0.72);
+  sum *= cloudShade(uCamPos.xyz + ray * end * 0.5);
   outColour = vec4(uSunColour.rgb * uSunColour.w * sum * phase * uShaft.z, 1.0);
 }
 `;
@@ -895,7 +896,7 @@ void main() {
 
 export const AIR_FS = `${HEAD}
 ${NOISE}
-${SKY}
+${SKY_NEXT}
 ${DEPTH}
 ${GBUFFER_IN}
 ${BRDF}
@@ -913,12 +914,9 @@ layout(location = 0) out vec4 outColour;
 // What is there to be seen where no ray came back with an answer: sky over
 // a skyline. In a street there is always a frontage opposite.
 vec3 skyBehind(vec3 dir, float rough) {
-  vec3 up = dir;
-  up.y = max(up.y, 0.02);
-  vec3 s = mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(1.0 - pow(1.0 - up.y, 3.0), 0.0, 1.0));
-  float g = 0.70;
-  float c = dot(normalize(up), uSunDir.xyz);
-  s += uSunColour.rgb * uSunColour.w * 0.030 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
+  vec3 up = normalize(vec3(dir.x, max(dir.y, 0.02), dir.z));
+  vec4 over = cloudsAt(up, rough);
+  vec3 s = airAt(up, rough) * over.a + over.rgb;
   vec3 town = skyLight(vec3(0.0, 0.0, 1.0)) * 0.20 + uSunColour.rgb * 0.035;
   float roofs = 0.13 + 0.05 * vnoise(vec2(atan(dir.z, dir.x) * 9.0, 3.0));
   return mix(town, s, smoothstep(roofs - 0.03 - rough * 0.3, roofs + 0.03 + rough * 0.3, dir.y));
@@ -1010,10 +1008,7 @@ void main() {
       : (uFog.x / (uFog.y * dir.y)) * exp(-uFog.y * hEye) * (1.0 - exp(-uFog.y * dir.y * run));
     f = 1.0 - exp(-max(f, 0.0));
   }
-  float ahead = pow(max(dot(dir, uSkySun.xyz), 0.0), 6.0) * 0.6 * (1.0 - uSkyZenith.w);
-  vec3 haze = mix(mix(uSkyHorizon.rgb, uSkyZenith.rgb, clamp(dir.y * 1.4, 0.0, 1.0)),
-    mix(vec3(1.0, 0.78, 0.52), uSkyHorizon.rgb, 0.35), ahead * (uHave.y > 0.5 ? 0.6 : 1.0));
-  outColour = vec4(mirrored * (1.0 - f) + haze * f + (kind == 3 ? vec3(0.0) : shaft), 1.0 - f);
+  outColour = vec4(mirrored * (1.0 - f) + hazeAt(dir) * f + (kind == 3 ? vec3(0.0) : shaft), 1.0 - f);
 }
 `;
 

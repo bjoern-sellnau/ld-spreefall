@@ -19,7 +19,7 @@ layout(std140) uniform Camera {
   vec4 uShadowSplit;     // x split0, y split1, z texel0, w texel1
   vec4 uMisc;            // x exposure, y night window mix, z quality, w wind
   vec4 uWeather;         // x cloud cover, y wet street, z lightning flash, w snow lying
-  vec4 uNext;            // x rain falling, y wind, z cloud shadow share, w frame number
+  vec4 uNext;            // x rain falling, y wind, z nothing, w frame number
   vec4 uSkySun;          // xyz to the sun itself, wherever the light comes from, w how far the moon is out
 };
 `;

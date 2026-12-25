@@ -45,11 +45,13 @@ export const QUALITY = {
   high: {
     next: true, scale: 0.7, shadows: true, shadow0: 2048, shadow1: 1536, shadowN: 1536, shadowTaps: 8, contact: 6,
     aoSlices: 1, aoSteps: 5, aoRadius: 1.7, bounce: 7, lamps: 32, lampSteps: 0, ssrSteps: 16, ssrTaps: 7, shaftSteps: 7,
+    skyWidth: 1536, skyHeight: 384, skySteps: 60, skyLight: 5,
     treeDist: 700, farTreeDist: 1600,
   },
   ultra: {
     next: true, scale: 1.0, shadows: true, shadow0: 2048, shadow1: 2048, shadowN: 2048, shadowTaps: 14, contact: 12,
     aoSlices: 2, aoSteps: 6, aoRadius: 2.2, bounce: 10, lamps: 64, lampSteps: 8, ssrSteps: 28, ssrTaps: 12, shaftSteps: 14,
+    skyWidth: 2560, skyHeight: 640, skySteps: 84, skyLight: 6,
     treeDist: 900, farTreeDist: 2200,
   },
 };
@@ -57,16 +59,7 @@ export const QUALITY = {
 /** The best the first renderer can do, for a card that cannot run the second. */
 const PLAIN_HIGH = { shadow0: 2048, shadow1: 1536, bloom: true, fxaa: true, scale: 1.0, shadows: true, lamps: 8, treeDist: 700, farTreeDist: 1600 };
 
-/**
- * The sun against the sky. On a clear day a street in the sun has five or six
- * times the light of the same street in the shade (100,000 lux and more
- * against some 20,000), and the first renderer gives it twice, because it has
- * one exposure for noon and for midnight and has to fit both into it. The
- * second one has an eye that adapts, and can have the sun as bright as it is.
- */
-const SUN_POWER = 2.3;
 const lum3 = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-const SUN_TINT = [1.0, 0.965, 0.87];
 /** The moon against it, far brighter than it is, as the eye has it after an hour in the dark. */
 const MOON = [0.060, 0.078, 0.118];
 
@@ -609,15 +602,21 @@ export class Renderer {
     this.keyAltitude = altitude;
     let moon = 0;
     if (this.q.next && this.next && !this.debugMode) {
-      // The first renderer leaves a little of the sun on all night. Here that
-      // would come up through the ground, so it goes out with the sunset.
-      const up = clamp((altitude + 0.03) / 0.05, 0, 1);
-      for (let i = 0; i < 3; i++) this.sunCol[i] *= SUN_POWER * SUN_TINT[i] * up;
+      // The second renderer has none of that mixed by hand: what the air does
+      // to the light is worked out, and the weather comes over it as cloud.
+      const S = this.next.sky;
+      S.follow({
+        altitude, sunDir: this.sunDir, night, weather: W, armageddon: this.armageddon, blackout: this.blackout || 0,
+      });
+      for (let i = 0; i < 3; i++) { zen[i] = S.zenith[i]; hor[i] = S.horizon[i]; this.sunCol[i] = S.sun[i]; }
       if (altitude < -0.05 && this.armageddon < 1) {
         moon = clamp((-0.05 - altitude) / 0.07, 0, 1) * (1 - this.armageddon);
         this.keyAltitude = moonDirection(this.sunDir, this.keyDir);
         const through = 1 - (W ? Math.min(1, W.cloud) : 0) * 0.92;
-        for (let i = 0; i < 3; i++) this.sunCol[i] = MOON[i] * moon * through + this.sunCol[i] * (this.armageddon > 0 ? 1 : 0);
+        for (let i = 0; i < 3; i++) {
+          this.sunCol[i] = MOON[i] * moon * through + this.sunCol[i] * (this.armageddon > 0 ? 1 : 0);
+          S.light[i] = MOON[i] * moon;
+        }
       }
     }
 

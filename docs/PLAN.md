@@ -6826,6 +6826,79 @@ any tier, hour and weather, for comparing two states of a shader.
   takes the busiest one that is on it.
 - Checks: gate.test.mjs, five of them.
 
+## 155. v2: a sky with weather in it
+
+- The upper tiers had a gradient for a sky. Now they have the air itself, and
+  clouds in it that are a layer of water a kilometre up: they have silver
+  edges against the sun and grey undersides away from it, they drift with the
+  wind, they throw shadows over the city, and they are in the puddles and in
+  the glass of the house next door.
+- **The air** (`src/render/next/atmosphere.js`). How much light air, haze and
+  ozone take and throw about at every height, added up along every line of
+  sight. The numbers are those of Hillaire's sky for games
+  ([the paper's page](https://diglib.eg.org/handle/10.1111/cgf14050); I could
+  read only its summary there and took the numbers from the source of
+  [three-atmosphere](https://www.npmjs.com/package/@takram/three-atmosphere),
+  whose light thrown about more than once goes back to
+  [Epic's own code](https://github.com/sebh/UnrealEngineSkyAtmosphere)).
+  Nothing of either is in the game, only the numbers.
+  - A sky changes with the sun and with nothing else, and the sun crawls. So
+    it is worked out on the processor, three rows of the table a frame, 48
+    rows in all, and the shaders look it up.
+  - Haze: 0.12 straight up, the mean of the world
+    ([the MACv2 climatology](https://pure.mpg.de/pubman/item/item_2642364_9/component/file_3148608/The%20MACv2%20aerosol%20climatology.pdf)).
+    I found no figure for Berlin.
+  - Checked against measured skies: the ground gets between a tenth and a
+    third as much from a clear sky as from the sun
+    ([the range](https://core.ac.uk/download/357192384.pdf)). That is a test
+    now.
+- **What it gives a wall.** Nine numbers a colour hold all of the light of a
+  sky that a matt surface can tell apart
+  ([Ramamoorthi and Hanrahan 2001](https://cseweb.ucsd.edu/~ravir/papers/envmap/index.html)).
+  A wall to the west is warmer in the evening than one to the east, without a
+  line of code that says so.
+- **The clouds** (`src/shaders/clouds.js`). Noise with heads like a
+  cauliflower, cut off flat underneath and frayed at the edges, as in Horizon
+  Zero Dawn ([Schneider and Vos 2015](https://www.advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf),
+  [Nubis 2017](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf)).
+  The noise repeats without a seam
+  ([how](https://github.com/sebh/TileableVolumeNoise)). A ray adds up what it
+  passes so that no light is lost or made whatever the step
+  ([Hillaire 2016, 5.6.3](https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/s2016_pbs_frostbite_sky_clouds.pdf)),
+  and light that has been thrown about in there four times over counts a half
+  as much each time and gets twice as far
+  ([Wrenninge and others, Oz](https://fpsunflower.github.io/ckulla/data/oz_volumes.pdf)).
+- **Why that is not slow.** Clouds are a kilometre up, so from anywhere in a
+  street they look the same, and they take minutes to change. They are drawn
+  into a map of the whole sky, a ninety sixth of it a frame. Two finished maps
+  are looked at while the third is drawn, and the sky fades from the older to
+  the newer meanwhile. On this machine's software card a frame took 440 ms
+  with all of it and 431 without: two in a hundred. 24 MB at high.
+- The weather is what decides: a few heaps on a clear day with streaks of ice
+  far above them, a closed ceiling in the rain, a lower, thicker and uneven
+  one in a storm, which a flash lights from inside. Under it a sixth of the
+  sun and half of the sky still arrive, from everywhere, which comes to what a
+  dull day has ([daylight in numbers](https://en.wikipedia.org/wiki/Daylight)).
+- By night there is a moon with its plains, the stars, and over the roofs the
+  glow of a city of four million, brighter on a closed ceiling.
+- Four things that went wrong, for the next time:
+  - The clouds were smooth blobs. The noise lay between 0.68 and 0.94, so a
+    line drawn at a half never cut through it. It is spread over the whole
+    byte now. Look at how the values lie before guessing at a line.
+  - Combs at the edges came from too few steps, and turning the noise a little
+    for every map hid what was left of them.
+  - The ground under the horizon was a fixed grey and shone at night. It takes
+    what light there is now.
+  - The clouds happened to stand between the sun and Pariser Platz at the
+    start of the game, and the first look was the dullest. A search over 441
+    places of the wind found one with nine hundred metres of sun round the
+    start, the gate and a street behind it.
+- The old tiers, low and medium, keep the old sky.
+- Checks: sky.test.mjs, seven of them.
+- Screenshots: [the first look of a new game](screenshots/v2-08-start.png),
+  [a clear afternoon](screenshots/v2-09-sky.png),
+  [lightning behind the television tower](screenshots/v2-10-lightning.png).
+
 ## CI: the woods put the site over a gigabyte
 
 - The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:

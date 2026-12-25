@@ -30,6 +30,7 @@
 import { createProgram, createTexture } from '../../engine/gl.js';
 import { mat4 } from '../../engine/math.js';
 import { MAX_LAMPS } from '../lights.js';
+import { NextSky } from './sky.js';
 import { toGBuffer, toNext } from '../../shaders/gbuffer.js';
 import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
 import { TREE_VS, TREE_FS } from '../../shaders/trees.js';
@@ -106,6 +107,7 @@ export class NextPipeline {
       actors: r.actors.buildSet(toGBuffer, toNext),
     };
     r.setUpWorld(this.set.world);
+    this.sky = new NextSky(gl);
 
     const pass = (fs, name, vs = FULLSCREEN_VS) => createProgram(gl, vs, fs, name);
     this.progAo = pass(AO_FS, 'occlusion');
@@ -238,7 +240,7 @@ export class NextPipeline {
   /** The bytes all of the targets come to, for the debug panel. */
   get bytes() {
     const px = this.width * this.height, out = this.outW * this.outH;
-    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3;
+    return px * (4 + 4 + 4 + 4 + 8) + px / 4 * (16 + 10 + 16) + px / 9 * 4 + out * 24 + out * 4 / 3 + this.sky.bytes;
   }
 
   /** Another cut: a teleport, a mode, another tier. Nothing before it counts. */
@@ -340,6 +342,10 @@ export class NextPipeline {
     gl.depthMask(false);
     gl.bindVertexArray(r.emptyVao);
 
+    this.sky.blow(dt, r.cam[117], r.windYaw);
+    this.sky.draw(eye, q);
+    const sky = this.sky.textures();
+
     let ao = r.white, bounce = 0;
     if (q.aoSlices > 0 && r.options.occlusion) {
       bounce = !this.fresh && r.options.bounce ? q.bounce || 0 : 0;
@@ -367,7 +373,7 @@ export class NextPipeline {
     this._space(this._give(this.progLight.use(), {
       uDepth: this.depth, uG0: this.g0, uG1: this.g1, uG2: this.g2, uAo: ao,
       uShadow0: s0.depth, uShadow1: s1.depth, uShadowN: near.depth,
-      uShadow0Raw: [s0.depth, this.plain], uShadowNRaw: [near.depth, this.plain],
+      uShadow0Raw: [s0.depth, this.plain], uShadowNRaw: [near.depth, this.plain], ...sky,
     }))
       .mat4('uNearMat', r.nearMat)
       .vec4('uNearInfo', r.nearInfo[0], r.nearInfo[1], r.nearInfo[2], r.nearInfo[3])
@@ -375,6 +381,7 @@ export class NextPipeline {
       .vec4('uContact', r.options.shadows ? q.contact : 0, 0.45, 0, 0)
       .float('uDrawSky', r.drawSky ? 1 : 0)
       .float('uHaveAo', haveAo);
+    this.sky.give(this.progLight, eye);
     this._full();
 
     // --- every other light ---------------------------------------------------
@@ -423,8 +430,10 @@ export class NextPipeline {
     const shafts = q.shaftSteps > 0 && r.options.shafts && r.cam[59] > 0.02;
     if (shafts) {
       this.shaft.bind();
-      this._space(this._give(this.progShaft.use(), { uDepth: this.depth, uShadow0: s0.depth, uShadow1: s1.depth }))
-        .vec4('uShaft', q.shaftSteps, 190, r.shaftStrength, this.shaftEvery);
+      this._space(this._give(this.progShaft.use(), {
+        uDepth: this.depth, uShadow0: s0.depth, uShadow1: s1.depth, uShadeMap: sky.uShadeMap,
+      })).vec4('uShaft', q.shaftSteps, 190, r.shaftStrength, this.shaftEvery);
+      this.sky.give(this.progShaft, eye);
       this._full();
     }
 
@@ -433,8 +442,9 @@ export class NextPipeline {
     gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
     this._space(this._give(this.progAir.use(), {
       uDepth: this.depth, uG0: this.g0, uG1: this.g1, uAo: ao,
-      uSsrTex: mirrored, uShaftTex: this.shaft.colours[0],
+      uSsrTex: mirrored, uShaftTex: this.shaft.colours[0], ...sky,
     })).vec4('uHave', ssr ? 1 : 0, shafts ? 1 : 0, this.shaftEvery, haveAo);
+    this.sky.give(this.progAir, eye);
     this._full();
     gl.disable(gl.BLEND);
 
@@ -495,7 +505,8 @@ export class NextPipeline {
     this.eyes[et].bind();
     this._give(this.progEye.use(), { uSource: this.glow[3].colours[0], uPast: this.eyes[1 - et].colours[0] })
       .vec4('uEye', dt, this.eyeFresh ? 1 : 0, r.eyeRange[0], r.eyeRange[1])
-      .float('uKey', r.eyeKey);
+      // Under a black cloud the eye opens, but not so far that it is not dark.
+      .float('uKey', r.eyeKey * (1 - 0.36 * Math.min(1, (r.weather && r.weather.dark) || 0)));
     this._full();
     this.eyeTurn = 1 - et;
     this.eyeFresh = false;
@@ -538,6 +549,8 @@ export class NextPipeline {
   }
 
   dispose() {
+    this.sky.fresh = true;
+    this.sky._dropMaps();
     this._drop(this.small);
     this._drop(this.large);
     this.width = 0; this.height = 0;
