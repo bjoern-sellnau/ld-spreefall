@@ -33,6 +33,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  map:
+    # What the live map has where the landmarks stand, in a log of its own that
+    # is there after a minute or two: the builders in tools/ are drawn to it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The day, so the extract is fetched once a day and no more
+        run: echo "OSM_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+      - name: Read the OSM extract of the day, if there is one
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: osm-${{ env.OSM_DAY }}
+      - name: Fetch it if not
+        run: grep -q overpass data/raw/source.json || node --max-old-space-size=6144 tools/fetch-osm.mjs --force
+      - name: What is there
+        run: node --max-old-space-size=6144 tools/outlines.mjs
   browser:
     runs-on: ubuntu-latest
     # Fetching and building three districts takes twelve minutes before the
