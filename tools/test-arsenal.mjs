@@ -435,8 +435,13 @@ async function run() {
     const eye = { x: s.player.x, y: s.player.y + 1.7, z: s.player.z };
     // Along the face and up it, a metre apart: twenty one across, fifteen up.
     const tx = -best.nz, tz = best.nx;
+    // What is in the way of the rays that do not get through, and how far
+    // behind the face of the wall it is: this is what says why, when the hole
+    // is smaller in the city as it is than in the one it was tried in.
+    let stops = {};
     const grid = () => {
       const open = new Set();
+      stops = {};
       for (let v = -1; v <= 13; v++) {
         for (let u = -10; u <= 10; u++) {
           const px = best.x + tx * u, py = eye.y + 2 + v, pz = best.z + tz * u;
@@ -444,6 +449,7 @@ async function run() {
           const l = Math.hypot(dx, dy, dz);
           const h = s.world.raycast(eye.x, eye.y, eye.z, dx / l, dy / l, dz / l, l + 1);
           if (!h || h.t > l + 0.6) open.add(`${u},${v}`);
+          else { const k = `${h.kind || 'wall'}${h.t < l - 0.6 ? ' before it' : ''}`; stops[k] = (stops[k] || 0) + 1; }
         }
       }
       return open;
@@ -455,10 +461,23 @@ async function run() {
     s.camera.update(16 / 9);
     s.weapon.select(id); s.weapon.cooldown = 0; s.weapon.spread = 0;
     s.shoot();
-    for (let i = 0; i < 60 * 5 && s.projectiles.count; i++) s.fixedForTest(1 / 60);
-    for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
+    let last = null;
+    for (let i = 0; i < 60 * 5 && s.projectiles.count; i++) {
+      const b = s.projectiles.active.find((q) => q.alive);
+      if (b) last = [b.x, b.y, b.z];
+      s.fixedForTest(1 / 60);
+    }
+    // Looked at over the half second after it, and what was open at any time
+    // of that is open: what comes down from above falls through the hole, and
+    // the rays do not get past it for as long as it does.
+    const after = new Set();
+    for (let i = 0; i <= 30; i++) {
+      if (i % 6 === 0) for (const k of grid()) after.add(k);
+      s.fixedForTest(1 / 60);
+    }
     const health = Math.round(s.combat.health);
-    const after = grid();
+    const why = JSON.stringify({ kind: best.kind, high: Math.round(s.world.tallestNear(best.x - best.nx, best.z - best.nz, 2)),
+      burst: last ? [Math.hypot(last[0] - best.x, last[2] - best.z), last[1] - eye.y].map((q) => Number(q.toFixed(1))) : null, stops });
     // Only the cells this shot opened, so a gap that was there already does
     // not count towards the width of the hole.
     const opened = [...after].filter((k) => !before.has(k)).map((k) => Number(k.split(',')[0]));
@@ -468,7 +487,7 @@ async function run() {
     // where it is.
     const fx = best.x + best.nx * 1.2, fz = best.z + best.nz * 1.2;
     const floor = s.drawnGround(fx, fz);
-    return { before: before.size, after: after.size, span, health,
+    return { before: before.size, after: after.size, span, health, why,
       floor: floor !== null, dist: Math.round(best.t), from: [best.px, best.pz].join() };
   }, { id: weaponId, starts });
   const rpgHole = await opening('rpg', [[120, -30], [300, 60]]);
@@ -478,7 +497,7 @@ async function run() {
   check('the void cannon opens a frontage, not a window',
     !voidHole.error && !rpgHole.error && gained(voidHole) > 45 && gained(voidHole) > 2.5 * gained(rpgHole),
     voidHole.error || rpgHole.error
-      || `${gained(rpgHole)} of 315 rays through after a rocket, ${gained(voidHole)} after the ball, ${voidHole.dist} m off, from ${voidHole.from}`);
+      || `${gained(rpgHole)} of 315 rays through after a rocket, ${gained(voidHole)} after the ball, ${voidHole.dist} m off, from ${voidHole.from} ${voidHole.why}`);
   // Measured along the wall it hit, which is where a corner or the end of
   // a frontage cuts it short: eighteen metres of sphere, of which the wall
   // in this test has eleven or so to give, less the teeth at either end.

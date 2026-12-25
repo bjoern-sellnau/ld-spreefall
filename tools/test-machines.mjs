@@ -997,10 +997,17 @@ async function run() {
     // own way at. These rays used to start four metres out, and beside a
     // column of the Gate that is past the column: from seven places in a
     // thousand it was sent straight into one, from here from none of them.
+    // Three of them, as far apart as it is wide: one down the middle goes
+    // past the corner its shoulder then stands at.
     const ahead = (a, far) => {
-      const hit = s.world.raycast(mine.x, mine.y + mine.spec.height * 0.5, mine.z,
-        -Math.sin(a), 0, -Math.cos(a), far);
-      return hit ? hit.t : far;
+      let least = far;
+      for (const w of [-1.1, 0, 1.1]) {
+        const r = mine.spec.radius * w;
+        const hit = s.world.raycast(mine.x + Math.cos(a) * r, mine.y + mine.spec.height * 0.5, mine.z - Math.sin(a) * r,
+          -Math.sin(a), 0, -Math.cos(a), far);
+        if (hit && hit.t < least) least = hit.t;
+      }
+      return least;
     };
     let heading = mine.torso, clear = -1;
     for (let k = 0; k < 16; k++) {

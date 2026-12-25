@@ -824,7 +824,11 @@ async function run() {
     const s = window.spreefall, R = s.renderer, c = document.createElement('canvas');
     c.width = 160; c.height = 90;
     const g = c.getContext('2d', { willReadFrequently: true });
-    const look = async () => { await s.frames(2); g.drawImage(document.getElementById('view'), 0, 0, 160, 90); return g.getImageData(0, 0, 160, 90).data; };
+    // Drawn again and again with the world standing still, and nothing but the
+    // arms can make a difference: a guard who walks through the picture
+    // between two of them makes more of one than a pair of cloaked hands.
+    const view = document.getElementById('view');
+    const look = async () => { for (let i = 0; i < 6; i++) R.render(s.camera, s.state.time, view.width, view.height); g.drawImage(view, 0, 0, 160, 90); return g.getImageData(0, 0, 160, 90).data; };
     const seen = async () => {
       const here = await look();
       R.drawHand = () => {};
