@@ -33,44 +33,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  map:
-    # What the live map has where the landmarks stand, in a log of its own that
-    # is there after a minute or two: the builders in tools/ are drawn to it.
+  city:
+    # The city, once for all of them: fetched, built and handed on.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: The day, so the extract is fetched once a day and no more
-        run: echo "OSM_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
-      - name: Read the OSM extract of the day, if there is one
-        uses: actions/cache/restore@v4
-        with:
-          path: data/raw
-          key: osm-${{ env.OSM_DAY }}
-      - name: Fetch it if not
-        run: grep -q overpass data/raw/source.json || node --max-old-space-size=6144 tools/fetch-osm.mjs --force
-      - name: What is there
-        run: node --max-old-space-size=6144 tools/outlines.mjs
-  browser:
-    runs-on: ubuntu-latest
-    # Fetching and building three districts takes twelve minutes before the
-    # first test, and the suites behind it have grown: the run that first got
-    # past the district walk was cancelled at 45 minutes with every check so
-    # far passing, ten checks short of the end of the machines. Run 251 took
-    # 66 minutes with every suite passing, and the phone came after it. The
-    # landmarks take a processor up to six tenths longer to draw at low, so a
-    # slow machine could have come to 90 with nothing wrong.
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
       - name: The day, so the extract is fetched once a day and no more
         run: echo "OSM_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
       - name: Cache the OSM extract
@@ -102,62 +73,96 @@ jobs:
           node --max-old-space-size=6144 tools/fetch-osm.mjs --district=c4r1
       - name: Build every district that has an extract
         run: node --max-old-space-size=6144 tools/build-world.mjs --all
-      - name: Serve
-        id: serve
-        run: node tools/serve.mjs & sleep 2
-      - name: Render the fixed viewpoints and fail on any console error
-        # Smaller and cheaper than the reference shots taken by hand: the live
-        # city is three times the geometry, and a software rasteriser charges
-        # for every pixel of it. What this run is checking is that the city is
-        # there and that nothing throws.
+      - name: Hand it on
+        uses: actions/upload-artifact@v4
+        with:
+          name: city
+          path: public
+          if-no-files-found: error
+          retention-days: 1
+  map:
+    # What the live map has where the landmarks stand, in a log of its own that
+    # is there after a few minutes: the builders in tools/ are drawn to it.
+    needs: city
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The day, so the extract is fetched once a day and no more
+        run: echo "OSM_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+      - name: Read the OSM extract of the day, if there is one
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: osm-${{ env.OSM_DAY }}
+      - name: Fetch it if not
+        run: grep -q overpass data/raw/source.json || node --max-old-space-size=6144 tools/fetch-osm.mjs --force
+      - name: What is there
+        run: node --max-old-space-size=6144 tools/outlines.mjs
+  browser:
+    # Every suite on a machine of its own, all at the same time. One after
+    # another they had come to more than an hour, and what was wrong with the
+    # second of them could only be read when the last was through: now a run is
+    # as long as the longest, about ten minutes, and each has its own log.
+    needs: city
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # Whatever becomes of one, the others say what they have to say.
+      fail-fast: false
+      matrix:
+        include:
+          - { run: verify, what: Render the fixed viewpoints and fail on any console error }
+          - { run: test-combat, what: Fight drones in it }
+          - { run: test-arsenal, what: 'Fight soldiers in it, with everything you can carry' }
+          - { run: test-cheats, what: 'Work the cheat menu, up to and including a warhead' }
+          - { run: test-city, what: Knock the city down and fly across it }
+          - { run: test-districts, what: Walk from one district into the next }
+          - { run: test-machines, what: 'Burn it, and then let the machines have it' }
+          - { run: test-ui, what: Drive the interface }
+          - { run: test-ops, what: Play Tactics and Slayer }
+          - { run: test-hunt, what: 'Play The Hunt, in the suit' }
+          - { run: test-backdoor, what: Get into the city in .BACKDOOR }
+          - { run: test-weather, what: Go out in every weather }
+          - { run: test-mobile, what: Play it on a phone }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Take the city that has just been built
+        uses: actions/download-artifact@v4
+        with:
+          name: city
+          path: public
+      - name: Run it
+        # The viewpoints are smaller and cheaper than the reference shots taken
+        # by hand: the live city is three times the geometry, and a software
+        # rasteriser charges for every pixel of it. What that one is checking is
+        # that the city is there and that nothing throws.
         env:
           SPREEFALL_WIDTH: '1024'
           SPREEFALL_HEIGHT: '576'
           SPREEFALL_QUALITY: low
-        run: node tools/verify.mjs
-      - name: Fight drones in it
-        # From here on every step runs whatever became of the one before it: a run
-        # takes an hour, and one that stops at its first failure takes as many
-        # hours as there are failures to say what a single one could have said.
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-combat.mjs
-      - name: Fight soldiers in it, with everything you can carry
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-arsenal.mjs
-      - name: Work the cheat menu, up to and including a warhead
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-cheats.mjs
-      - name: Knock the city down and fly across it
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-city.mjs
-      - name: Walk from one district into the next
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-districts.mjs
-      - name: Burn it, and then let the machines have it
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-machines.mjs
-      - name: Drive the interface
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-ui.mjs
-      - name: Play Tactics and Slayer
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-ops.mjs
-      - name: Play The Hunt, in the suit
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-hunt.mjs
-      - name: Get into the city in .BACKDOOR
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-backdoor.mjs
-      - name: Go out in every weather
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-weather.mjs
-      - name: Play it on a phone
-        if: ${{ !cancelled() && steps.serve.outcome == 'success' }}
-        run: node tools/test-mobile.mjs
-      - name: Keep the screenshots
+        run: |
+          node tools/serve.mjs & sleep 2
+          node tools/${{ matrix.run }}.mjs
+      - name: Pick out the pictures it has taken
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          git ls-files --modified --others docs/screenshots | xargs -r cp -t "$RUNNER_TEMP/shots"
+      - name: Keep them
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: live-world-screenshots
-          path: docs/screenshots
+          name: live-world-${{ matrix.run }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
           retention-days: 7
