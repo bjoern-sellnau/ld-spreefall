@@ -734,10 +734,13 @@ async function run() {
     const s = window.spreefall;
     const jeep = s.vehicles.active.find((v) => v.type === 'jeep');
     // F takes the nearest thing you can get into, a mech first, so nothing
-    // else is left within reach of the jeep while this gets into it.
+    // else is left within reach of the jeep while this gets into it. And it
+    // is taken a street further on and drives east, where there is nothing in
+    // its way. The way it was parked leads into the Gate, and on GitHub it
+    // once took a pier out of that: the stones above came down on it a second
+    // later, and there was no jeep left for the check after this one.
     s.mechs.reset();
-    const others = s.vehicles.active.filter((v) => v !== jeep).map((v) => ({ v, x: v.x, z: v.z }));
-    for (const o of others) o.v.x += 200;
+    Object.assign(jeep, { x: 162, z: 3.3, yaw: -Math.PI / 2 });
     s.teleport(jeep.x + 2, jeep.z);
     const tooFar = s.vehicles.nearest(jeep.x + 300, jeep.z, 7);
     s.toggleVehicle();
@@ -758,7 +761,6 @@ async function run() {
     s.toggleVehicle();
     const out = s.state.inVehicle === null;
     const dropped = Math.hypot(s.player.x - jeep.x, s.player.z - jeep.z);
-    for (const o of others) { o.v.x = o.x; o.v.z = o.z; }
     return { inIt, got, tooFar: tooFar === null, moved: Math.round(moved),
       rode: Math.round(rode), out, dropped: Math.round(dropped) };
   });
@@ -778,16 +780,26 @@ async function run() {
     s.teleport(jeep.x + 2.5, jeep.z);
     await frames();
     const hint = document.getElementById('ridehint');
-    return {
+    const seen = {
       far, farWhat, rigging: !!s.rigging(),
       near: !hint.classList.contains('hidden'),
       name: document.getElementById('ridehintname').textContent,
       marked: s.vehicles.active.filter((v) => v.alive && !v.occupied).length,
+      state: { hull: Math.round(jeep.health), off: +Math.hypot(s.player.x - jeep.x, s.player.z - jeep.z).toFixed(1), mode: s.state.mode, dead: !!s.state.death },
     };
+    // One that is done for is nothing to get into, though it stands there.
+    s.vehicles.damage(jeep, 1e5);
+    await frames();
+    seen.wreck = !hint.classList.contains('hidden');
+    seen.there = jeep.alive;
+    s.vehicles.reset();
+    return seen;
   });
   check('standing next to one says so on the screen',
     findable.near && !findable.far, `${findable.name} within reach`
-      + (findable.far ? `, and at 400 m too: ${findable.farWhat}` : '') + (findable.rigging ? ', asked to rig' : ''));
+      + (findable.far ? `, and at 400 m too: ${findable.farWhat}` : '') + (findable.rigging ? ', asked to rig' : '')
+      + (findable.near ? '' : ` ${JSON.stringify(findable.state)}`));
+  check('and not next to one that is burning out', findable.there && !findable.wreck);
   check('and the map says where the others are',
     findable.marked >= 3, `${findable.marked} marked`);
 

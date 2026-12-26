@@ -6830,7 +6830,30 @@ any tier, hour and weather, for comparing two states of a shader.
 - And a check that had never been able to pass with the whole city built: it
   looked at the district with the most streets, which lies off the map. It
   takes the busiest one that is on it.
-- Checks: gate.test.mjs, five of them.
+- **The gate had a fault of its own**, found on 26 December when the folder for
+  the deploy was opened at `high` and now and then gave no answer for minutes. A
+  driver that never answers must not stop the game, so after a second without an
+  answer the gate threw its fences away and let three more frames in. But the
+  first picture of the new renderer takes a card made of software ten seconds,
+  most of them for translating programs. Every fence was gone before the card got
+  to it, so nothing was ever heard and the card stayed that far behind for good.
+  - No fence is forgotten now. While nothing has come back one frame a second goes
+    past the gate, after twenty seconds of that there is no gate, and with the
+    first answer there is one again. A card that has answered before is waited for
+    ten seconds, as it was.
+  - Worked out for a card that needs ten seconds for the first picture and 0.8
+    for every other: 187 frames in front of it after a hundred seconds before,
+    twelve at the worst now and three from then on. At four seconds a picture 548
+    before and six now.
+  - In the browser, one and the same start by turns: the page gave an answer after
+    87, 89 and 89 seconds with the old gate and after 22 and 22 with this one. A
+    random game at `ultra` that had stood still after three steps got to 37 in a
+    quarter of an hour, without an error.
+  - It takes a card that needs more than a second for its first picture and about
+    a third of a second for the next ones: one made of software, as in the checks,
+    or a very weak device. On a card that keeps up nothing changes.
+- Checks: gate.test.mjs, eight of them now, one with a card that has a clock.
+  Nineteen faults built in one at a time are all found.
 
 ## 155. v2: a sky with weather in it
 
@@ -6922,7 +6945,10 @@ any tier, hour and weather, for comparing two states of a shader.
   night.
   - The ground floor has shops with goods and dressmaker's dummies in them
     and a word over the window, 32 words from one small picture
-    (`src/render/next/signs.js`), or a flat and the door of the house.
+    (`src/render/next/signs.js`), or a flat and the door of the house. Which of
+    the two a house has the second renderer works out for itself. The first one
+    has a band of shop windows under every front, as it always had, so a ground
+    floor can change with the tier.
   - Clear float glass sends back eight in a hundred
     ([Pilkington](https://de.slideshare.net/CarlLee7/pilkington-opti-viewandoptiviewowbrochure),
     [Guardian](https://www.guardianglass.com/gb/en/our-glass/guardian-ultraclear/ultraclear)),
@@ -8337,6 +8363,17 @@ any tier, hour and weather, for comparing two states of a shader.
     and it was read as soon as the two thumbs had let go. With every picture held
     back by 1.2 s it is red here as well, with the same numbers, and two pictures
     later the map is where the pinch had put it. The check waits for those.
+- With those mended run 51895760582 had 766 of 767 after eleven minutes. The one
+  left had been green in every run before: beside the jeep there was no hint that
+  one can get in. The check drives the jeep for two and a half seconds the way it
+  was parked, and that is into the Gate. Now and then it takes a pier with it, and
+  a second or so later the stones come down on it. Sent there along 61 lines here
+  it met one six or seven times, and three seconds later three to five of the jeeps
+  were done for. With a second and a half between the drive and the look, as on a
+  slow machine, the hint was missing three times. That is as it should be, since
+  there is nothing left to get into. The jeep drives east along Unter den Linden
+  now, where nothing is in its way, and what is done for has a check of its own:
+  no hint beside it. That makes 768 checks, and all of them pass here.
 
 ## CI: the woods put the site over a gigabyte
 
