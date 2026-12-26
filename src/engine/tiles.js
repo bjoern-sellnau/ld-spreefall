@@ -20,7 +20,7 @@ export function cityLayout(gl) {
   gl.enableVertexAttribArray(ATTRIB.NORMAL);
   gl.vertexAttribPointer(ATTRIB.NORMAL, 4, gl.BYTE, true, VERTEX_STRIDE, 6);
   gl.enableVertexAttribArray(ATTRIB.UV);
-  gl.vertexAttribIPointer(ATTRIB.UV, 2, gl.UNSIGNED_SHORT, VERTEX_STRIDE, 10);
+  gl.vertexAttribIPointer(ATTRIB.UV, 2, gl.SHORT, VERTEX_STRIDE, 10);
   gl.enableVertexAttribArray(ATTRIB.PACKED);
   gl.vertexAttribIPointer(ATTRIB.PACKED, 4, gl.UNSIGNED_BYTE, VERTEX_STRIDE, 14);
   gl.enableVertexAttribArray(ATTRIB.HEIGHT);

@@ -35,6 +35,19 @@ export function ringCentroid(ring) {
   return [cx / (6 * a), cz / (6 * a)];
 }
 
+/** Whether a point lies inside an outline. */
+export function pointInRing(x, z, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j], b = ring[i];
+    if ((a[1] > z) !== (b[1] > z)) {
+      const xx = a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+      if (x < xx) inside = !inside;
+    }
+  }
+  return inside;
+}
+
 /** Minimum area oriented bounding box, brute forced over 90 angles. */
 export function orientedBox(ring) {
   let best = null;
@@ -516,14 +529,16 @@ export function lampPost(mesh, x, y, z, yaw, opts = {}) {
   const flags = FACADE_FLAG.NO_WINDOWS;
   const o = { flags, seed: opts.seed || 0 };
   cylinder(mesh, x, y, z, 0.17, 0.10, h, 7, MAT.METAL, o);
-  // The arm, a flattened box leaning out over the road.
+  // The arm, a flattened box leaning out over the road. It lay across the way it
+  // reaches for as long as there were lamps: a bar in the air half a metre from
+  // the post, and the lantern behind that.
   const ax = x + Math.sin(yaw) * reach * 0.5;
   const az = z + Math.cos(yaw) * reach * 0.5;
-  box(mesh, ax, y + h - 0.12, az, reach, 0.14, 0.16, MAT.METAL, { ...o, rot: -yaw });
-  // The lantern. Glass, so it catches the sun and reads at dusk.
+  box(mesh, ax, y + h - 0.12, az, 0.16, 0.14, reach, MAT.METAL, { ...o, rot: -yaw });
+  // The lantern under the end of it. Glass, so it catches the sun and reads at dusk.
   const lx = x + Math.sin(yaw) * reach;
   const lz = z + Math.cos(yaw) * reach;
-  box(mesh, lx, y + h - 0.34, lz, 0.52, 0.22, 0.34, MAT.GLASS, { ...o, rot: -yaw });
+  box(mesh, lx, y + h - 0.34, lz, 0.34, 0.22, 0.52, MAT.GLASS, { ...o, rot: -yaw });
 }
 
 /**

@@ -233,11 +233,12 @@ async function run() {
     storm.thunder && storm.thunder.distance === 1500 && Math.abs(storm.thunder.delay - 1500 / 343) < 1e-6,
     storm.thunder && `${storm.thunder.delay.toFixed(2)} s for ${storm.thunder.distance} m`);
   // What it sounds like, made the way the game makes it but into a buffer
-  // instead of the speakers: a strike 300 m off and one 3.5 km off.
+  // instead of the speakers: strikes 300 m off and 3.5 km off, five of each,
+  // because no two of them sound alike, and the middle one of everything.
   const heard = await page.evaluate(async () => {
     const { Audio } = await import('/src/game/audio.js');
-    const out = {};
-    for (const d of [300, 3500]) {
+    const out = {}, all = { 300: [], 3500: [] };
+    for (const d of [300, 3500, 300, 3500, 300, 3500, 300, 3500, 300, 3500]) {
       const sr = 8000, secs = d / 343 + 30;
       const ctx = new OfflineAudioContext(1, Math.ceil(sr * secs), sr);
       const a = new Audio();
@@ -256,8 +257,11 @@ async function run() {
       const at = Math.floor((d / 343) * sr);
       let zc = 0;
       for (let i = at + 1; i < at + sr * 0.2; i++) if ((x[i] > 0) !== (x[i - 1] > 0)) zc++;
-      out[d] = { onset: on / 2, heard: (off - on) / 2, peak: +Math.max(...env).toFixed(3), bright: Math.round(zc / 0.2),
-        crack: a.lastThunder.shape.crack };
+      all[d].push({ onset: on / 2, heard: (off - on) / 2, peak: +Math.max(...env).toFixed(3), bright: Math.round(zc / 0.2),
+        crack: a.lastThunder.shape.crack });
+    }
+    for (const d of [300, 3500]) {
+      out[d] = Object.fromEntries(Object.keys(all[d][0]).map((k) => [k, all[d].map((e) => e[k]).sort((p, q) => p - q)[2]]));
     }
     return out;
   });
@@ -335,8 +339,19 @@ async function run() {
     s.combat.godmode = false; s.combat.revive();
     s.state.mode = 'walk';
     for (const o of s.shelters()) { o.broken = false; o.health = 100; }
-    const sh = s.shelters().filter((o) => o.kind === 'stop')
-      .sort((a, b) => Math.hypot(a.x - 81, a.z) - Math.hypot(b.x - 81, b.z))[0];
+    // The nearest with a few trees about it: the weather is to take one of them.
+    const w = s.world, trees = (o, r) => {
+      let n = 0;
+      for (let tz = Math.floor((o.z - r - w.minZ) / w.tileSize); tz <= Math.floor((o.z + r - w.minZ) / w.tileSize); tz++) {
+        for (let tx = Math.floor((o.x - r - w.minX) / w.tileSize); tx <= Math.floor((o.x + r - w.minX) / w.tileSize); tx++) {
+          const data = tx >= 0 && tz >= 0 && tx < w.nx && tz < w.nz ? w.trees(tz * w.nx + tx) : null;
+          for (let i = 0; data && i < data.length; i += 5) if (Math.hypot(data[i] - o.x, data[i + 2] - o.z) < r) n++;
+        }
+      }
+      return n;
+    };
+    const stops = s.shelters().filter((o) => o.kind === 'stop').sort((a, b) => Math.hypot(a.x - 81, a.z) - Math.hypot(b.x - 81, b.z));
+    const sh = stops.find((o) => trees(o, 22) >= 4) || stops[0];
     const c = Math.cos(sh.yaw), sn = Math.sin(sh.yaw);
     // Its own minus z is to the road: under the roof is a little that way.
     const at = (lx, lz) => ({ x: sh.x + c * lx + sn * lz, z: sh.z - sn * lx + c * lz });

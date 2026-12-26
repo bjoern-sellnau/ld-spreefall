@@ -1,6 +1,6 @@
 import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
 import { GBUFFER_OUT } from './gbuffer.js';
-import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG } from '../shared/constants.js';
+import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG, DRESS } from '../shared/constants.js';
 import { SURFACE_LAYER as SL, SURFACE_SCALE as SS } from '../engine/surfaces.js';
 import { ROOMS } from './rooms.js';
 import { INSIDE } from './inside.js';
@@ -109,7 +109,7 @@ precision highp int;
 ${CAMERA_BLOCK}
 layout(location = 0) in ivec3 aPos;
 layout(location = 1) in vec4 aNormal;
-layout(location = 2) in uvec2 aUv;
+layout(location = 2) in ivec2 aUv;
 layout(location = 3) in uvec4 aPacked;
 layout(location = 4) in uint aHeight;
 
@@ -322,6 +322,28 @@ vec3 bend(vec3 n, vec2 slope) {
   vec3 t = normalize(cross(vec3(0.0, 1.0, 0.0), n));
   vec3 b = cross(n, t);
   return normalize(n + t * slope.x + b * slope.y);
+}
+
+// A window that was cut out of the wall of a landmark. Each is a square of
+// sixteen metres in the chart, the middle of its sill at (8, 0), so every one
+// of them knows which it is and where on it a pixel lies (tools/masonry.mjs).
+bool ownWindow() {
+  return (vFlags & FLAG_LANDMARK) != 0u && (vFlags & FLAG_NO_WINDOWS) != 0u && (vSeed >> 6u) == ${DRESS.CARVED}u;
+}
+
+// The bars of such a window where the builder has not made any of its own, and
+// painted what the house has them painted: how much of this pixel they fill.
+Surface barred(Surface s, vec2 cell, vec2 at) {
+  if (cell.y >= 64.0) return s;
+  vec2 size = vec2(0.72, 1.05), g = at / size, k = floor(g + 0.5), d = abs(g - k) * size;
+  vec2 wide = vec2(k.x == 0.0 ? 0.045 : 0.024, k.y < 0.5 ? 0.0 : 0.027), px = max(fwidth(vUv), vec2(1e-4)) * 0.5;
+  vec2 on = max(min(d + px, wide) - max(d - px, -wide), 0.0) / (2.0 * px);
+  float b = max(on.x, on.y);
+  s.albedo = mix(s.albedo, (vSeed & 1u) == 1u ? vec3(0.055, 0.048, 0.042) : vec3(0.60, 0.585, 0.55), b);
+  s.metallic = mix(s.metallic, 0.0, b);
+  s.roughness = mix(s.roughness, 0.5, b);
+  s.emissive *= 1.0 - b;
+  return s;
 }
 
 // ---------------------------------------------------------------------------
@@ -860,6 +882,85 @@ Surface stone(vec3 tint, float rough, float blockScale, int layer, float mapScal
   return s;
 }
 
+// Blotches, as weather leaves them. The first renderer is there for what has
+// little to spare, and two rounds of noise look like four of them from any
+// distance at which one sees the whole of a blotch.
+#ifdef GBUFFER
+float blot(vec2 p) { return fbm(p); }
+#else
+float blot(vec2 p) { return vnoise(p) * 0.62 + vnoise(p * 2.03) * 0.32; }
+#endif
+
+// The stone of what people come to see, which is dressed and not just laid:
+// how is in the top two bits of its seed (DRESS in shared/constants.js).
+// Courses of blocks, drums one on another, a moulding cut out of one piece,
+// or red granite with a polish on it.
+Surface dressed() {
+  Surface s;
+  uint how = vSeed >> 6u;
+  s.metallic = 0.0;
+  s.emissive = vec3(0.0);
+  s.normal = vNormal;
+  if (how == ${DRESS.POLISHED}u) {
+    vec2 p = vUv / vec2(1.9, 0.95);
+    p.x += floor(p.y) * 0.5;
+    vec2 f = abs(fract(p) - 0.5);
+    float seam = max(smoothstep(0.494, 0.499, f.x), smoothstep(0.488, 0.498, f.y)) * detailFadeUv(0.03);
+    float near = detailFadeUv(0.02);
+    float fleck = mix(0.5, vnoise(vUv * 43.0), near), dark = vnoise(vUv * 31.0 + 7.0);
+    vec3 col = mix(vec3(0.225, 0.094, 0.072), vec3(0.345, 0.172, 0.138), fleck);
+    col = mix(col, vec3(0.050, 0.043, 0.042), smoothstep(0.64, 0.80, dark) * near);
+    s.albedo = col * (0.88 + 0.2 * hash12(floor(p))) * mix(1.0, 0.45, seam) * (0.70 + 0.30 * vAo);
+    s.roughness = 0.24 + 0.4 * seam;
+    return s;
+  }
+  vec3 tint = vec3(0.545, 0.482, 0.366);
+  Grain g = grainAt(${SL.stone}, vUv, ${SS.stone.toFixed(2)}, 0.62);
+  float line = 1.0;
+  vec2 lean = vec2(0.0);
+  bool marked = vHeight > 0.5;
+  if (marked && how == ${DRESS.CARVED}u) {
+    // A row of balusters, cut out of one face: u runs along it, v from its foot
+    // to its head. Too far off to tell one from the next it is half dark.
+    float fade = detailFadeUv(0.20), t = vUv.y, x = fract(vUv.x / 0.38) - 0.5;
+    float r = t < 0.09 || t > 0.90 ? 0.40 : 0.155 + 0.26 * exp(-pow((t - 0.33) / 0.17, 2.0)) + 0.06 * exp(-pow((t - 0.76) / 0.05, 2.0));
+    if (fade > 0.35 && abs(x) > r) discard;
+    float k = clamp(x / r, -0.95, 0.95) * step(0.35, fade);
+    lean = vec2(k / sqrt(1.0 - k * k), 0.0) * (t < 0.09 || t > 0.90 ? 0.2 : 1.0);
+    line = fade > 0.35 ? 1.0 - 0.45 * k * k : 0.35;
+  } else if (marked && how == ${DRESS.ASHLAR}u) {
+    // Courses with joints one could put a hand in, each stone rounded to them.
+    vec2 size = vec2(1.50, 0.75), p = vUv / size;
+    p.x += floor(p.y) * 0.5;
+    vec2 cell = floor(p), f = fract(p), edge = min(f, 1.0 - f) * size, near = clamp(1.0 - edge / 0.075, 0.0, 1.0);
+    float fade = detailFadeUv(0.10);
+    line = mix(0.86, 1.0 - 0.80 * smoothstep(0.42, 0.72, max(near.x, near.y)), fade);
+    lean = sign(f - 0.5) * near * near * 1.5 * fade;
+    tint *= mix(1.0, 0.86 + 0.22 * hash12(cell + 5.1), 0.4 + 0.6 * fade);
+  } else if (how != ${DRESS.CARVED}u) {
+    vec2 size = how == ${DRESS.DRUM}u ? vec2(400.0, 1.62) : vec2(1.62, 0.66);
+    vec2 p = vUv / size;
+    p.x += floor(p.y) * 0.5;
+    vec2 cell = floor(p), f = fract(p);
+    vec2 edge = min(f, 1.0 - f) * size;
+    float fade = detailFadeUv(0.030);
+    line = mix(1.0, smoothstep(0.004, 0.020, min(edge.x, edge.y)), fade);
+    // No two blocks are out of the same part of the quarry.
+    float a = hash12(cell), b = hash12(cell + 17.3);
+    tint *= mix(vec3(1.0), (0.90 + 0.20 * a) * mix(vec3(1.03, 1.0, 0.94), vec3(0.96, 1.0, 1.05), b), 0.35 + 0.65 * fade);
+  }
+  // What two hundred years of coal and rain leave: pale where the rain gets
+  // to it, streaks below a ledge, and black in the hollows it never washes.
+  float run = blot(vec2(vUv.x * 1.9, vUv.y * 0.16)) * 0.65 + blot(vUv * 0.42 + 3.1) * 0.35;
+  float wash = clamp(0.5 + 0.5 * vNormal.y, 0.0, 1.0);
+  tint *= mix(vec3(0.80, 0.79, 0.77), vec3(1.05, 1.045, 1.03), smoothstep(0.28, 0.68, run + 0.22 * wash));
+  tint *= mix(vec3(0.42, 0.40, 0.385), vec3(1.0), smoothstep(0.30, 0.92, vAo));
+  s.albedo = tint * g.albedo * mix(0.50, 1.0, line) * (0.82 + 0.18 * g.ao);
+  s.normal = bend(vNormal, g.slope + lean);
+  s.roughness = 0.86;
+  return s;
+}
+
 Surface brick() {
   return stone(vec3(0.360, 0.170, 0.120), 0.9, 0.24,
     ${SL.brick}, ${SS.brick.toFixed(2)});
@@ -901,13 +1002,19 @@ Surface stele() {
   return s;
 }
 
+// Copper that has been out in the rain since before anybody here was born:
+// pale green where the rain runs over it, darker under that, and brown yet in
+// the folds and in the streaks where it never dries the same way twice.
 Surface copper() {
   Surface s;
-  float n = fbm(vUv * 0.9);
-  vec3 patina = mix(vec3(0.145, 0.330, 0.276), vec3(0.205, 0.400, 0.330), n);
-  s.albedo = patina * (0.86 + 0.2 * fbm(vUv * 6.0));
-  s.roughness = 0.55;
-  s.metallic = 0.15;
+  float n = blot(vUv * 0.9), run = blot(vec2(vUv.x * 4.6, vUv.y * 0.5) + 5.0);
+  float open = smoothstep(-0.45, 0.75, vNormal.y);
+  vec3 col = mix(vec3(0.098, 0.232, 0.188), vec3(0.232, 0.408, 0.334), clamp(open * 0.75 + n * 0.62 - 0.12, 0.0, 1.0));
+  float bare_ = smoothstep(0.52, 0.80, run) * 0.42 * (1.0 - open) + (1.0 - smoothstep(0.30, 0.95, vAo)) * 0.62;
+  col = mix(col, vec3(0.062, 0.050, 0.038), clamp(bare_, 0.0, 0.85));
+  s.albedo = col * (0.88 + 0.2 * blot(vUv * 6.0));
+  s.roughness = 0.60;
+  s.metallic = 0.10;
   s.emissive = vec3(0.0);
   s.normal = vNormal;
   return s;
@@ -925,7 +1032,69 @@ Surface gilt() {
   s.metallic = 0.92;
   // A little of its own light, so it still catches the eye against a grey sky
   // from the far end of a two kilometre avenue, which is the whole point of it.
+  s.albedo *= mix(0.42, 1.0, smoothstep(0.30, 0.95, vAo));
   s.emissive = s.albedo * 0.05;
+  s.normal = vNormal;
+  return s;
+}
+
+// Panes one sees through, out in front of what is behind them. A share of the
+// pixels is glass and the others are left out, more of it glass the flatter one
+// looks along it. The second renderer leaves out other ones in every picture
+// and they run into one; the first keeps to a fixed grid of four by four.
+// Marked, it is a mirror.
+Surface clearGlass() {
+  Surface s;
+  s.normal = vNormal;
+  s.emissive = vec3(0.0);
+  if (vHeight > 0.5) {
+    s.albedo = vec3(0.74, 0.78, 0.80);
+    s.roughness = 0.06;
+    s.metallic = 0.94;
+    s.emissive = vec3(1.0, 0.84, 0.60) * 0.55 * uMisc.y;
+    return s;
+  }
+  if (bare > 0 || shattered > 0.10 + 0.5 * hash12(floor(vUv / 16.0) + 3.0)) discard;
+  float away = 1.0 - abs(dot(normalize(vWorld - uCamPos.xyz), vNormal)), back = 0.10 + 0.90 * away * away * away * away * away;
+  float share = 0.30 + 0.70 * back;
+#ifdef GBUFFER
+  float toss = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(uNext.w, 64.0), vec2(0.06711056, 0.00583715))));
+  s.albedo = vec3(0.90, 0.98, 1.0) * back / share;
+  s.metallic = 1.0;
+  s.roughness = 0.03;
+  isPane = true;
+#else
+  ivec2 at = ivec2(gl_FragCoord.xy) & 3;
+  int two = (at.x ^ at.y) & 1, four = (at.x ^ at.y) >> 1;
+  float toss = (float(two * 8 + (at.y & 1) * 4 + four * 2 + (at.y >> 1)) + 0.5) / 16.0;
+  s.albedo = vec3(0.075, 0.095, 0.108) + vec3(0.20) * back;
+  s.metallic = 0.06;
+  s.roughness = 0.08;
+#endif
+  if (toss > share) discard;
+  return s;
+}
+
+// Small squares of coloured glass: men in coats of one colour each, before gold.
+Surface mosaic() {
+  Surface s;
+  vec2 p = vUv / 0.045, c = floor(p);
+  float fine = detailFadeUv(0.045), sway = vnoise(vec2(vUv.y * 1.1, floor(vUv.x * 0.4)));
+  float who = floor(vUv.x / 0.74 + 0.5 * sway), high = 1.65 + 1.5 * hash11(who * 3.7);
+  float y = vUv.y - floor(vUv.y / 4.0) * 4.0, x = abs(fract(vUv.x / 0.74 + 0.5 * sway) - 0.5);
+  bool man = y < high && x < 0.46 - 0.16 * smoothstep(high - 0.7, high - 0.3, y);
+  float pick = hash11(who * 7.3 + floor(y * 0.9 + sway) * 2.1);
+  vec3 coat = pick < 0.22 ? vec3(0.33, 0.035, 0.040) : pick < 0.45 ? vec3(0.030, 0.070, 0.24) : pick < 0.60 ? vec3(0.46, 0.44, 0.40)
+    : pick < 0.74 ? vec3(0.055, 0.15, 0.085) : pick < 0.88 ? vec3(0.045, 0.043, 0.046) : vec3(0.33, 0.20, 0.09);
+  if (y > high - 0.30) coat = vec3(0.42, 0.27, 0.19);
+  vec3 col = man ? coat : vec3(0.52, 0.37, 0.12);
+  col *= mix(1.0, 0.66 + 0.68 * hash12(c), fine);
+  vec2 f = abs(fract(p) - 0.5);
+  float seam = smoothstep(0.40, 0.48, max(f.x, f.y)) * fine;
+  s.albedo = mix(col, vec3(0.17, 0.16, 0.15), seam) * (0.6 + 0.4 * vAo);
+  s.metallic = man ? 0.0 : 0.55 * (1.0 - seam);
+  s.roughness = mix(0.30, 0.85, seam);
+  s.emissive = vec3(0.0);
   s.normal = vNormal;
   return s;
 }
@@ -933,6 +1102,18 @@ Surface gilt() {
 #ifndef GBUFFER
 Surface glassPanel() {
   Surface s;
+  if (ownWindow()) {
+    vec2 cell = floor(vUv / 16.0);
+    float roll = hash12(cell + float(vSeed & 63u) * 1.7);
+    bool out_ = shattered > 0.12 + 0.55 * roll;
+    if (bare > 0) discard;
+    s.albedo = vec3(0.050, 0.064, 0.082) * (0.6 + 0.8 * roll) * (out_ ? 0.3 : 1.0);
+    s.roughness = out_ ? 0.9 : 0.10;
+    s.metallic = 0.06;
+    s.emissive = vec3(1.0, 0.83, 0.58) * 2.0 * step(0.55, roll) * uMisc.y * (out_ ? 0.0 : 1.0);
+    s.normal = vNormal;
+    return barred(s, cell, vUv - cell * 16.0 - vec2(8.0, 0.0));
+  }
   vec2 p = vec2(vUv.x / 1.5, vUv.y / 3.4);
   vec2 f = fract(p);
   float mull = smoothstep(0.0, 0.055, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
@@ -961,6 +1142,15 @@ Surface metalPanel() {
   s.metallic = 0.7;
   s.emissive = vec3(0.0);
   s.normal = bend(vNormal, g.slope);
+  uint how = (vFlags & FLAG_LANDMARK) != 0u ? vSeed >> 6u : 0u;
+  if (how != 0u) {
+    // Painted: the red and the white an aeroplane has to see, what is nearly
+    // black on every old house, its bars and its letters, and its doors of oak.
+    bool leaf = how == ${DRESS.CARVED}u && vHeight > 0.5;
+    s.albedo = (leaf ? vec3(0.150, 0.082, 0.044) : how == ${DRESS.DRUM}u ? vec3(0.62, 0.61, 0.59) : how == ${DRESS.POLISHED}u ? vec3(0.44, 0.040, 0.028) : vec3(0.052, 0.046, 0.040)) * mix(1.0, g.albedo, 0.4);
+    s.roughness = 0.45;
+    s.metallic = how == ${DRESS.CARVED}u && !leaf ? 0.35 : 0.0;
+  }
   return s;
 }
 
@@ -998,10 +1188,13 @@ void main() {
   else if (m == ${MAT.WATER}u) s = water();
   else if (m == ${MAT.CONCRETE}u) s = concrete();
   else if (m == ${MAT.STELE}u) s = stele();
+  else if (m == ${MAT.SANDSTONE}u && (vFlags & FLAG_LANDMARK) != 0u) s = dressed();
   else if (m == ${MAT.SANDSTONE}u) s = stone(vec3(0.560, 0.500, 0.386), 0.84, 1.35,
     ${SL.stone}, ${SS.stone.toFixed(2)});
   else if (m == ${MAT.COPPER}u) s = copper();
   else if (m == ${MAT.GOLD}u) s = gilt();
+  else if (m == ${MAT.GLASS}u && (vFlags & FLAG_LANDMARK) != 0u && (vFlags & FLAG_NO_WINDOWS) != 0u && (vSeed >> 6u) == ${DRESS.POLISHED}u) s = mosaic();
+  else if (m == ${MAT.GLASS}u && (vFlags & FLAG_LANDMARK) != 0u && (vFlags & FLAG_NO_WINDOWS) != 0u && (vSeed >> 6u) == ${DRESS.DRUM}u) s = clearGlass();
   else if (m == ${MAT.GLASS}u) s = glassPanel();
   else if (m == ${MAT.BRICK}u) s = brick();
   else if (m == ${MAT.GRAVEL}u) s = gravel();
@@ -1284,6 +1477,8 @@ void main() {
   if (uPieces != 0) placePiece(p, n); else p += uTileOrigin;
   if (uCollapseCount > 0 && (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u) p.y += craterShift(p.xz);
   gl_Position = uLightViewProj * vec4(p, 1.0);
+  // The light goes through clear glass.
+  if (aPacked.x == ${MAT.GLASS}u && (aPacked.y >> 6u) == ${DRESS.DRUM}u && (aPacked.w & ${FACADE_FLAG.LANDMARK | FACADE_FLAG.NO_WINDOWS}u) == ${FACADE_FLAG.LANDMARK | FACADE_FLAG.NO_WINDOWS}u) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 

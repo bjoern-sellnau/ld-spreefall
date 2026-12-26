@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 5.65 MB over the wire for the city built here, 0.71 MB of it the code; the heaviest district of the real one was 8.89 MB when it was last weighed, before its woods were planted |
+| Payload | the code, the index and the district you are standing in: 11.79 MB over the wire for the city built here, 0.72 MB of it the code; the middle of the real one was 13.56 MB before its landmarks were built stone by stone |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -167,8 +167,8 @@ starts a quality tier down and holds at most half a gigabyte of districts.
 ![The three dots: every other key](docs/screenshots/mobile-04-drawer.png)
 ![The Hunt on a phone: the suit on the buttons](docs/screenshots/mobile-09-hunt.png)
 
-Getting within 40 m of one of the eleven landmarks slides in a card with its
-name and a sentence of history. Find all eleven and you get a completion screen
+Getting within 40 m of one of the twelve landmarks slides in a card with its
+name and a sentence of history. Find all twelve and you get a completion screen
 with the time taken and the distance walked. The URL always carries your
 position, heading and time of day, so a link opens exactly the view you were
 looking at.
@@ -1386,7 +1386,7 @@ diagonal pairs, each about its own root.
 
 ## The city is eighty one districts
 
-Mitte at full detail is 4.40 MB over the wire and 6.5 square kilometres;
+Mitte at full detail is 11.06 MB over the wire and 6.5 square kilometres;
 Berlin out to the city boundary is 1,718 square kilometres of lattice, and at
 Mitte's detail that would be hundreds of megabytes. So the city is cut into
 districts, built one at a time, thinned with distance from the middle, and
@@ -1453,11 +1453,10 @@ between are at different tiers.
 **What it weighs.** All of Berlin at these tiers is 304 MB deployed and 107 MB
 over the wire, measured on 13 October 2026 with every one of the eighty one
 districts built from the live extract: 102,691 buildings over 1,717 square
-kilometres, which is 0.062 MB of download per square kilometre. None of that
-is what a player downloads. What comes down before you can walk is the code,
-the index and the district you are standing in: 4.69 MB for the eight built
-here, and 8.89 MB for the biggest district in the real city, with most at two
-to five.
+kilometres, which is 0.062 MB of download per square kilometre. That was before
+woods and landmarks; it has not been weighed as a whole since. None of it is what a
+player downloads. What comes down before you can walk is the code, the index and
+the district you are standing in: 11.79 MB for the city built here.
 
 There was a hard ceiling on that number, 25 MB a district, carried over from
 the brief. It is gone. It never bound anything, because the biggest district
@@ -1480,23 +1479,28 @@ site at the link above is built from it. They are not the same city.
 
 | | offline fallback | deployed, live OSM |
 |---|---|---|
-| Source | 1.47 MB of generated OSM XML | 22.78 MB from overpass-api.de |
-| Buildings | 1,672 | 3,354 |
-| Street | 44.3 km | 364.1 km |
-| Trees | 3,728 | 5,582 |
+| Source | 1.85 MB of generated OSM XML | 33.21 MB from overpass-api.de |
+| Buildings | 1,624 | 3,044 |
+| Street | 41.8 km | 340.8 km |
+| Trees | 7,003 | 7,514 |
 | Stelae | 2,711 | 2,711 |
-| Triangles | 132,397 | 413,173 |
-| Payload | 9.42 MB, 2.28 MB gzipped | 21.33 MB, 7.90 MB gzipped |
+| Triangles | 718,046 | 741,881 |
+| Over the wire | 11.06 MB | 13.56 MB |
+| In memory | 28.62 MB | 39.06 MB |
+
+Mitte alone, both of them, measured on 25 December 2026, the deployed one before its
+landmarks were built stone by stone.
 
 Everything this project knows about Berlin that OpenStreetMap does not is in
-`tools/berlin-facts.mjs`: the surveyed footprints of the landmarks, the eleven
-card texts, and the size and count of the stelae. `tools/annotate.mjs` attaches
+`tools/berlin-facts.mjs`: how high and of what kind the landmarks are, the
+card texts, and the size and count of the stelae; `tools/footprints.mjs` has their
+outlines, as OpenStreetMap had them in December 2026. `tools/annotate.mjs` attaches
 those facts to whatever extract the build was handed, and it prefers the real
-feature every time. On the live extract it finds 21 of the 23 landmarks already
-mapped and gives them their proper shapes on their real footprints, adds the two
-it cannot find, and hangs the stelae field on the memorial outline that OSM
-already draws. Only where the data has nothing does a surveyed footprint get
-used as it stands.
+feature every time: the one that has the right size and the right name and is near
+enough. On the live extract it finds all 21 landmarks and gives them their proper
+shapes on their real footprints, and hangs the stelae field on the memorial outline
+that OSM already draws. Only where the data has nothing does a surveyed footprint
+get used as it stands.
 
 This matters more than it sounds. Every piece of curated content rides on those
 facts, including the force field: the game finds the memorial through the
@@ -1592,6 +1596,18 @@ drives, and the plates are ones Berlin could give out. A car stands on its four
 wheels and its body on springs: it leans on a kerb, dips when it brakes and rocks
 when it is hit. Those at the kerb are the same cars as those that drive past.
 
+**The landmarks.** Nineteen of them are built the way a mason would, by
+`tools/masonry.mjs` and what stands on it: walls with openings in them, mouldings,
+columns of the three orders with their flutes and capitals, doors, domes, letters.
+Each is as large as its sources say, from the Gate with its quadriga, its metopes
+and its two gatehouses to the ramps in the dome of the Reichstag, the mosaic of the
+Siegessäule and the king on his horse in front of the Alte Nationalgalerie. The
+statues are modelled out of the same clay as the people. The shader knows how a
+stone was dressed, what the rain has done to it and where copper turns green. You
+walk up the steps, stand between the columns and go through the Gate, and a round
+is stopped by stone where you see stone and by nothing else. Which measure is from
+which source, and what is by eye, is in [docs/PLAN.md](docs/PLAN.md), phase 163.
+
 **What stands on the street.** Lamp posts every forty five metres, alternating
 sides the way they do here, cars parked at the kerb down the quieter streets,
 and a bench or a bin at the odd corner. None of it is in the map: OpenStreetMap
@@ -1641,13 +1657,9 @@ downloaded textures and no downloaded models anywhere in this project:
 - Facades are generated in the fragment shader from a per building random seed
   and the building's own storey count, so a five storey block gets five rows of
   windows in its own rhythm, with shopfronts on the ground floor and lit windows
-  at night. Landmarks get a separate monumental treatment: taller arched
-  openings on a wider pitch and a rusticated base.
-- Landmark silhouettes are assembled from primitives to match the real building:
-  twelve Doric columns and the quadriga on the Gate, four corner towers and
-  Foster's glass dome on the Reichstag, a copper dome and four turrets on the
-  Cathedral, a tapering concrete shaft with a sphere and an antenna on the
-  Fernsehturm.
+  at night.
+- Landmarks are reckoned out stone by stone when the city is built, on the outline
+  the map has of them: see above.
 - The 2711 stelae of the Holocaust Memorial are placed on Eisenman's grid inside
   the real outline, on an undulating floor sampled from smooth noise, so the
   field rises past your head as you walk into the middle of it.
@@ -1683,10 +1695,16 @@ tools/
   fetch-osm.mjs      Overpass client, retry with exponential backoff, caching
   synth-osm.mjs      the offline fallback dataset, in the same OSM XML schema
   berlin-facts.mjs   the surveyed coordinate table
+  footprints.mjs     the outlines of the landmarks, read off the map
   osm-xml.mjs        our own OSM XML reader, one forward pass, no library
   earcut.mjs         our own ear clipping triangulator with hole support
-  geometry.mjs       extrusion, roofs, ribbons, and the landmark primitives
-  landmarks.mjs      the bespoke shape for each building people came to see
+  geometry.mjs       extrusion, roofs, ribbons, lamps
+  landmarks.mjs      who builds which of the buildings people came to see
+  masonry.mjs        walls, openings, mouldings, columns, doors, letters
+  palace.mjs         porches, cornices, balustrades, domes, stairs, roofs
+  gate.mjs, reichstag.mjs, cathedral.mjs, towers.mjs, temples.mjs, domes.mjs,
+  brick.mjs          the landmarks themselves
+  statues.mjs        whoever stands on them, thinned out by thin.mjs
   terrain.mjs        the ground height field
   build-world.mjs    the whole pipeline, tiling and the binary bundle
   build-dist.mjs     produces dist/
@@ -1720,7 +1738,7 @@ districts.
 offset  type        meaning
 0       int16 x3    position, tile local, quantised at 1/64 m
 6       int8  x4    normal, plus a vertex ambient occlusion term
-10      uint16 x2   uv in units of 1/32 m
+10      int16 x2    uv in units of 1/32 m
 14      uint8       material id
 15      uint8       facade palette index in the low six bits, variation above
 16      uint8       storeys
@@ -1746,24 +1764,25 @@ capture, which the verification run writes.
 ### The build
 
 ```
-parsed 1.52 MB: nodes 10852  ways 1760  relations 5
-features: buildings 1673  roads 67  areas 1  water 2  green 7  rails 2  trees 3746
-geometry: 599587 vertices, 263051 triangles, 1662 buildings, 2711 stelae,
-          3699 trees, 790 lamps, 1013 cars, 72 seats and bins, 43.9 km of road
+parsed 1.85 MB: nodes 14587  ways 1743  relations 9
+features: buildings 1635  roads 74  areas 1  water 2  green 7  rails 2  trees 5935
+geometry: 1298595 vertices, 718046 triangles, 1624 buildings, 2711 stelae,
+          7003 trees, 776 lamps, 937 cars, 65 seats and bins, 41.8 km of road
 tiles           646 of 34 by 19 (646 non empty)
-world-core.bin  16.68 MB
-world-core.json 0.16 MB
-over the wire   4.40 MB gzipped
-max tile        827.5 kB, 15842 triangles
-mean tile       23.6 kB
-built in        3.0 s
+world-core.bin  28.62 MB
+world-core.json 0.18 MB
+over the wire   11.06 MB gzipped
+max tile        861.2 kB, 26522 triangles
+mean tile       41.7 kB
+built in        22.4 s
 ```
 
-That is Mitte, which is the district you land in. It has doubled in triangles
-since the first version of this table: the relief, the street furniture and
-the surface maps all went into it, and the download went from 2.28 MB to 4.40.
-There is no ceiling on that number any more, only the question of whether the
-wait and the frame rate are still something you would sit through.
+That is Mitte, which is the district you land in. It has five times the
+triangles of the first version of this table, two thirds of them in nineteen
+landmarks, which is also what nearly all of the 22 seconds go into. The download
+went from 2.28 MB to 4.89, and to 11.06 with the landmarks. There is no ceiling on
+that number any more, only the question of whether the wait and the frame rate are
+still something you would sit through.
 
 ### Frame rate
 
@@ -1956,6 +1975,8 @@ PNG that photo mode saves, because screenshots travel further than the page does
 
 Any derived database produced from this data must be released under the ODbL. The
 geometry in `public/world.bin` is a produced work in ODbL terms: it is generated
-from OSM data and is distributed with the attribution above.
+from OSM data and is distributed with the attribution above. The outlines of the
+landmarks in `tools/footprints.mjs` are map data themselves, read off OpenStreetMap
+on 25 December 2026, and are under the ODbL and not under the licence of the code.
 
 The code in this repository is offered under the MIT licence.

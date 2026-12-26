@@ -27,7 +27,7 @@ import { Terrain } from './terrain.mjs';
 import { fbm2, hashInt } from './noise.mjs';
 import {
   extrudeBuilding, ribbon, groundPolygon, box, ringArea, ringCentroid,
-  orientedBox, ringLength, lampPost, parkedCar, streetBin, bench,
+  orientedBox, ringLength, pointInRing, lampPost, parkedCar, streetBin, bench,
 } from './geometry.mjs';
 import { LANDMARK_BUILDERS } from './landmarks.mjs';
 import { ROAD_WIDTH } from './synth-osm.mjs';
@@ -1156,12 +1156,13 @@ function buildDistrict(district, overflight = false) {
     if (builder) {
       const built = builder(mesh, ring, base, {
         h: height, w: 0, d: 0, lat: cz, material: tags['building:material'], key: lmKey,
+        holes: b.holes, fine: !overflight,
       });
       // A landmark that is not solid all through, the Gate with its passages,
       // says where it is; anything else is solid to its outline.
       if (built && built.solid) {
         for (const r of built.solid) pushFootprintCollision(collision, r, base - 1, built.top, SURFACE.STONE);
-        if (built.over) pushFootprintCollision(collision, ring, built.over.from, built.over.to, SURFACE.STONE);
+        for (const o of built.over || []) pushFootprintCollision(collision, o.ring, o.from, o.to, SURFACE.STONE);
       } else {
         pushFootprintCollision(collision, ring, base - 1, base + height, SURFACE.STONE);
       }
@@ -2416,18 +2417,6 @@ export function markBuildingParts(list, buildable = () => true) {
   return taken;
 }
 
-function pointInRing(x, z, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    if ((a[1] > z) !== (b[1] > z)) {
-      const xx = a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-      if (x < xx) inside = !inside;
-    }
-  }
-  return inside;
-}
-
 function polylineLength(pts) {
   let s = 0;
   for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -2546,9 +2535,12 @@ function pushBoxCollision(collision, x, z, yaw, wide, long, base, top) {
   pushFootprintCollision(collision, ring, base, top, SURFACE.STONE);
 }
 
-function pushFootprintCollision(collision, ring, base, top, surface) {
+/** The walls round a plan, from one height to another; two corners are the edge of a floor. */
+export function pushFootprintCollision(collision, ring, base, top, surface) {
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[j], b = ring[i];
+    // Two corners are a line, and there is no way back along it.
+    if (i === 1 && ring.length === 2) break;
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) continue;
     collision.push({ x1: a[0], z1: a[1], x2: b[0], z2: b[1], base, top, surface });
   }
@@ -2780,27 +2772,35 @@ export function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid,
 
       if (list && list.length) {
         nonEmpty++;
+        // A corner goes in once for every way its chart is written down there.
         const remap = new Map();
         const order = [];
-        for (const i of list) {
+        const keys = new Array(list.length * 3);
+        list.forEach((i, n) => {
+          const [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]];
+          const moved = (torn(mesh.u[a], mesh.u[b], mesh.u[c]) ? 1 : 0) + (torn(mesh.v[a], mesh.v[b], mesh.v[c]) ? 2 : 0);
           for (let k = 0; k < 3; k++) {
-            const v = tri[i + k];
-            if (!remap.has(v)) { remap.set(v, order.length); order.push(v); }
+            const key = keys[n * 3 + k] = tri[i + k] * 4 + moved;
+            if (!remap.has(key)) { remap.set(key, order.length); order.push(key); }
           }
-        }
-        const vcount = order.length;
-        const vbuf = Buffer.alloc(vcount * VERTEX_STRIDE);
+        });
+        const vbuf = Buffer.alloc(order.length * VERTEX_STRIDE);
         let minY = Infinity, maxY = -Infinity;
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-        for (let k = 0; k < vcount; k++) {
-          const v = order[k];
+        // Corners that come out the same to the last byte are one corner. More
+        // than a quarter of them do: every wall, kerb and lid is laid flat by
+        // flat, and each brings its own four. Nothing one can see hangs on it.
+        const met = new Map();
+        let vcount = 0;
+        for (let k = 0; k < order.length; k++) {
+          const v = order[k] >> 2, moved = order[k] & 3;
           const lx = mesh.px[v] - originX;
           const ly = mesh.py[v];
           const lz = mesh.pz[v] - originZ;
           if (ly < minY) minY = ly; if (ly > maxY) maxY = ly;
           if (lx < minX) minX = lx; if (lx > maxX) maxX = lx;
           if (lz < minZ) minZ = lz; if (lz > maxZ) maxZ = lz;
-          const o = k * VERTEX_STRIDE;
+          const o = vcount * VERTEX_STRIDE;
           vbuf.writeInt16LE(clampI16(Math.round(lx * POS_SCALE)), o);
           vbuf.writeInt16LE(clampI16(Math.round(ly * POS_SCALE)), o + 2);
           vbuf.writeInt16LE(clampI16(Math.round(lz * POS_SCALE)), o + 4);
@@ -2808,36 +2808,41 @@ export function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid,
           vbuf.writeInt8(clampI8(Math.round(mesh.ny[v] * 127)), o + 7);
           vbuf.writeInt8(clampI8(Math.round(mesh.nz[v] * 127)), o + 8);
           vbuf.writeInt8(clampI8(Math.round((mesh.ao[v] / 255) * 127)), o + 9);
-          vbuf.writeUInt16LE(clampU16(Math.round(wrapUv(mesh.u[v]) * UV_SCALE)), o + 10);
-          vbuf.writeUInt16LE(clampU16(Math.round(wrapUv(mesh.v[v]) * UV_SCALE)), o + 12);
+          vbuf.writeInt16LE(onChart(mesh.u[v] + (moved & 1 ? CHART / 2 : 0)), o + 10);
+          vbuf.writeInt16LE(onChart(mesh.v[v] + (moved & 2 ? CHART / 2 : 0)), o + 12);
           vbuf.writeUInt8(mesh.mat[v] & 255, o + 14);
           vbuf.writeUInt8(mesh.seed[v] & 255, o + 15);
           vbuf.writeUInt8(Math.min(255, mesh.levels[v]) & 255, o + 16);
           vbuf.writeUInt8(mesh.flags[v] & 255, o + 17);
           vbuf.writeUInt16LE(clampU16(Math.round(mesh.hgt[v] * HEIGHT_SCALE)), o + 18);
+          const what = vbuf.toString('latin1', o, o + VERTEX_STRIDE), known = met.get(what);
+          if (known === undefined) met.set(what, vcount++);
+          remap.set(order[k], known ?? vcount - 1);
         }
         const use32 = vcount > 65535;
         const ibuf = Buffer.alloc(list.length * 3 * (use32 ? 4 : 2));
         let ip = 0;
-        for (const i of list) {
-          for (let k = 0; k < 3; k++) {
-            const li = remap.get(tri[i + k]);
+        for (let n = 0; n < keys.length; n += 3) {
+          const a = remap.get(keys[n]), b = remap.get(keys[n + 1]), c = remap.get(keys[n + 2]);
+          if (a === b || b === c || c === a) continue;   // too thin to be told from a line
+          for (const li of [a, b, c]) {
             if (use32) { ibuf.writeUInt32LE(li, ip); ip += 4; }
             else { ibuf.writeUInt16LE(li, ip); ip += 2; }
           }
         }
+        const ran = ip / (use32 ? 4 : 2), vbytes = vbuf.subarray(0, vcount * VERTEX_STRIDE), ibytes = ibuf.subarray(0, ip);
         rec.vOff = offset; rec.vCount = vcount;
-        chunks.push(vbuf); offset += vbuf.length;
-        spend.vertices += vbuf.length;
-        rec.iOff = offset; rec.iCount = list.length * 3; rec.i32 = use32 ? 1 : 0;
-        chunks.push(ibuf); offset += ibuf.length;
-        spend.indices += ibuf.length;
-        rec.tris = list.length;
+        chunks.push(vbytes); offset += vbytes.length;
+        spend.vertices += vbytes.length;
+        rec.iOff = offset; rec.iCount = ran; rec.i32 = use32 ? 1 : 0;
+        chunks.push(ibytes); offset += ibytes.length;
+        spend.indices += ibytes.length;
+        rec.tris = ran / 3;
         rec.min = [round2(minX), round2(minY), round2(minZ)];
         rec.max = [round2(maxX), round2(maxY), round2(maxZ)];
         if (maxY > tallest) tallest = maxY;
-        bytesThisTile += vbuf.length + ibuf.length;
-        if (list.length > maxTileTris) maxTileTris = list.length;
+        bytesThisTile += vbytes.length + ibytes.length;
+        if (rec.tris > maxTileTris) maxTileTris = rec.tris;
       } else {
         rec.vOff = offset; rec.vCount = 0; rec.iOff = offset; rec.iCount = 0; rec.i32 = 0; rec.tris = 0;
         rec.min = [0, 0, 0]; rec.max = [TILE_SIZE, 1, TILE_SIZE];
@@ -2916,13 +2921,15 @@ export function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid,
 function clampI16(v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
 function clampU16(v) { return v < 0 ? 0 : v > 65535 ? 65535 : v; }
 function clampI8(v) { return v < -128 ? -128 : v > 127 ? 127 : v; }
-function wrapUv(v) {
-  // uv is a metre run, which can be negative or very long. Wrap into 0..2048 so
-  // it survives the uint16, and keep the phase so tiling patterns line up.
-  const period = 2048;
-  let x = v % period;
-  if (x < 0) x += period;
-  return x;
-}
+
+// A chart is in metres, either side of nought and up to kilometres long. What
+// goes into sixteen bits of it is 2048 m, half of them below nought.
+const CHART = 65536 / UV_SCALE;
+export const onChart = (v) => clampI16(Math.round((v - CHART * Math.floor(v / CHART + 0.5)) * UV_SCALE));
+/**
+ * Whether the chart starts over between the corners of a triangle, which would
+ * have all of it pass by on one face. Such a one is moved by half a turn.
+ */
+export const torn = (a, b, c) => { const n = (v) => Math.floor(v / CHART + 0.5); return n(a) !== n(b) || n(b) !== n(c); };
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

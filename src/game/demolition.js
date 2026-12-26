@@ -479,21 +479,33 @@ export class Demolition {
       moved.set(th.id, { as: 'gone' });
       const b = this.falling._body('post', th.x, (th.y0 + th.y1) / 2, th.z);
       b.hx = th.wx / 2; b.hy = high / 2; b.hz = th.wz / 2; b.volume = 0.3;
+      b.tip = this._leads(t, th, dx, dz);
       const sink = this._sink.again(b.x, b.y, b.z);
       this.cutter.thing(t, th.id, sink);
       this.falling._show(b, sink);
-      this.falling.topple([b], { x: th.x, y: th.y0, z: th.z, dx, dz }, 0.03, 0.25 + 0.35 * Math.min(4, how), (a) => {
+      this.falling.topple([b], { x: th.fx, y: th.y0, z: th.fz, dx, dz }, 0.03, 0.25 + 0.35 * Math.min(4, how), (a) => {
         const m = this.cutter.moved.get(t);
         if (!m || !m.has(th.id)) return;
         m.set(th.id, { as: 'over', a, dx, dz, sink: 0 });
         this.dirty.add(t);
-        if (this.onOver) this.onOver(th.x + dx * high, th.y0, th.z + dz * high, high);
+        if (this.onOver) this.onOver(th.fx + dx * high, th.y0, th.fz + dz * high, high);
       });
     } else {
       moved.set(th.id, { as: 'gone' });
       if (this.onBreak) this.onBreak(th.x, th.y0 + high * 0.5, th.z, dx, dz, 'thing', 1);
     }
     this.dirty.add(t);
+  }
+
+  /** What of a post meets the ground first when it goes over that way: how far out from its foot, and how high. A lantern, or its top. */
+  _leads(t, th, dx, dz) {
+    const { pos, idx } = this.lattice.tiles.get(t), tip = [0.1, th.y1 - th.y0];
+    let least = Math.atan2(tip[1], tip[0]);
+    for (const tri of th.list) for (let k = 0; k < 3; k++) {
+      const i = idx[tri * 3 + k] * 3, up = pos[i + 1] - th.y0, out = (pos[i] - th.fx) * dx + (pos[i + 2] - th.fz) * dz, a = Math.atan2(up, out);
+      if (up > 1 && a < least) { least = a; tip[0] = out; tip[1] = up; }
+    }
+    return tip;
   }
 
   /**

@@ -785,10 +785,36 @@ Surface facade(vec3 base, int wallKind) {
   return paneOf(seen, mirrors, (own.yz - 0.5) * (old ? 0.022 : 0.010), old ? 0.030 : 0.0);
 }
 
+// A window of a landmark, which is a real opening with a real pane in it: only
+// what is behind that is still to do, a hall as high as they were built.
+Surface hallWindow() {
+  Wall w = wallHere();
+  vec2 cell = floor(vUv / 16.0), at = vUv - cell * 16.0 - vec2(8.0, 0.0);
+  float id = hash12(vec2(float(vSeed & 63u) + 0.5, 7.3));
+  vec3 own = vec3(hash12(cell + id * 17.0), hash12(cell * 1.31 + id * 29.0 + 4.0), hash12(cell * 0.77 + id * 41.0 + 9.0));
+  if (bare > 0) discard;
+  bool out_ = shattered > 0.12 + 0.55 * own.y;
+  vec3 lamp = lampOf(cell, id, 0.55) * (out_ ? 0.0 : 1.0);
+  vec3 seen = lamp * 0.30 + w.sky * 0.022;
+  float fine = 1.0 - smoothstep(0.07, 0.22, w.px);
+  if (fine > 0.0) {
+    w.lit = w.sun.z > 0.0 ? shadowFactor(vWorld, w.sun.z, vViewDist) : 0.0;
+    seen = mix(seen, roomSeen(vec3(3.6 + at.x, 0.8 + at.y, 0.0), w.look, vec3(7.2, 6.4, 9.0), vec4(3.6, 0.8, 0.8, 3.0), 7.2, own, lamp, w), fine);
+  }
+  if (out_ && 0.05 + 0.20 * vnoise(at * 6.5 + own.xy * 43.0) < 0.17) {
+    Surface s = trimOf(vec3(0.0), vNormal, 1.0, 0.0, w);
+    s.emissive = seen * 0.8;
+    isPane = true;
+    return barred(s, cell, at);
+  }
+  return barred(paneOf(seen, 0.14, (own.yz - 0.5) * 0.014, 0.016), cell, at);
+}
+
 // A wall of glass: floors with a ceiling full of lights, seen from below, and
 // between them the edge of the floor. The pane is coated and keeps the sun
 // out, so it sends back twice what a window does.
 Surface glassPanel() {
+  if (ownWindow()) return hallWindow();
   Surface s;
   vec2 p = vec2(vUv.x / 1.5, vUv.y / 3.4), f = fract(p);
   Wall w = wallHere();

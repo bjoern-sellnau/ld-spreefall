@@ -7,6 +7,8 @@ import { Demolition, DEMO, rehearse } from '../../src/game/demolition.js';
 import { LEAVES } from '../../src/game/heap.js';
 import { tileMesh } from '../../src/engine/world.js';
 import { FACADE_FLAG, MAT, POS_SCALE, VERTEX_STRIDE } from '../../src/shared/constants.js';
+import { lanternsIn } from '../../src/render/lights.js';
+import { lampPost } from '../geometry.mjs';
 import { town, GROUND } from './town.mjs';
 
 /** A house of brick, ten rooms along the street, three deep, five storeys. */
@@ -417,6 +419,43 @@ test('a lamp goes over away from the blast and lies there', () => {
   assert.ok(s.said.over[0].x > 75.5 && Math.abs(s.said.over[0].z - 40) < 0.5, 'its head is six metres to the east');
   assert.ok(took > 0.8 && took < 5, `it takes ${took.toFixed(1)} s`);
   assert.equal(s.world.segments(0).length, 0);
+});
+
+test('a street lamp is one piece from its foot to its lantern, whichever way it reaches and whichever way it falls', () => {
+  for (const yaw of [0, 0.7, Math.PI / 2, 2.4, Math.PI, -Math.PI / 2]) {
+    const s = made((t) => lampPost(t.mesh, 40, GROUND, 40, yaw, { seed: 3 })), T = s.d.lattice.readTile(0);
+    assert.equal(T.things.length, 1, 'a lamp is one thing');
+    const th = T.things[0];
+    assert.equal(th.list.length, T.tris - T.whose.filter((w) => w === -2).length, 'and all of it is that');
+    assert.ok(Math.hypot(th.fx - 40, th.fz - 40) < 0.03 && Math.hypot(th.x - 40, th.z - 40) > 0.4, 'it stands on its foot and not under its middle');
+    // The arm goes from the post to the lantern: somewhere along it there is always something.
+    const at = lanternsIn(tileMesh(s.world.tiles[0]));
+    assert.equal(at.length, 3);
+    assert.ok(Math.hypot(at[0] - 40 - Math.sin(yaw) * 1.1, at[2] - 40 - Math.cos(yaw) * 1.1) < 0.03);
+    for (let r = 0; r <= 1.1; r += 0.1) {
+      const x = 40 + Math.sin(yaw) * r, z = 40 + Math.cos(yaw) * r;
+      let over = false;
+      for (let i = 0; i < T.idx.length && !over; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => T.idx[i + k] * 3), P = T.pos;
+        if (Math.min(P[a + 1], P[b + 1], P[c + 1]) < GROUND + 5.5) continue;
+        const side = (p, q) => (P[q] - P[p]) * (z - P[p + 2]) - (P[q + 2] - P[p + 2]) * (x - P[p]), e = [side(a, b), side(b, c), side(c, a)];
+        over = e.every((v) => v >= -1e-4) || e.every((v) => v <= 1e-4);
+      }
+      assert.ok(over, `${yaw.toFixed(1)}: nothing of the arm ${r.toFixed(1)} m out from the post`);
+    }
+    s.d.blast(34, GROUND + 1, 40, 9, 150, false);
+    for (let i = 0; i < 20; i++) s.d.update(1 / 60);
+    assert.equal(lanternsIn(tileMesh(s.world.tiles[0])).length, 0, 'while it falls nothing of it hangs where it was');
+    const [g] = s.d.falling.groups;
+    assert.ok(Math.hypot(g.x - 40, g.z - 40) < 0.03 && g.a > 0.02, 'it turns over its foot');
+    s.wait();
+    const m = tileMesh(s.world.tiles[0]), v = new DataView(m.buffer), lies = lanternsIn(m);
+    assert.equal(lies.length, 3, 'its lantern lies there with it');
+    assert.ok(lies[0] > 45 && lies[1] < GROUND + 1.3, `${yaw.toFixed(1)}: its lantern is ${(lies[1] - GROUND).toFixed(1)} m up, ${(lies[0] - 40).toFixed(1)} m to the east`);
+    let low = Infinity;
+    for (let i = 0; i < m.vCount; i++) { const o = m.vOff + i * VERTEX_STRIDE; if (!(v.getUint8(o + 17) & FACADE_FLAG.GROUND)) low = Math.min(low, v.getInt16(o + 2, true) / POS_SCALE - GROUND); }
+    assert.ok(low > -0.3, `${yaw.toFixed(1)}: some of it is ${(-low).toFixed(2)} m under the street`);
+  }
 });
 
 test('what is left of a house can be asked', () => {

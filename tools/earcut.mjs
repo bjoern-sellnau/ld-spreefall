@@ -58,8 +58,31 @@ function segmentsIntersect(a, b, c, d) {
          ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS));
 }
 
+/** Whether nothing of the ring lies between a corner p of it and m, not even another corner. */
+function clear(ring, p, m) {
+  const dx = m[0] - p[0], dz = m[1] - p[1], l = dx * dx + dz * dz;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j], b = ring[i], t = ((b[0] - p[0]) * dx + (b[1] - p[1]) * dz) / l;
+    if (t > 1e-6 && t < 1 - 1e-6 && Math.abs(area2(p[0], p[1], m[0], m[1], b[0], b[1])) < 1e-7) return false;
+    if (segmentsIntersect(m, p, a, b)) return false;
+  }
+  return true;
+}
+
+/** Whether m lies between the two sides that meet in q, coming from p and going to r, against the clock. */
+function into(p, q, r, m) {
+  return area2(p[0], p[1], q[0], q[1], m[0], m[1]) > EPS && area2(q[0], q[1], r[0], r[1], m[0], m[1]) > EPS;
+}
+
+/** Whether a line from corner i of the ring to m sets out into the inside of it. */
+function inside(ring, i, m) {
+  const a = ring[(i + ring.length - 1) % ring.length], p = ring[i], b = ring[(i + 1) % ring.length];
+  const left = area2(a[0], a[1], p[0], p[1], m[0], m[1]) >= -EPS, right = area2(p[0], p[1], b[0], b[1], m[0], m[1]) >= -EPS;
+  return area2(a[0], a[1], p[0], p[1], b[0], b[1]) > 0 ? left && right : left || right;
+}
+
 // Bridge one hole into the outer ring. Both arrays are plain [x, z] lists.
-function spliceHole(outer, hole) {
+function spliceHole(outer, hole, rest = []) {
   // M: hole vertex with the largest x.
   let mi = 0;
   for (let i = 1; i < hole.length; i++) if (hole[i][0] > hole[mi][0]) mi = i;
@@ -97,24 +120,15 @@ function spliceHole(outer, hole) {
     if (ang < bestAngle) { bestAngle = ang; pIdx = i; }
   }
 
-  // Guard: the bridge must not cross an outer edge.
-  const P = outer[pIdx];
-  for (let i = 0, j = outer.length - 1; i < outer.length; j = i++) {
-    if (j === pIdx || i === pIdx) continue;
-    if (segmentsIntersect(M, P, outer[j], outer[i])) {
-      // Try any other visible vertex.
-      let alt = -1;
-      for (let k = 0; k < outer.length && alt < 0; k++) {
-        let ok = true;
-        for (let b = 0, a = outer.length - 1; b < outer.length && ok; a = b++) {
-          if (a === k || b === k) continue;
-          if (segmentsIntersect(M, outer[k], outer[a], outer[b])) ok = false;
-        }
-        if (ok) alt = k;
-      }
-      if (alt >= 0) pIdx = alt;
-      break;
-    }
+  // It has to start into the inside of the ring and to touch nothing on the way.
+  // An earlier bridge has left its corner in the ring twice, once for either side
+  // of it, and only from one of the two does this one start inwards; from the
+  // other it crosses itself, and the lid went over the holes. So two courts in one
+  // block, or two windows one over the other, were both closed.
+  const free = (k) => inside(outer, k, M) && [outer, hole, ...rest].every((r) => clear(r, outer[k], M));
+  if (!free(pIdx)) {
+    const near = outer.map((q, k) => [(q[0] - M[0]) ** 2 + (q[1] - M[1]) ** 2, k]).filter(([, k]) => outer[k][0] >= M[0] - EPS).sort((q, r) => q[0] - r[0]);
+    for (const [, k] of near) if (free(k)) { pIdx = k; break; }
   }
 
   const merged = outer.slice(0, pIdx + 1);
@@ -151,7 +165,7 @@ export function triangulate(outerRing, holes = []) {
     const bx = Math.max(...b.map((p) => p[0]));
     return bx - ax;
   });
-  for (const h of prepared) outer = spliceHole(outer, h);
+  prepared.forEach((h, i) => { outer = spliceHole(outer, h, prepared.slice(i + 1)); });
 
   const verts = outer;
   const n = verts.length;
@@ -175,12 +189,15 @@ export function triangulate(outerRing, holes = []) {
         const j = idx[k];
         if (j === i0 || j === i1 || j === i2) continue;
         const p = verts[j];
-        // Bridged holes leave duplicated vertices behind. A point sitting exactly
-        // on a corner of the candidate ear never blocks it.
-        if (same(p, a) || same(p, b) || same(p, c)) continue;
-        // Only a reflex vertex can poke into an ear, so skip the convex ones.
         const pv = verts[idx[(k + idx.length - 1) % idx.length]];
         const nv = verts[idx[(k + 1) % idx.length]];
+        // Bridged holes leave duplicated vertices behind. A point sitting exactly
+        // on a corner of the candidate ear only blocks it if the ring goes on
+        // from there into the ear.
+        if (same(p, a)) { ear = !into(c, a, b, pv) && !into(c, a, b, nv); continue; }
+        if (same(p, b)) { ear = !into(a, b, c, pv) && !into(a, b, c, nv); continue; }
+        if (same(p, c)) { ear = !into(b, c, a, pv) && !into(b, c, a, nv); continue; }
+        // Only a reflex vertex can poke into an ear, so skip the convex ones.
         if (area2(pv[0], pv[1], p[0], p[1], nv[0], nv[1]) > EPS) continue;
         if (pointInTriangle(p[0], p[1], a[0], a[1], b[0], b[1], c[0], c[1])) ear = false;
       }

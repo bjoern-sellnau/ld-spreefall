@@ -140,8 +140,8 @@ export class Sink {
     w.setInt16(o + 2, q(y - this.oy), true);
     w.setInt16(o + 4, q(z - this.oz), true);
     w.setInt8(o + 6, Math.round(nx)); w.setInt8(o + 7, Math.round(ny)); w.setInt8(o + 8, Math.round(nz)); w.setInt8(o + 9, Math.round(ao));
-    w.setUint16(o + 10, Math.max(0, Math.min(65535, Math.round(u * UV_SCALE))), true);
-    w.setUint16(o + 12, Math.max(0, Math.min(65535, Math.round(v * UV_SCALE))), true);
+    w.setInt16(o + 10, Math.max(-32768, Math.min(32767, Math.round(u * UV_SCALE))), true);
+    w.setInt16(o + 12, Math.max(-32768, Math.min(32767, Math.round(v * UV_SCALE))), true);
     w.setUint8(o + 14, lab.mat); w.setUint8(o + 15, lab.seed); w.setUint8(o + 16, lab.levels); w.setUint8(o + 17, lab.flags);
     w.setUint16(o + 18, lab.height, true);
     return this.n++;
@@ -409,7 +409,7 @@ export class Cutter {
       const i = idx[t * 3 + k], o = m.vOff + i * VERTEX_STRIDE, w = k * S;
       p[w] = T.pos[i * 3]; p[w + 1] = T.pos[i * 3 + 1]; p[w + 2] = T.pos[i * 3 + 2];
       p[w + 3] = v.getInt8(o + 6); p[w + 4] = v.getInt8(o + 7); p[w + 5] = v.getInt8(o + 8); p[w + 6] = v.getInt8(o + 9);
-      p[w + 7] = v.getUint16(o + 10, true) / UV_SCALE; p[w + 8] = v.getUint16(o + 12, true) / UV_SCALE;
+      p[w + 7] = v.getInt16(o + 10, true) / UV_SCALE; p[w + 8] = v.getInt16(o + 12, true) / UV_SCALE;
     }
     // The last corner of a triangle is the one the card reads the labels of.
     const o = m.vOff + idx[t * 3 + 2] * VERTEX_STRIDE;
@@ -820,7 +820,7 @@ export class Cutter {
       if (!th || how.as === 'gone') continue;
       // Over its own foot, by so much, that way.
       const cos = Math.cos(how.a), sin = Math.sin(how.a);
-      const px = th.x + how.dx * (how.as === 'over' ? 0.1 : 0), pz = th.z + how.dz * (how.as === 'over' ? 0.1 : 0), py = th.y0;
+      const px = th.fx + how.dx * (how.as === 'over' ? 0.1 : 0), pz = th.fz + how.dz * (how.as === 'over' ? 0.1 : 0), py = th.y0;
       for (const tri of th.list) {
         for (let k = 0; k < 3; k++) {
           const i = T.idx[tri * 3 + k];

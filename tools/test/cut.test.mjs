@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Lattice } from '../../src/game/lattice.js';
 import { Cutter, Sink, PART } from '../../src/game/cut.js';
 import { tileMesh } from '../../src/engine/world.js';
-import { MAT, FACADE_FLAG, VERTEX_STRIDE, POS_SCALE } from '../../src/shared/constants.js';
+import { MAT, FACADE_FLAG, VERTEX_STRIDE, POS_SCALE, UV_SCALE } from '../../src/shared/constants.js';
 import { town, GROUND } from './town.mjs';
 
 /** One house of brick, ten rooms by three, five storeys. */
@@ -38,6 +38,7 @@ function triangles(world, t = 0) {
     out.push({
       p, mid: [0, 1, 2].map((j) => (p[0][j] + p[1][j] + p[2][j]) / 3), area: l / 2, n: n.map((w) => w / (l || 1)),
       mat: v.getUint8(o[2] + 14), levels: v.getUint8(o[2] + 16), flags: v.getUint8(o[2] + 17),
+      uv: o.map((q) => [v.getInt16(q + 10, true) / UV_SCALE, v.getInt16(q + 12, true) / UV_SCALE]),
     });
   }
   return out;
@@ -80,6 +81,30 @@ test('where cells have gone there is nothing but the ragged edge of what stands'
   assert.ok(met0 === null || met0 > 13.5, 'one can walk in');
   assert.ok(Math.abs(met(s.world, 34, GROUND + 1.6) - 10) < 0.1, 'beside it the wall stands');
   assert.ok(Math.abs(met(s.world, 40, top + 1) - 10) < 0.1, 'and over it');
+});
+
+test('what stands beside a gap has its windows where it had them, on whichever side of nought its chart lies', () => {
+  for (const [du, dv] of [[0, 0], [-23, -4], [-700, 2]]) {
+    const s = set(({ house, mesh }) => {
+      const from = mesh.vertexCount;
+      house(20, 20, 60, 32);
+      for (let i = from; i < mesh.vertexCount; i++) if (mesh.levels[i]) { mesh.u[i] += du; mesh.v[i] += dv; }
+    });
+    const front = () => triangles(s.world).filter((q) => outside(q) && q.levels && q.n[2] < -0.9);
+    // On this front the chart runs along with x one way or the other, and up with y.
+    const said = (q) => q.p.map((p, k) => [p, q.uv[k]]), [[p0, c0]] = said(front()[0]), other = front().flatMap(said).find(([p]) => Math.abs(p[0] - p0[0]) > 5);
+    const way = Math.sign((other[1][0] - c0[0]) / (other[0][0] - p0[0])), check = (when) => {
+      for (const q of front()) for (const [p, c] of said(q)) {
+        assert.ok(Math.abs(c[0] - c0[0] - way * (p[0] - p0[0])) < 0.1, `${when}, moved by ${du}: ${c[0]} across at ${p[0]}`);
+        assert.ok(Math.abs(c[1] - c0[1] - (p[1] - p0[1])) < 0.1, `${when}, moved by ${dv}: ${c[1]} up at ${p[1]}`);
+      }
+    };
+    const n = front().length;
+    check('as it came');
+    without(s, [[22, 21, 2], [26, 21, 2], [26, 21, 3]]);
+    assert.notEqual(front().length, n);
+    check('with a hole in it');
+  }
 });
 
 test('beside a gap there are rooms, and they stay inside their house', () => {

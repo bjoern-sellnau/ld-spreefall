@@ -300,29 +300,30 @@ export class Lattice {
       : new Uint16Array(m.buffer.slice(m.iOff, m.iOff + m.iCount * 2));
     // Whose each triangle is: -2 the street, -1 a building, else a thing.
     const whose = new Int32Array(tris).fill(-2);
-    const things = [];
+    const things = [], pieces = [], near = 0.12;
     let run = null;
+    const apart = (r, q) => r.x0 > q.x1 + near || r.x1 < q.x0 - near || r.z0 > q.z1 + near || r.z1 < q.z0 - near || r.y0 > q.y1 + near || r.y1 < q.y0 - near;
+    const grow = (r, q) => {
+      r.x0 = Math.min(r.x0, q.x0); r.x1 = Math.max(r.x1, q.x1);
+      r.z0 = Math.min(r.z0, q.z0); r.z1 = Math.max(r.z1, q.z1);
+      r.y0 = Math.min(r.y0, q.y0); r.y1 = Math.max(r.y1, q.y1);
+      r.levels = Math.max(r.levels, q.levels); r.mark |= q.mark;
+    };
     const close = () => {
       if (!run) return;
-      const r = run;
-      run = null;
-      const low = w.builtHeight((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
-      const wide = Math.max(r.x1 - r.x0, r.z1 - r.z0), high = r.y1 - r.y0;
-      // Small, by itself and on the ground. A bit of a house that fell to
-      // this tile is none of these: it has storeys, or it hangs in the air,
-      // or it runs over the edge of the tile.
-      const edge = r.x0 < ox + 0.02 || r.z0 < oz + 0.02 || r.x1 > ox + w.tileSize - 0.02 || r.z1 > oz + w.tileSize - 0.02;
-      const thing = !r.levels && wide <= 7 && high <= 9.5 && r.y0 < low + 0.7 && r.y0 > low - 2.5 && (!edge || high < 2.3);
-      let as = -1;
-      if (thing) {
-        as = things.length;
-        things.push({
-          tile: index, id: as, first: r.from, tris: r.list.length,
-          x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, y0: r.y0, y1: r.y1,
-          wx: r.x1 - r.x0, wz: r.z1 - r.z0, mat: r.mat, list: r.list, state: 0, hp: 0,
-        });
+      // One side of a box and then the one across from it do not touch, nor do
+      // two piers with the arch between them still to come. What does in the end,
+      // of the same stuff and laid just before, is one piece with it: a stele was
+      // two of them, and the piers of the Stadtbahn fell over like lamps.
+      for (let i = pieces.length - 1, last = Math.max(0, pieces.length - 4); i >= last; i--) {
+        const q = pieces[i];
+        if (q.stuff !== run.stuff || apart(run, q)) continue;
+        pieces.splice(i, 1);
+        for (const t of q.list) run.list.push(t);
+        grow(run, q);
       }
-      for (const t of r.list) whose[t] = as;
+      pieces.push(run);
+      run = null;
     };
     for (let t = 0; t < tris; t++) {
       const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
@@ -341,17 +342,42 @@ export class Lattice {
       const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx);
       const z0 = Math.min(az, bz, cz), z1 = Math.max(az, bz, cz);
       const y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
-      const near = 0.12;
-      if (run && (x0 > run.x1 + near || x1 < run.x0 - near || z0 > run.z1 + near || z1 < run.z0 - near
-        || y0 > run.y1 + near || y1 < run.y0 - near)) close();
-      if (!run) run = { x0, x1, z0, z1, y0, y1, from: t, list: [], levels: 0, mat: v.getUint8(o + 14) };
-      run.x0 = Math.min(run.x0, x0); run.x1 = Math.max(run.x1, x1);
-      run.z0 = Math.min(run.z0, z0); run.z1 = Math.max(run.z1, z1);
-      run.y0 = Math.min(run.y0, y0); run.y1 = Math.max(run.y1, y1);
-      run.levels = Math.max(run.levels, v.getUint8(o + 16));
+      const one = { x0, x1, z0, z1, y0, y1, levels: v.getUint8(o + 16), mark: flags & FACADE_FLAG.LANDMARK };
+      if (run && apart(one, run)) close();
+      if (run) grow(run, one);
+      else { const mat = v.getUint8(o + 14); run = { ...one, mat, stuff: mat * 256 + v.getUint8(o + 15), list: [] }; }
       run.list.push(t);
     }
     close();
+    for (const r of pieces) {
+      const low = w.builtHeight((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+      const wide = Math.max(r.x1 - r.x0, r.z1 - r.z0), high = r.y1 - r.y0;
+      // Small, by itself and on the ground. A bit of a house that fell to
+      // this tile is none of these: it has storeys, or it hangs in the air,
+      // or it runs over the edge of the tile. And nothing of a landmark is: it
+      // has no storeys written on it, and where a tile begins in the middle of
+      // one, a pier between two of its windows is as small as a kiosk.
+      const edge = r.x0 < ox + 0.02 || r.z0 < oz + 0.02 || r.x1 > ox + w.tileSize - 0.02 || r.z1 > oz + w.tileSize - 0.02;
+      const thing = !r.levels && !r.mark && wide <= 7 && high <= 9.5 && r.y0 < low + 0.7 && r.y0 > low - 2.5 && (!edge || high < 2.3);
+      const as = thing ? things.length : -1;
+      if (thing) {
+        // Where it stands, which under a lamp with an arm is not its middle.
+        const foot = [Infinity, -Infinity, Infinity, -Infinity];
+        for (const t of r.list) for (let k = 0; k < 3; k++) {
+          const i = idx[t * 3 + k] * 3;
+          if (pos[i + 1] > r.y0 + 0.25) continue;
+          foot[0] = Math.min(foot[0], pos[i]); foot[1] = Math.max(foot[1], pos[i]);
+          foot[2] = Math.min(foot[2], pos[i + 2]); foot[3] = Math.max(foot[3], pos[i + 2]);
+        }
+        things.push({
+          tile: index, id: as,
+          x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, y0: r.y0, y1: r.y1,
+          fx: (foot[0] + foot[1]) / 2, fz: (foot[2] + foot[3]) / 2,
+          wx: r.x1 - r.x0, wz: r.z1 - r.z0, mat: r.mat, list: r.list, state: 0, hp: 0,
+        });
+      }
+      for (const t of r.list) whose[t] = as;
+    }
     this.tiles.set(index, { index, ox, oz, pos, idx, whose, things, tris, fronts: new Map() });
     for (let t = 0; t < tris; t++) {
       if (whose[t] !== -1) continue;
@@ -389,7 +415,7 @@ export class Lattice {
       if (levels) {
         for (let k = 0; k < 3; k++) {
           const q = m.vOff + idx[t * 3 + k] * VERTEX_STRIDE;
-          const up = v.getUint16(q + 12, true) / UV_SCALE;
+          const up = v.getInt16(q + 12, true) / UV_SCALE;
           if (up < height - 0.2) continue;
           skirt = up - height;
           base = pos[idx[t * 3 + k] * 3 + 1] - height;

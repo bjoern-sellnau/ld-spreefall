@@ -515,10 +515,11 @@ export class Falling {
     return true;
   }
 
-  /** Whether the end of a post has met something. */
+  /** Whether a post has met something with the end of it that gets there first. */
   _tip(b, g) {
-    const p = turn(b, 0, 1, 0), px = p[0], py = p[1], pz = p[2], x = b.x + px * b.hy, y = b.y + py * b.hy, z = b.z + pz * b.hy;
-    return y < this.world.groundHeight(x, z) + 0.12 || (g.a > 0.3 && !!this._inside(x, y, z));
+    const [out, up] = b.tip, c = Math.cos(g.a), s = Math.sin(g.a), along = out * c + up * s;
+    const x = g.x + g.dx * along, y = g.y + up * c - out * s, z = g.z + g.dz * along;
+    return y < this.world.groundHeight(x, z) + 0.06 || (g.a > 0.3 && !!this._inside(x, y, z));
   }
 
   /** A slab: a box whose corners knock against what is there. */

@@ -84,12 +84,15 @@ const LANTERN_VERTS = 24;
  * other, told apart by how high they are. So a post that has been blown over
  * or a district built before there were lights needs nothing done to it.
  *
+ * One that has gone, or is on its way over, still has its corners in the tile
+ * and none of its triangles, and gives no light.
+ *
  * @returns {Float32Array} xyz for each
  */
 export function lanternsIn(mesh) {
-  const { buffer, vOff, vCount } = mesh;
+  const { buffer, vOff, vCount, iOff, iCount, i32 } = mesh;
   const bytes = new Uint8Array(buffer, vOff, vCount * VERTEX_STRIDE);
-  const at = [];
+  const at = [], from = [];
   let run = 0, sx = 0, sy = 0, sz = 0;
   const short = (o) => ((bytes[o] | (bytes[o + 1] << 8)) << 16) >> 16;
   for (let i = 0, o = 0; i < vCount; i++, o += VERTEX_STRIDE) {
@@ -100,9 +103,14 @@ export function lanternsIn(mesh) {
     if (++run < LANTERN_VERTS) continue;
     const k = 1 / (LANTERN_VERTS * POS_SCALE);
     at.push(sx * k, sy * k, sz * k);
+    from.push(i + 1 - LANTERN_VERTS);
     run = 0;
   }
-  return new Float32Array(at);
+  if (!at.length || !iCount) return new Float32Array(at);
+  const list = new Uint8Array(buffer, iOff, iCount * (i32 ? 4 : 2)), drawn = new Uint8Array(vCount);
+  if (i32) for (let p = 0; p < list.length; p += 4) drawn[list[p] | (list[p + 1] << 8) | (list[p + 2] << 16) | (list[p + 3] << 24)] = 1;
+  else for (let p = 0; p < list.length; p += 2) drawn[list[p] | (list[p + 1] << 8)] = 1;
+  return new Float32Array(at.filter((_, i) => drawn[from[Math.floor(i / 3)]]));
 }
 
 /** One light. Kept and used again, because there are a hundred a frame. */

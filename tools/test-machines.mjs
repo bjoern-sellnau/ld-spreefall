@@ -826,13 +826,18 @@ async function run() {
       g.x = s.player.x + Math.sin(a) * r; g.z = s.player.z + Math.cos(a) * r; g.y = s.world.groundHeight(g.x, g.z); g.rise = 0; g.vx = g.vz = 0;
       all.push(g);
     }
+    // They may be the first of their sort in this run, and then somebody has to
+    // make them a body before there is a foot that could stand anywhere.
+    const legs = (g) => { const m = s.renderer.actors.crowd.movers.get(g); return m && m.who === g && m.seed === g.seed && m.feet ? m : null; };
+    const since = performance.now();
+    while (performance.now() - since < 30000 && !all.every(legs)) await s.frames(1);
     let worst = 9, apart = 0, frames = 0;
     for (; frames < 60 && worst > 0.025; frames++) {
       await s.frames(1);
       worst = 0; apart = 0;
       for (const g of all) {
-        const m = s.renderer.actors.crowd.movers.get(g);
-        if (!m || !m.feet) { worst = 9; continue; }
+        const m = legs(g);
+        if (!m) { worst = 9; continue; }
         for (const f of m.feet) { const y = s.drawnGround(f.x, f.z); worst = Math.max(worst, f.down ? Math.abs(f.y - y) : 1); apart = Math.max(apart, Math.abs(s.world.groundHeight(f.x, f.z) - y)); }
       }
     }

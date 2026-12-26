@@ -10,7 +10,7 @@
 // from here. This prints, for every landmark with a shape of its own, what the
 // extract has round it: name, tags, size, and the outline itself, in tenths of
 // a metre from where berlin-facts.mjs says it stands. The builders are drawn to
-// these, and tools/test/outlines.json has the ones they are tested on.
+// these, and tools/footprints.mjs keeps the ones they were last drawn to.
 
 import fs from 'node:fs';
 import path from 'node:path';

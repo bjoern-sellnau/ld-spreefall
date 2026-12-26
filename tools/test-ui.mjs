@@ -440,6 +440,8 @@ async function run() {
   await page.keyboard.press('F1');
   await smoke();
   await page.waitForTimeout(1400);
+  // On a slow machine that is one picture, begun before there was any smoke.
+  await page.evaluate(() => window.spreefall.frames(3));
   check('F1 drops to the low quality tier',
     await page.evaluate(() => window.spreefall.renderer.quality) === 'low');
   await page.keyboard.press('F3');

@@ -9,6 +9,7 @@
 // used instead and nothing else in the build changes.
 
 import { BBOX, project } from './geo.mjs';
+import { pointInRing } from './geometry.mjs';
 import {
   STREETS, PATHS, WATERWAYS, PARKS, BUILDINGS, MEMORIAL,
   STATIONS, RAILWAYS, LANDMARK_CARDS,
@@ -218,6 +219,78 @@ const PALETTE = [
 
 // ---------------------------------------------------------------------------
 
+/** The smallest outline without a dent round these points. */
+function hullOf(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list) => {
+    const out = [];
+    for (const q of list) {
+      while (out.length > 1) {
+        const [a, b] = out.slice(-2);
+        if ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) > 0) break;
+        out.pop();
+      }
+      out.push(q);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(p), ...half(p.reverse())];
+}
+
+const OUTLINES = BUILDINGS.filter((b) => b.ring).map((b) => {
+  const [cx, cz] = project(b.lon, b.lat);
+  return b.ring.map(([x, z]) => [cx + x, cz + z]);
+});
+
+/**
+ * A street, a path, a railway or a river that would run through a landmark, led
+ * round it. The landmarks stand where the map has them; the lines beside them are
+ * written down by hand, to ten metres and more, and the Ebertstrasse went in at
+ * one end of the Reichstag and out at the other.
+ *
+ * @param {number[][]} line in the world's metres
+ * @param {number} clear how far from the wall its middle has to stay
+ */
+export function roundLandmarks(line, clear) {
+  let pts = line;
+  for (const ring of OUTLINES) {
+    const fat = hullOf(ring.flatMap(([x, z]) => Array.from({ length: 8 }, (_, i) => [x + Math.cos(i * Math.PI / 4) * clear, z + Math.sin(i * Math.PI / 4) * clear])));
+    const n = fat.length, cuts = [];
+    // Where along the line, and where along the outline, the two cross.
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      for (let k = 0; k < n; k++) {
+        const c = fat[k], d = fat[(k + 1) % n];
+        const rx = b[0] - a[0], rz = b[1] - a[1], sx = d[0] - c[0], sz = d[1] - c[1], det = rx * sz - rz * sx;
+        if (Math.abs(det) < 1e-9) continue;
+        const t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / det, u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / det;
+        if (t >= 0 && t < 1 && u >= 0 && u < 1) cuts.push({ i, t, k, p: [a[0] + rx * t, a[1] + rz * t] });
+      }
+    }
+    if (!cuts.length) continue;
+    cuts.sort((p, q) => p.i - q.i || p.t - q.t);
+    const first = cuts[0], last = cuts[cuts.length - 1];
+    const before = pointInRing(pts[0][0], pts[0][1], fat) ? null : pts.slice(0, first.i);
+    const after = pointInRing(pts[pts.length - 1][0], pts[pts.length - 1][1], fat) ? null : pts.slice(last.i);
+    if (!before || !after) {
+      // It ends in there: it ends at the edge instead.
+      pts = before ? [...before, first.p] : after ? [last.p, ...after] : pts;
+      continue;
+    }
+    // Round by the shorter way.
+    const way = (step) => {
+      const out = [];
+      for (let k = step > 0 ? (first.k + 1) % n : first.k, stop = step > 0 ? (last.k + 1) % n : last.k; k !== stop; k = (k + step + n) % n) out.push(fat[k]);
+      return out;
+    };
+    const long = (w) => [first.p, ...w, last.p].reduce((sum, p, i, all) => (i ? sum + Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) : 0), 0);
+    const [p, q] = first.k === last.k ? [[], []] : [way(1), way(-1)];
+    pts = [...before, first.p, ...(long(p) < long(q) ? p : q), last.p, ...after];
+  }
+  return pts;
+}
+
 /**
  * The offline fallback.
  *
@@ -239,14 +312,14 @@ export function buildSyntheticOsm(district = null) {
   // Water first, it beats everything else.
   const waterRings = [];
   for (const w of WATERWAYS) {
-    const world = toWorld(w.pts);
+    const world = roundLandmarks(toWorld(w.pts), w.half + 5);
     const ring = offsetRibbon(world, w.half);
     waterRings.push(ring);
     const lonlat = ring.map((p) => worldToLonLat(p));
     doc.ring(lonlat, {
       natural: 'water', water: 'river', name: w.name, 'waterway': 'riverbank',
     });
-    doc.line(w.pts, { waterway: 'river', name: w.name });
+    doc.line(world.map(worldToLonLat), { waterway: 'river', name: w.name });
     mask.fillPolygon(ring, 3, 6);
   }
 
@@ -270,20 +343,22 @@ export function buildSyntheticOsm(district = null) {
     const tags = { highway: s.cls, name: s.name, surface: s.surface };
     if (s.lanes) tags.lanes = String(s.lanes);
     tags.width = String(ROAD_WIDTH[s.cls] || 7);
-    doc.line(s.pts, tags);
-    const world = toWorld(s.pts);
+    const world = roundLandmarks(toWorld(s.pts), (ROAD_WIDTH[s.cls] || 7) / 2 + 4);
+    doc.line(world.map(worldToLonLat), tags);
     streetWorld.push({ def: s, world });
     mask.stampPolyline(world, (ROAD_WIDTH[s.cls] || 7) / 2 + 1.2, 1);
   }
   for (const p of PATHS) {
-    doc.line(p.pts, { highway: p.cls, surface: p.surface, name: p.name });
-    mask.stampPolyline(toWorld(p.pts), 1.8, 1);
+    const world = roundLandmarks(toWorld(p.pts), 3);
+    doc.line(world.map(worldToLonLat), { highway: p.cls, surface: p.surface, name: p.name });
+    mask.stampPolyline(world, 1.8, 1);
   }
 
   // Railways.
   for (const r of RAILWAYS) {
-    doc.line(r.pts, { railway: r.kind, name: r.name, bridge: r.kind === 'rail' ? 'yes' : 'no' });
-    mask.stampPolyline(toWorld(r.pts), 5, 1);
+    const world = roundLandmarks(toWorld(r.pts), 7);
+    doc.line(world.map(worldToLonLat), { railway: r.kind, name: r.name, bridge: r.kind === 'rail' ? 'yes' : 'no' });
+    mask.stampPolyline(world, 5, 1);
   }
 
   // The memorial outline. The stelae themselves are generated by build-world.
@@ -528,11 +603,6 @@ function emitFactBuilding(doc, mask, b) {
   const cosA = Math.cos(rot), sinA = Math.sin(rot);
   const hw = b.w / 2, hd = b.d / 2;
   const clear = b.clear !== undefined ? b.clear : 6;
-  const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [
-    cx + u * cosA - v * sinA,
-    cz + u * sinA + v * cosA,
-  ]);
-  const lonlat = corners.map(worldToLonLat);
   const tags = {
     building: 'yes', name: b.name, height: String(b.h),
     'building:levels': String(Math.max(1, Math.round(b.h / 4.2))),
@@ -541,6 +611,23 @@ function emitFactBuilding(doc, mask, b) {
     'spreefall:landmark': b.key,
     'spreefall:kind': b.kind,
   };
+  if (b.ring) {
+    // The outline the map has of it (footprints.mjs), with its courts.
+    const put = (r) => r.map(([x, z]) => [cx + x, cz + z]);
+    const line = (r) => put(r).map(worldToLonLat);
+    if (b.holes.length) {
+      const members = [{ type: 'way', ref: doc.ring(line(b.ring), {}), role: 'outer' },
+        ...b.holes.map((h) => ({ type: 'way', ref: doc.ring(line(h), {}), role: 'inner' }))];
+      doc.relation(members, { type: 'multipolygon', ...tags });
+    } else doc.ring(line(b.ring), tags);
+    mask.fillPolygon(put(b.ring), 4, clear);
+    return;
+  }
+  const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [
+    cx + u * cosA - v * sinA,
+    cz + u * sinA + v * cosA,
+  ]);
+  const lonlat = corners.map(worldToLonLat);
   if (b.kind === 'courtyard') {
     // Real courtyard blocks: an inner ring makes it a multipolygon.
     const ihw = hw - 16, ihd = hd - 16;
@@ -594,18 +681,6 @@ function offsetRibbon(pts, half) {
   const left = offsetLine(pts, half);
   const right = offsetLine(pts, -half).reverse();
   return left.concat(right);
-}
-
-function pointInRing(x, z, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    if ((a[1] > z) !== (b[1] > z)) {
-      const xx = a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-      if (x < xx) inside = !inside;
-    }
-  }
-  return inside;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -663,7 +738,7 @@ function placeFacts(doc, mask, box, rnd) {
 
   for (const w of WATERWAYS) {
     if (!touches(w.pts)) continue;
-    const world = w.pts.map(([lon, lat]) => project(lon, lat));
+    const world = roundLandmarks(w.pts.map(([lon, lat]) => project(lon, lat)), w.half + 5);
     const ring = offsetRibbon(world, w.half);
     doc.ring(ring.map((p) => worldToLonLat(p)), {
       natural: 'water', water: 'river', name: w.name, waterway: 'riverbank',
@@ -694,8 +769,8 @@ function placeFacts(doc, mask, box, rnd) {
     const tags = { highway: st.cls, name: st.name, surface: st.surface };
     if (st.lanes) tags.lanes = String(st.lanes);
     tags.width = String(ROAD_WIDTH[st.cls] || 7);
-    doc.line(st.pts, tags);
-    const world = st.pts.map(([lon, lat]) => project(lon, lat));
+    const world = roundLandmarks(st.pts.map(([lon, lat]) => project(lon, lat)), (ROAD_WIDTH[st.cls] || 7) / 2 + 4);
+    doc.line(world.map(worldToLonLat), tags);
     streets.push({ def: st, world });
     mask.stampPolyline(world, (ROAD_WIDTH[st.cls] || 7) / 2 + 1.2, 1);
     found.streets++;

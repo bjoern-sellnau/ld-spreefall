@@ -9,29 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-
-import { World } from '../../src/engine/world.js';
-
-const ROOT = path.resolve(import.meta.dirname, '..', '..');
-const PUB = path.join(ROOT, 'public');
-const INDEX_PATH = path.join(PUB, 'world.json');
-const CORE_BIN = path.join(PUB, 'world-core.bin');
-const CORE_JSON = path.join(PUB, 'world-core.json');
-const built = fs.existsSync(INDEX_PATH) && fs.existsSync(CORE_BIN) && fs.existsSync(CORE_JSON);
-
-function loadWorld() {
-  const index = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8'));
-  const world = new World(index);
-  const manifest = JSON.parse(fs.readFileSync(CORE_JSON, 'utf8'));
-  const buf = fs.readFileSync(CORE_BIN);
-  world.adopt(world.entryFor('core'), manifest,
-    buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  return world;
-}
-
-const opts = built ? {} : { skip: 'run npm run world first' };
+import { loadWorld, opts } from './core.mjs';
 
 test('a point on a centreline is named by that street', opts, () => {
   const w = loadWorld();

@@ -7,6 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { FOOTPRINTS } from './footprints.mjs';
+import { facing } from './masonry.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SHOTS = path.join(ROOT, 'docs', 'screenshots');
@@ -194,74 +196,77 @@ async function run() {
   await page.evaluate(() => window.spreefall.setMark(null));
 
   // --- through the Brandenburg Gate ---------------------------------------------
-  const gate = await page.evaluate(() => {
+  // It lies a little askew to the compass, as on the map: `along` is metres from
+  // its middle down its long side, `off` metres out of it towards the square.
+  const front = facing(FOOTPRINTS.brandenburg_gate.ring, 1, 0, false);
+  const gate = await page.evaluate(({ fx, fz }) => {
     const s = window.spreefall;
-    // Where the passages and the walls between them are depends on the
-    // outline the extract gives the Gate (the synthetic one here, the live
-    // one in CI), so they are found rather than assumed: a line west through
-    // the Gate either stops in it or does not, every quarter metre along it.
+    // Where the passages and the walls between them are is found rather than
+    // assumed: a line through the Gate either stops in it or does not, every
+    // quarter metre along it.
     const lm = s.world.manifest.landmarks.find((x) => x.key === 'brandenburg_gate') || { x: 0, z: 0 };
+    const at = (along, off) => [lm.x + fx * off - fz * along, lm.z + fz * off + fx * along];
+    const off = (p) => (p.x - lm.x) * fx + (p.z - lm.z) * fz;
+    const yaw = Math.atan2(fx, fz) * 180 / Math.PI;
     // Each line is open (nothing in the way from the square to the far side,
     // at the knee or the chest), shut by the Gate, or shut by something else
     // on the way, a lamp or a bollard, which is neither.
     const runs = [];
-    for (let z = lm.z - 40; z <= lm.z + 40; z += 0.25) {
+    for (let a = -40; a <= 40; a += 0.25) {
       let kind = 'open';
+      const [x, z] = at(a, 25);
       for (const up of [0.5, 1.5]) {
-        const y = s.world.groundHeight(lm.x + 25, z) + up;
-        const hit = s.world.raycast(lm.x + 25, y, z, -1, 0, 0, 40);
+        const y = s.world.groundHeight(x, z) + up;
+        const hit = s.world.raycast(x, y, z, -fx, 0, -fz, 40);
         if (!hit) continue;
-        const at = lm.x + 25 - hit.t;
-        kind = Math.abs(at - lm.x) < 8 ? 'gate' : 'other';
+        kind = Math.abs(25 - hit.t) < 8 ? 'gate' : 'other';
         break;
       }
       const last = runs[runs.length - 1];
-      if (last && last.kind === kind) last.to = z;
-      else runs.push({ kind, from: z, to: z });
+      if (last && last.kind === kind) last.to = a;
+      else runs.push({ kind, from: a, to: a });
     }
     // A passage is an open run with the Gate on both sides of it, wide enough
-    // to walk down the middle of; the widest three, and the cross wall
-    // nearest the middle of the Gate.
+    // to walk down the middle of. There are five in the thirty metres of the
+    // Gate itself; a gatehouse stands on either side of it.
     const mid = (r) => (r.from + r.to) / 2;
-    const passages = runs.filter((r, i) => r.kind === 'open' && i > 0 && i < runs.length - 1
-      && runs[i - 1].kind === 'gate' && runs[i + 1].kind === 'gate' && r.to - r.from >= 2)
-      .sort((a, b) => (b.to - b.from) - (a.to - a.from)).slice(0, 3).map(mid);
+    const passages = runs.filter((r, i) => r.kind === 'open' && i > 0 && i < runs.length - 1 && Math.abs(mid(r)) < 15
+      && runs[i - 1].kind === 'gate' && runs[i + 1].kind === 'gate' && r.to - r.from >= 2).map(mid);
     const walls = runs.filter((r, i) => r.kind === 'gate' && i > 0 && i < runs.length - 1
       && runs[i - 1].kind === 'open' && runs[i + 1].kind === 'open' && r.to - r.from >= 0.75)
-      .map(mid).sort((a, b) => Math.abs(a - lm.z) - Math.abs(b - lm.z));
-    const lines = [...passages, walls.length ? walls[0] : lm.z + 9.27];
+      .map(mid).sort((a, b) => Math.abs(a) - Math.abs(b));
     const out = [];
-    for (const z of passages) {
-      s.teleport(lm.x + 25, z);
+    for (const a of passages) {
+      s.teleport(...at(a, 25));
       for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);
-      s.look(90, 0);
+      s.look(yaw, 0);
       s.input.keys.add('KeyW');
-      for (let i = 0; i < 60 * 20; i++) s.fixedForTest(1 / 60);
+      for (let i = 0; i < 60 * 12; i++) s.fixedForTest(1 / 60);
       s.input.keys.delete('KeyW');
-      out.push(+(s.player.x - lm.x).toFixed(1));
+      out.push(+off(s.player).toFixed(1));
     }
     // The wall: a run at it from a couple of metres off, and how far past
     // its face you got. Twenty seconds of pushing at a pier a metre and a
     // half wide slides you round it, the way it would anybody; what is being
     // asked is whether it lets you through, not whether it holds you for good.
-    const wz = lines[3];
+    const wall = walls.length ? walls[0] : 3.7;
     const face = (() => {
-      const y = s.world.groundHeight(lm.x + 25, wz) + 1.5;
-      const hit = s.world.raycast(lm.x + 25, y, wz, -1, 0, 0, 40);
-      return hit ? lm.x + 25 - hit.t : lm.x;
+      const [x, z] = at(wall, 25), y = s.world.groundHeight(x, z) + 1.5;
+      const hit = s.world.raycast(x, y, z, -fx, 0, -fz, 40);
+      return hit ? 25 - hit.t : 0;
     })();
-    s.teleport(face + 2.5, wz);
+    s.teleport(...at(wall, face + 2.5));
     for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);
-    s.look(90, 0);
+    s.look(yaw, 0);
     s.input.keys.add('KeyW');
     for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
     s.input.keys.delete('KeyW');
-    const past = +(face - s.player.x).toFixed(2);
-    return { out, past, lines: lines.map((z) => +(z - lm.z).toFixed(2)), passages: passages.length, walls: walls.length };
-  });
+    const past = +(face - off(s.player)).toFixed(2);
+    return { out, past, wall, passages, walls: walls.length };
+  }, front);
   check('the Brandenburg Gate can be walked through, its five passages open and its walls solid',
-    gate.passages === 3 && gate.walls > 0
-      && gate.out[0] < -10 && gate.out[1] < -10 && gate.out[2] < -10 && gate.past < 0, JSON.stringify(gate));
+    gate.passages.length === 5 && gate.walls > 0
+      && gate.out.every((o) => o < -10) && gate.past < 0, JSON.stringify(gate));
 
   const again = await page.evaluate(() => {
     const s = window.spreefall;

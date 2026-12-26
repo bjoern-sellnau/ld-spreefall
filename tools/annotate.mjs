@@ -13,7 +13,7 @@
 // to the real footprint, and only what is genuinely absent is added.
 
 import { project, unproject } from './geo.mjs';
-import { ringArea, ringCentroid } from './geometry.mjs';
+import { ringArea, ringCentroid, pointInRing } from './geometry.mjs';
 import { BUILDINGS, MEMORIAL, LANDMARK_CARDS } from './berlin-facts.mjs';
 import { LANDMARK_BUILDERS } from './landmarks.mjs';
 
@@ -99,7 +99,7 @@ export function annotate(osm, { log = () => {}, box = null } = {}) {
     const area = Math.abs(ringArea(ring));
     if (area < 30) continue;
     const [cx, cz] = ringCentroid(ring);
-    areas.push({ tags: way.tags, area, cx, cz });
+    areas.push({ id: `way ${way.id}`, tags: way.tags, ring, area, cx, cz });
   }
   for (const rel of osm.relations.values()) {
     if (rel.tags.type !== 'multipolygon') continue;
@@ -108,10 +108,10 @@ export function annotate(osm, { log = () => {}, box = null } = {}) {
     const area = Math.abs(ringArea(ring));
     if (area < 30) continue;
     const [cx, cz] = ringCentroid(ring);
-    areas.push({ tags: rel.tags, area, cx, cz });
+    areas.push({ id: `relation ${rel.id}`, tags: rel.tags, ring, area, cx, cz });
   }
 
-  const report = { cards: 0, landmarksTagged: 0, landmarksAdded: 0, added: [], memorial: 'none' };
+  const report = { cards: 0, landmarksTagged: 0, landmarksAdded: 0, added: [], found: [], memorial: 'none' };
 
   // --- the landmark cards -------------------------------------------------
   // These carry the name, the radius and the sentence of history, and the game
@@ -202,59 +202,70 @@ export function annotate(osm, { log = () => {}, box = null } = {}) {
     if (claimed.has(b.key)) continue;
     if (!inBox(b.lon, b.lat)) continue;
     const [bx, bz] = project(b.lon, b.lat);
-    const wanted = b.w * b.d;
-    const reach = Math.max(45, Math.hypot(b.w, b.d) * 0.6);
 
+    // Without an outline of its own it is one the map has in pieces, and better
+    // than it is drawn here for want of a map: it is left to them. All they are
+    // told is what the house is made of, where nobody has written it down.
+    if (!b.ring) {
+      const wants = norm(b.name);
+      const whole = areas.find((a) => a.tags && a.tags.building && norm(a.tags.name) === wants && Math.hypot(a.cx - bx, a.cz - bz) < 150);
+      if (!whole || !b.pieces) continue;
+      for (const a of areas) {
+        if (!a.tags || !(a.tags.building || a.tags['building:part']) || !pointInRing(a.cx, a.cz, whole.ring)) continue;
+        for (const [k, v] of Object.entries(b.pieces)) if (!a.tags[k]) a.tags[k] = v;
+      }
+      continue;
+    }
+
+    // Found by what it is called, how far it is from where the map had it when
+    // footprints.mjs was written, and how big it is against that. All three: the
+    // square is called after the concert hall, the island is where its museum is,
+    // and the palace next door is about as big as the opera house. A name may be
+    // changed, so a thing without the right one will do if it lies in the same
+    // place to a few metres and is the same size.
+    const wanted = Math.abs(ringArea(b.ring));
+    const names = [norm(b.called), norm(b.name)];
     let best = null;
-    let bestScore = -Infinity;
+    let bestScore = Infinity;
     for (const a of areas) {
       const t = a.tags;
       // Anything that could be the structure itself. OSM maps the Gate as a
       // monument rather than a building, the Fernsehturm as a man made tower,
-      // and several of these as attractions, so the tag is a weak filter and
-      // the scoring below does the real work.
+      // and several of these as attractions, so the tag is a weak filter.
       if (!t) continue;
       if (!t.building && !t['building:part'] && !t.historic && !t.man_made
         && !t.tourism && !t.amenity) continue;
       if (t['spreefall:kind']) continue;
-      const d = Math.hypot(a.cx - bx, a.cz - bz);
-      if (d > reach) continue;
-      if (a.area < wanted * 0.15) continue;
-      // Near and big, with a matching name counting for a lot: OSM splits big
-      // landmarks into parts, and the named one is the part we want.
-      const named = norm(t.name) && norm(b.name).includes(norm(t.name).split(' ')[0]);
-      const score = a.area - d * 40 + (named ? 4000 : 0);
-      if (score > bestScore) { bestScore = score; best = a; }
+      if (a.area < wanted * 0.5 || a.area > wanted * 2) continue;
+      const d = Math.hypot(a.cx - bx, a.cz - bz), n = norm(t.name);
+      const named = !!n && names.some((w) => n.includes(w) || (n.length > 7 && w.includes(n)));
+      if (d > (named ? 90 : 12)) continue;
+      const score = d + Math.abs(Math.log(a.area / wanted)) * 60 + (named ? 0 : 100) + (t.building ? 0 : 20);
+      if (score < bestScore) { bestScore = score; best = a; }
     }
 
+    // How high it is drawn is not what the map says but what the builder does,
+    // and the levels of a concert hall do not add up to its height.
+    const tags = {
+      height: String(b.h), 'building:material': b.material, 'building:colour': b.colour,
+      'spreefall:landmark': b.key, 'spreefall:kind': b.kind,
+    };
     if (best) {
-      best.tags['spreefall:landmark'] = b.key;
-      best.tags['spreefall:kind'] = b.kind;
-      claimed.add(b.key);
+      Object.assign(best.tags, tags);
       if (!best.tags.name) best.tags.name = b.name;
-      if (!best.tags.height && !best.tags['building:levels']) best.tags.height = String(b.h);
-      if (!best.tags['building:material']) best.tags['building:material'] = b.material;
-      if (!best.tags['building:colour']) best.tags['building:colour'] = b.colour;
       if (!best.tags.building) best.tags.building = 'yes';
+      claimed.add(b.key);
       report.landmarksTagged++;
+      report.found.push(`${b.key} ${best.id} "${best.tags.name}" ${Math.round(best.area)} m2, ${Math.round(Math.hypot(best.cx - bx, best.cz - bz))} m off`);
     } else {
-      // Nothing of the kind in the data: fall back to the surveyed footprint.
-      const rot = (b.rot || 0) * Math.PI / 180;
-      const cosA = Math.cos(rot), sinA = Math.sin(rot);
-      const hw = b.w / 2, hd = b.d / 2;
-      const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => {
-        const x = bx + u * cosA - v * sinA;
-        const z = bz + u * sinA + v * cosA;
-        return unproject(x, z);
-      });
-      mintWay(corners, {
-        building: 'yes', name: b.name, height: String(b.h),
-        'building:levels': String(Math.max(1, Math.round(b.h / 4.2))),
-        'building:material': b.material,
-        'building:colour': b.colour,
-        'spreefall:landmark': b.key,
-        'spreefall:kind': b.kind,
-      });
+      // Nothing of the kind in the data: the outline it had.
+      const put = (r) => r.map(([x, z]) => unproject(bx + x, bz + z));
+      const all = { building: 'yes', name: b.name, 'building:levels': String(Math.max(1, Math.round(b.h / 4.2))), ...tags };
+      if (b.holes.length) {
+        const members = [b.ring, ...b.holes].map((r, i) => ({ type: 'way', ref: mintWay(put(r), {}), role: i ? 'inner' : 'outer' }));
+        const id = nextId++;
+        osm.relations.set(id, { id, members, tags: { type: 'multipolygon', ...all } });
+      } else mintWay(put(b.ring), all);
       report.landmarksAdded++;
       report.added.push(b.key);
     }
@@ -264,5 +275,9 @@ export function annotate(osm, { log = () => {}, box = null } = {}) {
     + `${report.landmarksAdded} added from the survey`
     + `${report.added.length ? ` (${report.added.join(', ')})` : ''}`
     + `, stelae field ${report.memorial}`);
+  // What each of them was found as. The real map is only ever seen where the
+  // site is built, and this is how one finds out from there whether a portico was
+  // put on a building or on the palace beside it.
+  for (const line of report.found) log(`  ${line}`);
   return report;
 }

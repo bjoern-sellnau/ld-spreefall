@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Lattice, SOLID, GONE, SKIN, storeysOf } from '../../src/game/lattice.js';
-import { MAT } from '../../src/shared/constants.js';
+import { MAT, FACADE_FLAG } from '../../src/shared/constants.js';
+import { box } from '../geometry.mjs';
 import { town, GROUND } from './town.mjs';
 
 /** A lattice over a whole town, everything in it known. */
@@ -49,6 +50,59 @@ test('a house of five storeys is read back as columns of five cells', () => {
   assert.equal(columns, 10 * 3);
   assert.equal(cells, 10 * 3 * 5, 'the rooms inside are there although nothing draws them');
   assert.equal(skin, (10 * 3 - 8) * 5, 'and the front runs through the ones round the edge');
+});
+
+test('a house whose walls are counted from the pavement up starts there, whatever is under it', () => {
+  // Its walls go down into the ground, and what lies there is below nought.
+  const L = read(town(({ house, mesh }) => {
+    house(20, 20, 60, 32);
+    for (let i = 0; i < mesh.v.length; i++) if (mesh.levels[i]) mesh.v[i] -= 1.2;
+  }));
+  assert.ok(Math.abs(L.columnAt(22, 22).house.base - GROUND) < 0.05);
+  assert.equal([...L.houses.values()].filter((h) => !h.free).length, 1, 'and it is one house');
+});
+
+/** All that is loose in a town. */
+const loose = (L) => [...L.tiles.values()].flatMap((t) => t.things);
+
+test('a small piece by itself is a lamp or a bin, unless it is one of a landmark', () => {
+  // A pier between two windows, a metre and a half wide, where a tile begins.
+  for (const landmark of [false, true]) {
+    const L = read(town(({ mesh }) => box(mesh, 30, GROUND - 0.1, 30, 1.5, 4, 1.5, MAT.SANDSTONE, { flags: landmark ? FACADE_FLAG.LANDMARK : 0 })));
+    assert.equal(loose(L).length, landmark ? 0 : 1, landmark ? 'a stone of it is taken for a lamp' : 'a lamp is one');
+    assert.equal([...L.cols.values()].some((c) => c.ys && c.house), landmark);
+  }
+});
+
+test('one box is one thing, however far its sides are from each other', () => {
+  // Stelae, as they stand: with a metre between them, and no underside.
+  const L = read(town(({ mesh }) => { for (let i = 0; i < 5; i++) for (let k = 0; k < 3; k++) box(mesh, 20 + i * 1.9, GROUND - 0.3, 20 + k * 3.33, 0.95, 1 + i * 0.6, 2.38, MAT.STELE, { seed: 9, under: false }); }));
+  assert.equal(loose(L).length, 15);
+  for (const t of loose(L)) assert.ok(t.list.length === 10 && Math.abs(t.wx - 0.95) < 0.05 && Math.abs(t.wz - 2.38) < 0.05, `${t.list.length} triangles, ${t.wx} by ${t.wz}`);
+});
+
+test('a lamp close to a house is a lamp, and the house is a house', () => {
+  const L = read(town(({ mesh, house }) => {
+    for (const x of [30, 70]) box(mesh, x, GROUND, 19.8, 0.3, 6.2, 0.3, MAT.METAL, { seed: 3 });
+    house(20, 20, 60, 32);
+  }));
+  assert.deepEqual(loose(L).map((t) => [Math.round(t.x), t.mat, t.list.length]), [[30, MAT.METAL, 12], [70, MAT.METAL, 12]]);
+  assert.ok(L.columnAt(30, 22).stands(0));
+});
+
+test('the piers of a viaduct are part of it, and not lamps that fall over', () => {
+  // As the builder lays them: half a pier, the half at the other end, and then the arch between.
+  const L = read(town(({ mesh }) => {
+    const quad = (x0, x1, z, y0, y1) => mesh.quad(...[[x0, y1], [x1, y1], [x1, y0], [x0, y0]].map(([x, y]) => mesh.vertex(x, GROUND + y, z, 0, 0, z > 40 ? 1 : -1, x, y, MAT.BRICK, 21, 0, FACADE_FLAG.NO_WINDOWS, 6.2, 255)));
+    for (const z of [34, 46]) for (let bay = 0; bay < 7; bay++) {
+      const x = 12 + bay * 9;
+      quad(x, x + 1.5, z, 0, 6.6); quad(x + 7.5, x + 9, z, 0, 6.6);
+      for (let k = 0; k < 8; k++) quad(x + 1.5 + k * 0.75, x + 2.25 + k * 0.75, z, 3 + 1.9 * Math.sin(Math.PI * (k + 0.5) / 8), 6.6);
+    }
+    box(mesh, 60, GROUND, 60, 0.3, 6.2, 0.3, MAT.METAL, { seed: 21 });
+  }));
+  assert.deepEqual(loose(L).map((t) => t.mat), [MAT.METAL], 'the lamp beside it is all that is loose');
+  assert.ok(L.columnAt(13, 34.5) && L.columnAt(13, 34.5).stands(0), 'and a pier holds what is over it');
 });
 
 test('nothing falls out of a house nobody has touched', () => {

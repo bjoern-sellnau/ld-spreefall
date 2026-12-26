@@ -172,10 +172,13 @@ function heightAt(kind, u, v) {
       return pit * 0.0035 + swell * 0.0025;
     }
     case 'stone': {
-      // Dressed sandstone: a tooled face rather than a rough one.
-      const tool = fbm(u * 3.0, v, 20, 3, 89);
-      const grain = fbm(u, v, 30, 3, 97);
-      return tool * 0.0024 + grain * 0.0012;
+      // Dressed sandstone: rubbed flat, so what is left to see is the sand
+      // and, faintly, the bed it was laid down in, which a mason keeps level.
+      // It used to be tool marks three times as high as they were wide, and
+      // a column of it looked like a tree trunk.
+      const bed = fbm(u, v * 3.0, 7, 3, 89);
+      const grain = fbm(u, v, 46, 3, 97);
+      return bed * 0.0013 + grain * 0.0017;
     }
     case 'plaster': {
       // Rendered and painted. Nearly flat, which is the point: what gives a
@@ -202,7 +205,7 @@ function heightAt(kind, u, v) {
 /** How much the grain changes the albedo, as a share either side of one. */
 const GRAIN = {
   asphalt: 0.34, cobble: 0.26, pavement: 0.22, gravel: 0.42, roof: 0.30,
-  brick: 0.34, stone: 0.24, plaster: 0.13, grass: 0.46, metal: 0.16,
+  brick: 0.34, stone: 0.17, plaster: 0.13, grass: 0.46, metal: 0.16,
 };
 
 /**

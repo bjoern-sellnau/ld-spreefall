@@ -4,7 +4,7 @@
 export const TILE_SIZE = 100;          // metres
 export const VERTEX_STRIDE = 20;       // bytes, see docs/PLAN.md 2.1
 export const POS_SCALE = 64;           // int16 units per metre
-export const UV_SCALE = 32;            // uint16 units per metre
+export const UV_SCALE = 32;            // int16 units per metre: a chart goes from -1024 m to 1024 and starts over
 export const HEIGHT_SCALE = 16;        // uint16 units per metre
 export const COLLISION_GRID = 33;      // height field samples per tile edge
 export const GROUND_SCALE = 256;       // int16 units per metre in the height field
@@ -43,6 +43,15 @@ export const MAT = {
 };
 
 export const MATERIAL_NAMES = Object.keys(MAT);
+
+// How the stone of a landmark was dressed. It travels in the top two bits of
+// the seed, which on anything without windows say nothing else.
+export const DRESS = {
+  ASHLAR: 0,      // laid in courses, with joints
+  DRUM: 1,        // a column: one drum on another, and no upright joints
+  CARVED: 2,      // out of one piece: a moulding, a relief, a figure
+  POLISHED: 3,    // red granite, cut and polished
+};
 
 // Surface ids carried by the collision layer, used to pick a footstep sound.
 export const SURFACE = {

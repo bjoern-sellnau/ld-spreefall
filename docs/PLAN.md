@@ -39,7 +39,7 @@ Stages, each one a separate module so it can be tested on its own:
 3. `osm-xml.mjs` is our own parser. A single pass tokeniser over the XML text
    producing `{nodes, ways, relations}` with tag maps. No XML library.
 4. `annotate.mjs` attaches the surveyed facts in `berlin-facts.mjs` to the
-   parsed document: the eleven landmark cards, the size and count of the stelae,
+   parsed document: the landmark cards, the size and count of the stelae,
    and the bespoke shape of each landmark. Real OSM has never heard of our
    `spreefall:*` tags, so without this pass a build from the live extract has no
    memorial, no landmark cards and no weapons free zone, while a build from the
@@ -66,7 +66,7 @@ Stages, each one a separate module so it can be tested on its own:
     6       int8  x3    normal, signed normalised
     9       int8        material id low byte is also carried in the byte at 14,
                         this slot holds the vertex ambient occlusion term
-    10      uint16 x2   uv in units of 1/32 m, so up to 2048 m of run
+    10      int16 x2    uv in units of 1/32 m, so 1024 m of run either side of nought
     14      uint8       material id
     15      uint8       per building random seed
     16      uint8       building levels, 0 when not a building
@@ -1880,6 +1880,9 @@ missing, and none of them is expensive:
 
 The flanking pavilions, Haus Liebermann and Haus Sommer, are not there at all,
 and they are what makes the square read as the square.
+
+Settled in phase 163: the Gate is built stone by stone since then, and so are the
+Reichstag, the Fernsehturm, the Dom and fifteen others.
 
 ### 38.3 Craters you can shoot
 
@@ -7849,6 +7852,208 @@ any tier, hour and weather, for comparing two states of a shader.
   [snow](screenshots/v2-46-snow-on-cars.png), [shot and burnt
   out](screenshots/v2-47-shot-and-burnt.png) and [one on fire at
   dusk](screenshots/v2-48-car-on-fire.png).
+
+## 163. v2: the landmarks
+
+- One goes to Berlin for its landmarks, and they were the plainest thing in it.
+  All of them together were 444 lines of boxes and cylinders and 12,900
+  triangles, 48 of which were the Marienkirche: the Brandenburg Gate ten sided
+  posts under two slabs with four blocks for the horses, the Reichstag a block
+  with a smaller one on each corner and a ball of glass on it.
+  Section 38.2 says that the Gate is not recognisable; this settles it. Nineteen
+  of them, the two gatehouses counted as one, are built the way a mason would
+  now, stone by stone: from the Neue Wache with 4,500 triangles to the Berliner
+  Dom with 51,000, 473,000 in all, and from the air out of a tenth of that. Still
+  no model and no picture: all of it is reckoned when the city is built, which
+  takes 22 seconds longer for it.
+- **Files.** `tools/masonry.mjs` is the mason: a frame of its own in front of a
+  house (x to the right, y up, z towards whoever looks at it), walls with
+  openings in them, mouldings along a plan, columns of the three orders with
+  their flutes and capitals, doors, bars, letters. `palace.mjs` has what a front
+  is made of (porches, cornices, balustrades, domes, stairs, roofs) and what one
+  stands on and bumps into. On those stand `gate.mjs`, `reichstag.mjs`,
+  `cathedral.mjs`, `towers.mjs` (Fernsehturm and Siegessäule), `temples.mjs`,
+  `domes.mjs` and `brick.mjs`. `statues.mjs` has whoever stands on them,
+  `thin.mjs` takes triangles out of a figure, `footprints.mjs` has the outlines.
+- **Where they stand** is read off the map. The network of this session reaches
+  no map, a runner of GitHub does, so `tools/outlines.mjs` runs there as a job of
+  its own and prints what [OpenStreetMap](https://www.openstreetmap.org/copyright)
+  has round each landmark (read on 25 December 2026, 564 objects, ODbL). The
+  outlines of 27 of them are in `footprints.mjs`, so the made up city has the
+  same houses in the same places, and whatever a source says is held against
+  them.
+- **They had been in the wrong place.** The first look at that list showed what
+  the real city had hung them on so far: the Altes Museum on the whole island,
+  the Konzerthaus on the square Gendarmenmarkt, the Alte Nationalgalerie on the
+  roof of a colonnade, St. Hedwig on the opera, the opera on the
+  Prinzessinnenpalais, the Nikolaikirche on a block of flats, the Fernsehturm on
+  the shops round its foot, the tower of the Beisheim Center on a station's
+  entrance and the Sony Center as one block of glass over all of its houses. The
+  Marienkirche and the Kollhoff-Tower had been put up a second time beside the
+  real ones. A landmark goes to the outline that has the right size, the right
+  name and is near enough now, and on the list from the map all 21 come out on
+  their own house, none of them moved and none added.
+- **Brandenburg Gate**: [62.5 m wide, 20.3 m high and 11 m deep, columns of
+  13.5 m that are 1.73 m thick at the
+  foot](https://structurae.net/de/bauwerke/brandenburger-tor), two rows of six,
+  [the passage in the middle 5.65 m wide and the others
+  3.80](https://www.visitberlin.de/de/brandenburger-tor). From axis to axis that
+  makes 7.38 m and 5.53, and a quarter of the one is a third of the other,
+  1.844 m: one measure all along the frieze, which gives the 16 metopes [the
+  long sides have](https://en.wikipedia.org/wiki/Brandenburg_Gate). The
+  quadriga with its [oak wreath, cross and
+  eagle](https://www.museumsportal-berlin.de/de/planen-organisieren/blickfange/erinnerungen-eines-pferdekopfes/)
+  looks east. In which hand Victoria has the staff I did not find; it is the
+  right one here. How many columns stand round the two gatehouses I looked for
+  twice and did not find either: six in front and nine at the side fit the
+  measures on the map.
+- **Reichstag**: a dome [23.5 m high and 40 across, 24 ribs, 17 rings, panes of
+  5.10 by 1.70 m that lie on each other like scales, a cone with 360 mirrors and
+  two ramps of 230 m](https://www.bundestag.de/besuche/architektur/reichstag/kuppel).
+  The two agree with each other: 24 panes are the way round a circle of 40 m, and
+  17 of them, 28.9 m, the length of a curve that is half an egg with its tip cut
+  off. One looks through it, and the ramps wind round the cone in there. DEM
+  DEUTSCHEN VOLKE is [16 m long in letters of 60
+  cm](https://www.bundestag.de/dokumente/textarchiv/2016/kw51-kalenderblatt-inschrift-reichstag-484614).
+  Corner towers and courts are from the map; how many columns the porch has and
+  how high its steps are is by eye.
+- **Fernsehturm**: [368 m, a shaft of 250 m that is 32 m wide at the
+  foot](https://structurae.net/de/bauwerke/berliner-fernsehturm) and [a ball of
+  32 m](https://www.berlinstadtservice.de/xinh/Fernsehturm.html) clad in
+  [stainless steel](https://www.outokumpu.com/en/news/2014/nirosta-stainless-on-the-berlin-television-tower-still-as-good-as-new).
+  Every panel is a low pyramid and catches the sun by itself, which is by eye.
+- **Siegessäule**: [four drums, a base of polished red granite, 60 gilded gun
+  barrels, a hall of columns with a mosaic, Victoria looking
+  west](https://austria-forum.org/af/AustriaWiki/Berliner_Siegess%C3%A4ule),
+  [66.89 m to her head and 50.66 to the
+  platform](https://webarchiv.bundestag.de/archive/2013/0118/dokumente/analysen/2011/Siegessaeule.pdf).
+  Her wreath is in her right hand and the standard in her left.
+- **Berliner Dom**: [a dome of 98
+  m](https://www.berlin.de/sehenswuerdigkeiten/3559744-3558930-berliner-dom.html)
+  on [a drum with Corinthian columns and eight windows of ten
+  metres](https://www.evangelisch.de/inhalte/229068/24-04-2024/tambour-des-berliner-doms-muss-restauriert-werden),
+  four towers and a doorway as high as the house. Plan and heights of the towers
+  are from the map.
+- **The temples.** The Altes Museum with [18 Ionic columns over 83.7
+  m](https://dome.mit.edu/handle/1721.3/141830). The Alte Nationalgalerie on [its
+  podium with the free standing
+  stairs](https://lex.dk/Alte_Nationalgalerie) and [the king on
+  horseback](https://www.berlin.de/landesdenkmalamt/welterbe/museumsinsel-berlin/alte-nationalgalerie-654560.php),
+  up which one walks. The Konzerthaus with [Apollo and his
+  griffins](https://www.tip-berlin.de/berlin-besucher/sehenswuerdigkeiten/konzerthaus-berlin/),
+  the opera with [FRIDERICUS REX APOLLINI ET
+  MUSIS](https://edoc.bbaw.de/files/905/06_eschebach.pdf), the Neue Wache [without
+  triglyphs, with Victories under its
+  gable](https://www.wikipedia.org/wiki/Neue_Wache). That the last three have six
+  columns, and every measure not named here, is by eye or from the map.
+- **The domes.** The two towers of the Gendarmenmarkt, [60.58 m high with a dome
+  of 9.80 on a shaft of
+  13.50](https://www.berlin.de/kunst-und-kultur-mitte/geschichte/erinnerungskultur/gedenktafel-datenbank/id-1040_turm-franz-dom.pdf).
+  [St. Hedwig](https://www.berlin.de/landesdenkmalamt/denkmale/aus-der-praxis-erkennen-und-erhalten/sakralbauten/st-hedwigs-kathedrale-639571.php)
+  after the Pantheon. The [Humboldt
+  Forum](https://structurae.net/de/bauwerke/humbold-forum), 180 m by 120, with
+  three fronts of the palace and [the plain one towards the
+  Spree](https://www.visitberlin.de/de/humboldtforum-berliner-stadtschloss). The
+  [Bode-Museum](https://www.berlin.de/landesdenkmalamt/welterbe/museumsinsel-berlin/bode-museum-654566.php)
+  with both of its domes; what its entrance looks like I looked for twice, and
+  the three round arches are by eye.
+- **Brick.** The Rotes Rathaus with [its tower of 94 m with the
+  flagpole](https://www.berlin.de/rbmskzl/service/rotes-rathaus/rathausturm-928027.php),
+  [three open courts](https://www.berlin.de/rbmskzl/service/rotes-rathaus/architekturgeschichte/)
+  and [36 reliefs of
+  terracotta](https://www.berlin.de/rbmskzl/service/rotes-rathaus/steinerne-chronik-1567148.php);
+  the Marienkirche under [the helm by
+  Langhans](https://structurae.net/de/bauwerke/marienkirche-berlin); the
+  Nikolaikirche with [the two spires it got from 1876
+  on](https://www.hmdb.org/m.asp?m=299362); the Kollhoff-Tower in [brick, 103
+  m](https://www.berlin.de/sehenswuerdigkeiten/3561765-3558930-kollhoff.html).
+- **Statues** come from the same clay as the people of phase 161: limbs and folds
+  that run into each other, turned into a skin, and then [the triangles that say
+  least taken out one after the
+  other](https://www.cs.cmu.edu/~garland/quadrics/) until a saint is down to
+  some 250, a horse of the quadriga to 1,300 and the Victory on the Siegessäule
+  to 1,900. There are saints, horses, eagles, two Victories, a king, and reliefs
+  with a deed, a quarrel or a triumph on them.
+- **Stone.** The shader knows how a stone was dressed: laid in courses, turned
+  as the drum of a column, carved out of one piece, or polished. Rain has run
+  down it, there is dirt under every ledge, and copper is green where the rain
+  gets to it and brown in its folds; the first renderer reckons those blotches out
+  of two rounds of noise and the second out of four. A window of a landmark is a
+  hole in a wall with a pane in it and a room behind that. A door has two leaves
+  with three panels in each, brass to pull at, and a light over it.
+- **One can use them.** One walks up the steps, stands between the columns and
+  goes through the Gate. A round is stopped by columns, gables, towers and domes,
+  and so is an aircraft.
+- What came up while building it:
+  - **Two or more courts in one house had a lid over them**, in every house of
+    the city that has them: the routine that cuts a shape with holes into
+    triangles closed them over.
+  - **A street lamp that was hit stopped half way down or sank into the road**,
+    and its light went on shining in the air. Its arm had been half a metre
+    beside the post from the first day.
+  - **The piers of the Stadtbahn, 747 halves of them, fell over like lamps**
+    while the tracks stayed where they were, and all 2,711 stelae and 31 benches
+    counted as two things each. Of 7,015 loose things 3,569 were left.
+  - **Every pattern in the city was torn** wherever its count of metres started
+    over: a triangle across that line had two kilometres of bricks or of sand
+    smeared over it. On the landmarks that was 98,000 m2 of wall, and of the
+    ground 1.3 million. The count has a sign now, starts over every two
+    kilometres, and no triangle lies across the place where it does.
+  - **One corner in five was there more than once**, because whoever builds a wall
+    does not look whether the wall beside it ends in the same place. What is equal
+    to the last byte is one corner now.
+  - To a round or an aircraft a landmark had been its outline, as high as the map
+    says the house is. One flew through the tower of the Rotes Rathaus from 30 m
+    up and through the domes of the Dom and of the palace, and hit nothing at all
+    ten metres beside the shaft of the Fernsehturm.
+  - The reliefs of the Gate had been kept under their number alone, so the town
+    hall, the Dom and St. Hedwig got them in the size of the Gate. The opera had
+    no A, F, I, P and X in its inscription: a letter nobody has drawn stops the
+    build now. The Bode-Museum had no way in, the doors of the Rathaus and of the
+    Humboldt Forum were shut by the wall of the house itself, and the half
+    columns of the Dom hung in front of its wall on nothing.
+- **What it costs.** The middle of the made up city has 718,000 triangles where
+  it had 284,000, and its file is 11.06 MB over the wire where it was 4.89. A
+  picture of the Reichstag at `low` takes 160 ms on a machine whose processor has
+  to draw everything, where it took 89, and at `high` 1,122 where it took 778.
+  That is too much to leave it at. The next phase takes most of it back, and has
+  the whole table.
+- What it does not do. The doors do not open, and nobody walks on the roofs. To a
+  round a roof is a pile of flat boxes. Standing inside the body of a house, where
+  one can only get with a cheat, one sees the mouldings of its front from behind.
+  Nothing is lit by floodlights at night. The Sony Center has no roof like a tent
+  yet. What is built already keeps its old landmarks, where it had them, until
+  the city is built again.
+- Checked with 159 more unit tests, 637 in all. Of every landmark, near by and
+  from the air, `landmarks.test.mjs` and `temples.test.mjs` ask the same: is it
+  as high as the source says and does it cost no more than it may, does one look
+  into it from anywhere outside, does anything stand in its doors and windows and
+  do the doors go down to the floor, does it stop a round where one sees stone and
+  nowhere else, is it one house to whoever blows it up and does it stand by
+  itself, and does one get up its steps and no further than its doors.
+  `masonry.test.mjs` has the tools, `earcut.test.mjs` the courts and
+  `annotate.test.mjs` the 21 on the list from the map. Then 102 faults went into
+  copies of the code, one at a time, and every one was noticed in the end, some of
+  them only after a check had been added.
+- All twelve browser suites pass, 767 checks, with this phase and the two after it
+  in place. Some of them had taken the old city for granted: the one that walks
+  through the Gate went along the compass, through three passages, and goes along
+  the Gate now, through all five; the one with the storm wants a bus shelter with
+  trees about it, and the nearest has none any more, so it looks for the nearest
+  that has. Two were red by chance in the run before this phase (51846831000) and
+  are mended here: a strike of thunder that happened to be a short one, where five
+  of each are made now and the middle one counts, and smoke that was looked for
+  before a picture of it had been drawn.
+- Screenshots: [the Gate as it was and as it
+  is](screenshots/v2-49-gate-before-and-now.png), [the
+  quadriga](screenshots/v2-50-quadriga.png), [the Reichstag as it was and as it
+  is](screenshots/v2-51-reichstag-before-and-now.png), [the Berliner
+  Dom](screenshots/v2-52-berliner-dom.png),
+  [Gendarmenmarkt](screenshots/v2-53-gendarmenmarkt.png), [Victoria over the
+  Tiergarten](screenshots/v2-54-victoria.png) and [six
+  details](screenshots/v2-55-details.png): the ball of the Fernsehturm, the gable
+  of the opera, the doors of the Bode-Museum, the foot of the Siegessäule, the
+  reliefs of the Rathaus and the Konzerthaus.
 
 ## CI: the woods put the site over a gigabyte
 
