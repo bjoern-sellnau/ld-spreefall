@@ -1277,17 +1277,20 @@ async function run() {
     for (let i = 0; i < 60 && p && p.alive && r2.health === r2.maxHealth; i++) s.fixedForTest(1 / 60);
     out.ripper = { both: r1.health < r1.maxHealth && r2.health < r2.maxHealth };
     fresh(); ready('ripper');
-    // The nearest wall there is, as far as sixty metres: further than the
-    // offline city needs, because in the live one this is the open square.
+    // The nearest wall there is, however far, and then twenty metres in front
+    // of it: in the live city this is the open square, and since the Gate stands
+    // on its own outline there is nothing within sixty metres of here.
     let wall = null;
     for (let k = 0; k < 32; k++) {
       const ang = (k / 32) * Math.PI * 2;
       const e = eye();
-      const h = s.world.raycast(e.x, e.y - 0.3, e.z, Math.cos(ang), 0, Math.sin(ang), 60);
+      const h = s.world.raycast(e.x, e.y - 0.3, e.z, Math.cos(ang), 0, Math.sin(ang), 200);
       if (h && h.kind === 'wall' && h.t > 5 && (!wall || h.t < wall.t)) wall = { ...h };
     }
-    out.ripper.wall = !!wall;
+    out.ripper.wall = wall ? +wall.t.toFixed(1) : null;
     if (wall) {
+      const e = eye(), on = Math.max(0, wall.t - 20) / wall.t;
+      s.teleport(e.x + (wall.x - e.x) * on, e.z + (wall.z - e.z) * on);
       aim(wall.x, wall.y, wall.z);
       s.shoot();
       p = s.projectiles.active.find((x) => x.kind === 'disc');
@@ -1362,7 +1365,7 @@ async function run() {
   check('the ripper\'s blade goes through two in a line',
     eight.ripper.both, JSON.stringify(eight.ripper));
   check('and comes off a wall at the speed it arrived',
-    eight.ripper.wall && eight.ripper.ricochets >= 1 && eight.ripper.fast > 30, JSON.stringify(eight.ripper));
+    eight.ripper.wall > 5 && eight.ripper.ricochets >= 1 && eight.ripper.fast > 30, JSON.stringify(eight.ripper));
   check('the blade lunges seven metres onto a man and cuts him down, and does not go for one fifteen off',
     eight.blade.lunging && eight.blade.moved > 3 && eight.blade.near < 2.6 && eight.blade.dead
       && !eight.blade.farLunge && eight.blade.farMoved < 0.5, JSON.stringify(eight.blade));

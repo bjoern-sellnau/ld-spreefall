@@ -1667,9 +1667,28 @@ async function run() {
   // all, because the ground mesh is a 12.5 m grid and a small hole had no
   // vertices inside it to move. The ground is cut finer where a blast lands
   // now, so what is tested is that the two agree.
-  const small = await page.evaluate(() => {
+  const small = await page.evaluate(async () => {
     const s = window.spreefall;
+    const { edgeFor } = await import('./src/game/ground.js');
+    const { VERTEX_STRIDE, POS_SCALE, FACADE_FLAG } = await import('./src/shared/constants.js');
     s.demolition.reset(); s.renderer.clearCollapses();
+    // The longest edge, seen from above, of the ground as it is drawn: of what
+    // lies on a point or has a corner this close to it. How many corners a tile
+    // has says nothing: one with a landmark on it had 35,000 before the hole.
+    const longest = (index, x, z, r) => {
+      const m = s.tileMeshForTest(index), [ox, oz] = s.world.tileOrigin(index);
+      const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
+      const at = (i, by) => m.view.getInt16(m.vOff + i * VERTEX_STRIDE + by, true) / POS_SCALE;
+      let long = 0;
+      for (let t = 0; t < idx.length; t += 3) {
+        if (!(m.view.getUint8(m.vOff + idx[t] * VERTEX_STRIDE + 17) & FACADE_FLAG.GROUND)) continue;
+        const p = [0, 1, 2].map((k) => [at(idx[t + k], 0) + ox - x, at(idx[t + k], 4) + oz - z]);
+        const side = [0, 1, 2].map((k) => Math.sign(p[k][0] * p[(k + 1) % 3][1] - p[k][1] * p[(k + 1) % 3][0]));
+        if (Math.abs(side[0] + side[1] + side[2]) < 3 && Math.min(...p.map((c) => Math.hypot(c[0], c[1]))) > r) continue;
+        for (let k = 0; k < 3; k++) long = Math.max(long, Math.hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
+      }
+      return long;
+    };
     // An open patch of street that nothing earlier in this suite has already
     // knocked about: by this point the city round the player is rubble in
     // places, and a hole measured in a ruin measures the ruin.
@@ -1690,13 +1709,12 @@ async function run() {
     if (!found) return { skip: true, why: 'nowhere level left to dig' };
     const y = s.world.groundHeight(x, z);
     const index = s.world.tileIndex(x, z);
-    const before = s.world.tiles[index] ? s.world.tiles[index].vCount : 0;
+    const before = longest(index, x, z, 4);
     s.demolition.blast(x, y, z, 9, 150);
     const site = s.demolition.sites.find((v) => v.craterRadius > 0) || null;
     const crater = site ? site.craterRadius : 0;
     const depth = site ? site.depth : 0;
     for (let i = 0; i < 240; i++) s.demolition.update(1 / 60);
-    const rec = s.world.tiles[index];
     // Across the hole: what you walk on against what you can see.
     let worst = 0;
     const rows = [];
@@ -1711,7 +1729,8 @@ async function run() {
       skip: false,
       crater: Number(crater.toFixed(1)), depth: Number(depth.toFixed(2)),
       dug: Number((y - s.world.groundHeight(x, z)).toFixed(2)),
-      before, after: rec && rec.mesh ? rec.mesh.vCount : before,
+      before: Number(before.toFixed(2)), after: Number(longest(index, x, z, crater).toFixed(2)),
+      fine: site ? Number(edgeFor(site).toFixed(2)) : 0,
       worst: Number(worst.toFixed(2)), points: rows.length,
     };
   });
@@ -1719,8 +1738,8 @@ async function run() {
     small.skip || (small.crater > 3 && small.dug > 0.4),
     small.skip ? small.why : `${small.crater} m across, ${small.dug} m down`);
   check('and the ground under it is cut fine enough to show one',
-    small.skip || small.after > small.before * 1.2,
-    small.skip ? small.why : `${small.before} vertices in the tile, ${small.after} after`);
+    small.skip || (small.after > 0 && small.after <= small.fine + 0.05),
+    small.skip ? small.why : `edges of up to ${small.before} m before, ${small.after} m after, ${small.fine} m asked for`);
   check('and the hole you can see is the hole you stand in',
     small.skip || (small.points > 4 && small.worst < 0.4),
     small.skip ? small.why : `worst ${small.worst} m apart over ${small.points} points`);

@@ -84,12 +84,14 @@ jobs:
         run: node --max-old-space-size=6144 tools/build-world.mjs --all
       - name: Move as much of it up to tier 0 as Pages will publish
         # Pages will not publish a site over a gigabyte, and the whole city
-        # at tier 0 is five times that. This rebuilds districts at tier 0 from
+        # at tier 0 was five times that. This rebuilds districts at tier 0 from
         # the middle outward, weighs the site after each, and builds back the
-        # one that takes it over. A district fetched with the short list of
-        # tags is fetched again with the long one first, which is why the
-        # cache is saved after this rather than before.
-        run: node tools/fit-pages.mjs --ceiling=950 --minutes=8
+        # one that takes it over. Since a district travels packed that is no
+        # longer what stops it: the eight minutes are, and what a phone has to
+        # hold, so none goes up that takes over 64 MB in memory. A district
+        # fetched with the short list of tags is fetched again with the long one
+        # first, which is why the cache is saved after this rather than before.
+        run: node tools/fit-pages.mjs --ceiling=950 --heaviest=64 --minutes=8
       - name: Keep what was fetched for the next deploy
         # The restore above is shared with the weekly city job; this is the
         # other half of it, and it comes after the move to tier 0 so the

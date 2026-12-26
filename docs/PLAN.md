@@ -7895,7 +7895,9 @@ any tier, hour and weather, for comparing two states of a shader.
   Marienkirche and the Kollhoff-Tower had been put up a second time beside the
   real ones. A landmark goes to the outline that has the right size, the right
   name and is near enough now, and on the list from the map all 21 come out on
-  their own house, none of them moved and none added.
+  their own house, none of them moved and none added. The first build from the live
+  extract after that (run 51890807991) found the same: 20 in Mitte and the
+  Siegessäule in the district to the west.
 - **Brandenburg Gate**: [62.5 m wide, 20.3 m high and 11 m deep, columns of
   13.5 m that are 1.73 m thick at the
   foot](https://structurae.net/de/bauwerke/brandenburger-tor), two rows of six,
@@ -8158,12 +8160,36 @@ any tier, hour and weather, for comparing two states of a shader.
   | the same of the version seen from the air | 1.60 MB | 2.08 MB | 0.75 MB |
   | all there is to fetch before one can walk, code and index too | 5.66 MB | 11.79 MB | 3.84 MB |
 
+  And in the real city, out of the Actions run that checked all three phases
+  together (51890807991, 26 December 2026), against the last one before them:
+
+  | the real city | 162 | 165 |
+  | --- | --- | --- |
+  | triangles in Mitte | 741,881 | 1,200,712 |
+  | Mitte over the wire | 13.56 MB | 7.10 MB |
+  | the version of it seen from the air | 3.41 MB | 1.41 MB |
+  | the districts to the west and the east | 2.82 and 2.58 MB | 1.34 and 1.07 MB |
+  | the files of all three on the server | 55.8 MB | 10.4 MB |
+  | Mitte in memory | 39.1 MB | 48.5 MB |
+
   Unzipping and unpacking the middle takes 0.15 s here, on the side. The picture
   with and without the lists for afar, with the old and the new shadows and with
   and without the depth first was held against itself with the time standing
   still. No more pixels change than do between two pictures of the same, but for
   the view from 300 m up at `high`, where the lists for afar make it 75 in 100,000
   instead of 48.
+- **What it does to the deploy.** `tools/fit-pages.mjs` moves districts from the
+  middle outward up to the detail of Mitte for as long as the site stays under
+  950 MB, and so far there was room for one besides it, Hansaviertel. With files a
+  fifth of the size it is the eight minutes the step has that stop it, and with more
+  time it would come to districts that no phone can hold: one of eight kilometres a
+  side was 287 MB in that detail (section 71), and what a player has in memory is as
+  much as it ever was, three of the heaviest there is. So there is a second limit,
+  64 MB in memory, a third more than Mitte. In the made up city the step moves ten
+  districts up in a minute and a half, and walking and flying from one to the next
+  passes its 34 checks with them, the city suite its 103. How many it will be of the
+  real ones the first deploy of this branch will say. The checks on GitHub have
+  Hansaviertel in that detail from now on, as the site has.
 - What it does not do. A tile goes from one list to the next between two pictures,
   without a fade. Up to 190 m a landmark is drawn whole: cells of 16 cm for the
   distance before that would have left 86 triangles in a hundred, so there are
@@ -8287,6 +8313,30 @@ any tier, hour and weather, for comparing two states of a shader.
   thirteen reference pictures have been taken again, two of them from another
   place: the old ones stand under a tree and in front of a wall since the Dom is
   where the map has it.
+
+## CI: every suite on a machine of its own
+
+- The checks against the live city ran one after another and had come to more than
+  an hour (68 minutes, run 51846831000), and what was wrong with the second suite
+  could be read when the last was through. The city is fetched and built once now
+  and handed on, and the viewpoints and the twelve suites each take it to a machine
+  of their own: run 51893731356 was through in twelve minutes, the longest suite
+  taking ten of them, and each has a log by itself that is there when it ends.
+- The three phases above were red there in three places, 764 checks of 767 green,
+  and all three were the checks':
+  - The ripper's blade is to come off a wall, and one was looked for within sixty
+    metres of where the suite stands on Pariser Platz. Since the Gate is where it
+    stands on the map there is none. It walks up to the nearest there is now.
+  - A hole in the street counted as cut finely enough if its tile had a fifth more
+    corners than before. That tile has a landmark on it now and 35,179 corners, and
+    the 6,688 that came with the hole are not a fifth. What is measured is the
+    longest edge in the hole, against the one the game asks for: 1.08 m of 1.09 in
+    the made up city, where it is 70 m before. With the ground cut half as finely
+    the check is red.
+  - How much of the city the phone's big map shows is known once it has been drawn,
+    and it was read as soon as the two thumbs had let go. With every picture held
+    back by 1.2 s it is red here as well, with the same numbers, and two pictures
+    later the map is where the pinch had put it. The check waits for those.
 
 ## CI: the woods put the site over a gigabyte
 

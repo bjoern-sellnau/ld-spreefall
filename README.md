@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 4.01 MB over the wire for the city built here, 0.73 MB of it the code; the middle of the real one was 13.56 MB before it travelled packed |
+| Payload | the code, the index and the district you are standing in: 4.01 MB over the wire for the city built here, 0.73 MB of it the code; about 7.9 MB with the real Mitte in its place |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -43,10 +43,14 @@ test:combat` fights drones in one and checks the damage, the cover and the
 memorial's force field, and `npm run clip` records the walk. `npm run build` writes a `dist/` folder that can be copied onto GitHub Pages,
 Cloudflare Pages, or any static host. There is nothing to run on the server.
 
+A fresh clone has Mitte and nothing round it. Three checks, two in `npm run
+test:districts` and one in `npm run test:cheats`, want to go into the district next
+door: `npm run world:offline` makes all 81 up and builds them, in about five minutes.
+
 ### All of Berlin at full detail, on your own machine
 
-The deployed city has the detail of Mitte only in the middle, because GitHub
-Pages will not publish a site over a gigabyte. On a machine of your own every
+The deployed city has the detail of Mitte in the middle and in as many districts
+round it as the deploy gets done (see below). On a machine of your own every
 district can be built at tier 0, with the block tier for the fast travel
 flight to pass over:
 
@@ -59,11 +63,13 @@ npm run serve
 |---|---|
 | Fetch | two hours or so, nearly all of it waiting on Overpass; districts bigger than three kilometres a side are asked for in pieces |
 | Build | about half an hour; the biggest district needs about 3.5 GB of memory |
-| Disk | five to eight gigabytes in `public/` |
+| Disk | about a gigabyte in `public/`, reckoned from Mitte; it was five to eight before a district travelled packed |
 | Browser | a desktop with its own graphics card; the game holds three of the biggest district at once, up to 1.5 GB |
 
 The deploy builds the standard city and then moves districts up to tier 0 from
-the middle outward for as long as the site stays under 950 MB
+the middle outward, for eight minutes, as long as the site stays under 950 MB,
+because GitHub Pages will not publish one over a gigabyte, and none that takes
+more than 64 MB in memory, because a phone has to hold three of them
 (`tools/fit-pages.mjs`). `--profile=` on `tools/fetch-osm.mjs` and
 `tools/build-world.mjs` picks the city; `--tier=` and `--over=` set one
 district by hand. A comparison of the same street at either tier is in
@@ -1493,19 +1499,20 @@ build runs on the offline fallback described below. The deploy has no such
 limit: GitHub Actions fetches the live Overpass extract on every push, and the
 site at the link above is built from it. They are not the same city.
 
-| | offline fallback | deployed, live OSM |
+| | offline fallback | live OSM |
 |---|---|---|
 | Source | 1.85 MB of generated OSM XML | 33.21 MB from overpass-api.de |
-| Buildings | 1,624 | 3,044 |
+| Buildings | 1,624 | 3,135 |
 | Street | 41.8 km | 340.8 km |
 | Trees | 7,003 | 7,514 |
 | Stelae | 2,711 | 2,711 |
-| Triangles | 694,205 | 741,881 |
-| Over the wire | 3.22 MB | 13.56 MB |
-| In memory | 27.43 MB | 39.06 MB |
+| Triangles | 694,205 | 1,200,712 |
+| Over the wire | 3.22 MB | 7.10 MB |
+| In memory | 27.43 MB | 48.50 MB |
 
-Mitte alone, both of them, measured on 25 December 2026, the deployed one before its
-landmarks were built stone by stone and before it travelled packed.
+Mitte alone, both of them, measured on 26 December 2026. Before the landmarks were
+built stone by stone and a district travelled packed, the live one had 741,881
+triangles and was 13.56 MB over the wire.
 
 Everything this project knows about Berlin that OpenStreetMap does not is in
 `tools/berlin-facts.mjs`: how high and of what kind the landmarks are, the

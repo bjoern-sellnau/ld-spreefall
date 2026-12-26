@@ -73,6 +73,15 @@ jobs:
           node --max-old-space-size=6144 tools/fetch-osm.mjs --district=c4r1
       - name: Build every district that has an extract
         run: node --max-old-space-size=6144 tools/build-world.mjs --all
+      - name: And the one to the west in the detail of the middle
+        # The deploy moves districts up to it from the middle outward for as long
+        # as they fit (tools/fit-pages.mjs), and this is the first of them. The
+        # one to the east stays as the standard city has it, so what walks out of
+        # Mitte in the suites crosses an edge of either kind.
+        run: |
+          if [ -f data/raw/district-c2r1.osm ]; then
+            node --max-old-space-size=6144 tools/build-world.mjs --district=c2r1 --tier=0 --over=2
+          fi
       - name: Hand it on
         uses: actions/upload-artifact@v4
         with:
