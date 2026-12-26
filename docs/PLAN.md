@@ -8340,6 +8340,22 @@ any tier, hour and weather, for comparing two states of a shader.
   place: the old ones stand under a tree and in front of a wall since the Dom is
   where the map has it.
 
+## v2: played at random
+
+- When all of it stood, a script that does not know what it is doing played it: it
+  walks, looks, shoots with whatever it picks up, calls a machine and climbs in,
+  sets off blasts and warheads, changes the mode, the weather, the hour, the tier,
+  the cheats and the size of the window, and asks after every step whether a place
+  is still a number, whether anybody is under the street and whether the page has
+  thrown anything. A dozen games of up to 140 steps found two things the 768 checks
+  had not:
+  - The frame gate, which is told with the gate (154).
+  - A mode picked on a slow machine can take so long to come up that the click is
+    too old for the browser to give the mouse for it. It was asked for a second time
+    then, that was refused as well, and nobody was listening, which is an error in
+    the console and nothing else. It is listened to now, and as before the next
+    click on the picture gets the mouse. Checks: input.test.mjs, four.
+
 ## CI: every suite on a machine of its own
 
 - The checks against the live city ran one after another and had come to more than
@@ -8374,6 +8390,13 @@ any tier, hour and weather, for comparing two states of a shader.
   there is nothing left to get into. The jeep drives east along Unter den Linden
   now, where nothing is in its way, and what is done for has a check of its own:
   no hint beside it. That makes 768 checks, and all of them pass here.
+- Run 51908016990, with that and the mended gate, has all 768 green in the real
+  city, the first run with all fifteen phases of version 2 that has. It took
+  seventeen minutes, fourteen of them the machines suite, which had needed nine
+  before. That was the machine it got and not the gate:
+  the other suites were as fast as before or faster, and here, with the renderer a
+  runner has, the same suite takes 301 seconds with the new gate and 308 with the
+  old one.
 
 ## CI: the woods put the site over a gigabyte
 

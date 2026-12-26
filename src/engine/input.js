@@ -146,11 +146,18 @@ export class Input {
     });
   }
 
+  /**
+   * Takes the mouse: as the hand moves it, or where that is not to be had as
+   * the system does. A browser gives it for a click and not without one, nor
+   * straight after Esc has let go of it. Then there is nothing to do but wait
+   * for the next click on the picture, which asks again.
+   */
   requestLock() {
-    if (this.canvas.requestPointerLock) {
-      const r = this.canvas.requestPointerLock({ unadjustedMovement: true });
-      if (r && r.catch) r.catch(() => this.canvas.requestPointerLock());
-    }
+    const ask = (how) => {
+      const r = this.canvas.requestPointerLock(how);
+      return r && r.catch ? r : Promise.resolve();
+    };
+    if (this.canvas.requestPointerLock) ask({ unadjustedMovement: true }).catch(() => ask()).catch(() => {});
   }
 
   exitLock() { if (document.exitPointerLock) document.exitPointerLock(); }
