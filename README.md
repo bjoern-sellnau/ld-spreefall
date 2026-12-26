@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 11.79 MB over the wire for the city built here, 0.72 MB of it the code; the middle of the real one was 13.56 MB before its landmarks were built stone by stone |
+| Payload | the code, the index and the district you are standing in: 3.84 MB over the wire for the city built here, 0.72 MB of it the code; the middle of the real one was 13.56 MB before it travelled packed |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -1386,7 +1386,7 @@ diagonal pairs, each about its own root.
 
 ## The city is eighty one districts
 
-Mitte at full detail is 11.06 MB over the wire and 6.5 square kilometres;
+Mitte at full detail is 3.10 MB over the wire and 6.5 square kilometres;
 Berlin out to the city boundary is 1,718 square kilometres of lattice, and at
 Mitte's detail that would be hundreds of megabytes. So the city is cut into
 districts, built one at a time, thinned with distance from the middle, and
@@ -1454,9 +1454,24 @@ between are at different tiers.
 over the wire, measured on 13 October 2026 with every one of the eighty one
 districts built from the live extract: 102,691 buildings over 1,717 square
 kilometres, which is 0.062 MB of download per square kilometre. That was before
-woods and landmarks; it has not been weighed as a whole since. None of it is what a
-player downloads. What comes down before you can walk is the code, the index and
-the district you are standing in: 11.79 MB for the city built here.
+woods and landmarks, and before a district travelled packed; it has not been
+weighed as a whole since. None of it is what a player downloads. What comes down
+before you can walk is the code, the index and the district you are standing in:
+3.84 MB for the city built here.
+
+**It travels packed.** A corner of the city is twenty bytes of quite different
+things, and one behind the other they are noise to a packer. So each kind of
+number travels by itself, and only what has changed since the corner before
+(`src/shared/pack.js`), and what comes of that is zipped. Nothing is lost by it:
+the builder unpacks every district again and stops if one byte is another. Mitte
+is 3.10 MB that way, where it would be 10.41 as it lies in memory with a zip over it.
+A worker takes it apart while the loading screen is up, in about 0.15 seconds.
+
+**It is simpler from afar.** Past 190 metres a tile is drawn with fewer
+triangles between the corners it has, past 490 and 1,150 with fewer still, so
+that nothing is off by more than about a pixel. The lists for that are worked out
+by a worker when a district lands (`src/engine/afar.js`), and nobody downloads
+them.
 
 There was a hard ceiling on that number, 25 MB a district, carried over from
 the brief. It is gone. It never bound anything, because the biggest district
@@ -1484,12 +1499,12 @@ site at the link above is built from it. They are not the same city.
 | Street | 41.8 km | 340.8 km |
 | Trees | 7,003 | 7,514 |
 | Stelae | 2,711 | 2,711 |
-| Triangles | 718,046 | 741,881 |
-| Over the wire | 11.06 MB | 13.56 MB |
-| In memory | 28.62 MB | 39.06 MB |
+| Triangles | 680,566 | 741,881 |
+| Over the wire | 3.10 MB | 13.56 MB |
+| In memory | 26.88 MB | 39.06 MB |
 
 Mitte alone, both of them, measured on 25 December 2026, the deployed one before its
-landmarks were built stone by stone.
+landmarks were built stone by stone and before it travelled packed.
 
 Everything this project knows about Berlin that OpenStreetMap does not is in
 `tools/berlin-facts.mjs`: how high and of what kind the landmarks are, the
@@ -1712,9 +1727,12 @@ tools/
   test-ui.mjs        headless test of the game layer
   test-combat.mjs    headless test of the shooter, in a real browser
 src/
-  shared/            constants the pipeline and the runtime both import
+  shared/            constants the pipeline and the runtime both import, and how
+                     a district is packed
   engine/            maths, GL plumbing, tile streaming, controller, input, loop,
-                     and the world raycast the shooting is built on
+                     the world raycast the shooting is built on, what takes a
+                     district apart (unwrap.js, inflate.js) and what makes it
+                     simpler from afar (afar.js), both on a worker
   render/            the first renderer, sun position, drones, sparks, smoke, the
                      lamps, the tiers, what the graphics page sets, the
                      weapons with the hands that hold and work them, and
@@ -1732,7 +1750,9 @@ The world is cut into 100 m by 100 m tiles. Each tile carries an interleaved
 vertex buffer at 20 bytes a vertex, an index buffer, a collision blob and a tree
 instance list, all inside one `world-<district>.bin`, with
 `world-<district>.json` listing the offsets and `world.json` indexing the
-districts.
+districts. The file itself is packed and zipped (`src/shared/pack.js`); what
+follows is what it is once it has been taken apart, and how a bundle from before
+that lies on the server.
 
 ```
 offset  type        meaning
@@ -1766,23 +1786,25 @@ capture, which the verification run writes.
 ```
 parsed 1.85 MB: nodes 14587  ways 1743  relations 9
 features: buildings 1635  roads 74  areas 1  water 2  green 7  rails 2  trees 5935
-geometry: 1298595 vertices, 718046 triangles, 1624 buildings, 2711 stelae,
+geometry: 1223635 vertices, 680566 triangles, 1624 buildings, 2711 stelae,
           7003 trees, 776 lamps, 937 cars, 65 seats and bins, 41.8 km of road
 tiles           646 of 34 by 19 (646 non empty)
-world-core.bin  28.62 MB
+world-core.bin  3.08 MB
 world-core.json 0.18 MB
-over the wire   11.06 MB gzipped
-max tile        861.2 kB, 26522 triangles
-mean tile       41.7 kB
-built in        22.4 s
+over the wire   3.10 MB gzipped
+in memory       26.88 MB
+max tile        843.6 kB, 26131 triangles
+mean tile       39.1 kB
+built in        23.0 s
 ```
 
 That is Mitte, which is the district you land in. It has five times the
 triangles of the first version of this table, two thirds of them in nineteen
-landmarks, which is also what nearly all of the 22 seconds go into. The download
-went from 2.28 MB to 4.89, and to 11.06 with the landmarks. There is no ceiling on
-that number any more, only the question of whether the wait and the frame rate are
-still something you would sit through.
+landmarks, which is also what nearly all of the 23 seconds go into. The download
+went from 2.28 MB to 4.89, to 11.06 with the landmarks, and back to 3.10 when a
+district began to travel packed. There is no ceiling on that number any more, only
+the question of whether the wait and the frame rate are still something you would
+sit through.
 
 ### Frame rate
 

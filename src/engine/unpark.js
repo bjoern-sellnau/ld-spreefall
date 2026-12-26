@@ -1,12 +1,13 @@
 // Takes the parked cars out of the tiles they were baked into.
 //
-// The builder puts a car on the street as four boxes, in the middle of the
-// tile's own triangles, with four walls round it to bump into and a line in the
-// manifest that says where it stands. That is a car nobody can dent, and every
-// one of them is a box. So when a district lands, and before anybody has looked
-// at it, the boxes are struck out of the triangles, the walls are moved to where
-// the bodywork of the car will be that is drawn there instead
-// (src/render/carpark.js), and what is left of it is a line in a list.
+// The builder used to put a car on the street as four boxes, in the middle of
+// the tile's own triangles, with four walls round it to bump into and a line in
+// the manifest that says where it stands. That is a car nobody can dent, and
+// every one of them is a box. So when a district lands, and before anybody has
+// looked at it, the walls are moved to where the bodywork of the car will be that
+// is drawn there instead (src/render/carpark.js), and what is left of it is a
+// line in a list. Districts that were built before the builder left the boxes
+// out still have them, and there they are struck out of the triangles.
 //
 // All of it happens in the bytes as they came, so whoever reads the tile after
 // this, the card, the walls, or what works out how a house comes down, never

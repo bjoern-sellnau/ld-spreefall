@@ -222,7 +222,7 @@ async function run() {
     return {
       bytes: Math.round(s.world.residentBytes / 1e5) / 10,
       tiles: s.world.tiles.filter(Boolean).length,
-      all: s.world.catalogue.reduce((a, d) => a + d.bytes, 0),
+      all: s.world.catalogue.reduce((a, d) => a + (d.held || d.bytes), 0),
     };
   });
   check('memory holds one district, not the city',

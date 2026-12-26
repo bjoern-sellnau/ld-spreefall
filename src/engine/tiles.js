@@ -3,6 +3,7 @@
 
 import { VERTEX_STRIDE } from '../shared/constants.js';
 import { tileMesh } from './world.js';
+import { AFAR, TOO_FEW } from './afar.js';
 
 export const ATTRIB = {
   POSITION: 0,
@@ -12,6 +13,15 @@ export const ATTRIB = {
   HEIGHT: 4,
   INSTANCE: 5,
 };
+
+/** How much sooner a tile is drawn with fewer triangles in the smaller pictures, and later in the biggest. */
+const SOONER = { low: 0.7, medium: 0.85, high: 1, ultra: 1.3 };
+/** What the distances in AFAR are for: the picture as wide as it is without a scope. */
+const PLAIN = Math.tan(34 * Math.PI / 180);
+/** So many tiles are with whoever makes the lists at a time, and so many bytes of lists go to the card in one picture. */
+const WAITING = 3, AT_ONCE = 400000;
+/** The sun is half a degree wide: so much softer a shadow gets with every metre it has come. */
+const SOFTER = 0.0093;
 
 /** Which attribute is which in the twenty bytes of a corner. */
 export function cityLayout(gl) {
@@ -42,8 +52,23 @@ export class TileManager {
     // Goes up by one whenever a tree comes or goes, so that whoever keeps a
     // list of them knows when to make it again (src/render/next/woods.js).
     this.treeTurn = 0;
-    this.stats = { resident: 0, visible: 0, uploads: 0, triangles: 0, bytes: 0, skyline: 0 };
+    this.stats = { resident: 0, visible: 0, uploads: 0, triangles: 0, whole: 0, bytes: 0, skyline: 0 };
     this._queue = [];
+    // Whoever makes the lists for afar (afar.js). Without them everything is
+    // drawn as it is, which costs more and is never wrong.
+    this.eye = [0, 0, 0];
+    this.nearer = 1;
+    this._turn = 0;
+    this._asked = 0;
+    this._made = [];
+    this.hand = null;
+    if (typeof Worker === 'function' && typeof document !== 'undefined') {
+      try {
+        this.hand = new Worker(new URL('./afarworker.js', import.meta.url), { type: 'module' });
+        this.hand.onmessage = (e) => this._made.push(e.data);
+        this.hand.onerror = () => { this.hand = null; };
+      } catch { this.hand = null; }
+    }
 
     // Tiles carrying something tall enough to be part of the skyline stay
     // resident wherever the player is. Without this the Fernsehturm, which is
@@ -152,6 +177,9 @@ export class TileManager {
       tris: m.tris,
       vao: null, vbo: null, ibo: null,
       treeVao: null, treeVbo: null, treeCount: 0, trees: null,
+      // The lists for afar, where each begins and how long it is, once there
+      // are any; which one it is drawn with; and whether they are being made.
+      far: null, level: 0, cast: 0, asked: false, turn: ++this._turn,
       bytes: 0,
       lastUsed: 0,
     };
@@ -248,6 +276,8 @@ export class TileManager {
     tile.count = m.iCount;
     tile.indexType = m.i32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
     tile.tris = m.tris;
+    // What was made for the way it was is of no use any more.
+    tile.far = null; tile.turn = ++this._turn;
     tile.minX = tile.ox + m.min[0]; tile.minY = m.min[1]; tile.minZ = tile.oz + m.min[2];
     tile.maxX = tile.ox + m.max[0]; tile.maxY = m.max[1]; tile.maxZ = tile.oz + m.max[2];
   }
@@ -333,31 +363,145 @@ export class TileManager {
     this.stats.resident = this.resident.size;
   }
 
-  /** Frustum cull into this.visible, sorted near to far. */
-  cull(frustum, px, pz) {
+  /**
+   * Which list a tile is drawn with, by how far it is from the eye to the
+   * nearest there is of it. The way back comes a little later than the way
+   * there, so that nobody standing on the line sees it go to and fro.
+   */
+  _grade(tile) {
+    const [x, y, z] = this.eye;
+    const d = Math.hypot(Math.max(tile.minX - x, x - tile.maxX, 0), Math.max(tile.minY - y, y - tile.maxY, 0), Math.max(tile.minZ - z, z - tile.maxZ, 0)) * this.nearer;
+    let level = 0;
+    if (tile.tris >= TOO_FEW) while (level < AFAR.length && d > AFAR[level][0] * (tile.level > level ? 0.94 : 1)) level++;
+    tile.level = level;
+    if (level) this._want(tile);
+  }
+
+  _want(tile) {
+    if (!tile.far && !tile.asked && this.hand && this._asked < WAITING) this._ask(tile);
+  }
+
+  _ask(tile) {
+    const m = tileMesh(this.world.tiles[tile.index]), wide = m.i32 ? 4 : 2;
+    const corners = m.buffer.slice(m.vOff, m.vOff + m.vCount * VERTEX_STRIDE), order = m.buffer.slice(m.iOff, m.iOff + m.iCount * wide);
+    tile.asked = true;
+    this._asked++;
+    this.hand.postMessage({ index: tile.index, turn: tile.turn, corners, order, i32: !!m.i32 }, [corners, order]);
+  }
+
+  /** Lists that have been made go to the card, behind the one that has everything. */
+  _take() {
+    const gl = this.gl;
+    let sent = 0;
+    while (this._made.length && sent < AT_ONCE) {
+      const { index, turn, all, sizes } = this._made.shift(), tile = this.resident.get(index);
+      this._asked--;
+      if (!tile || !tile.asked) continue;
+      tile.asked = false;
+      // Something has happened to it in the meantime: it asks again.
+      if (tile.turn !== turn || !tile.ibo) continue;
+      const m = tileMesh(this.world.tiles[index]), wide = m.i32 ? 4 : 2, whole = m.iCount * wide;
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tile.ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, whole + all.byteLength, gl.STATIC_DRAW);
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, new Uint8Array(m.buffer, m.iOff, whole));
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, whole, all);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+      let at = whole;
+      tile.far = sizes.map((n) => { const one = [at, n]; at += n * wide; return one; });
+      tile.bytes += all.byteLength;
+      tile.meshBytes += all.byteLength;
+      sent += whole + all.byteLength;
+    }
+  }
+
+  /** Draws a tile, with whichever list is the right one for how far away it is. @returns {number} how many triangles */
+  draw(tile, level = tile.level) {
+    const gl = this.gl, [first, count] = tile.far && level ? tile.far[level - 1] : [0, tile.count];
+    gl.bindVertexArray(tile.vao);
+    if (count) gl.drawElements(gl.TRIANGLES, count, tile.indexType, first);
+    return count / 3;
+  }
+
+  /**
+   * Frustum cull into this.visible, sorted near to far.
+   * @param {number[]} eye where one looks from
+   * @param {number} [fov] how much of the city is in the picture: through a scope everything is nearer
+   */
+  cull(frustum, eye, fov = 0) {
+    const [px, , pz] = eye;
+    this.eye = eye;
+    this.nearer = (fov ? Math.tan(fov / 2) / PLAIN : 1) / (SOONER[this.quality] || 1);
+    if (this._made.length) this._take();
     this.visible.length = 0;
-    let tris = 0, bytes = 0;
+    let tris = 0, whole = 0, bytes = 0;
     for (const tile of this.resident.values()) {
       if (!tile.vao && !tile.treeVao) continue;
       if (!frustum.containsAabb(tile.minX, tile.minY - 2, tile.minZ, tile.maxX, tile.maxY + 2, tile.maxZ)) continue;
       tile.dist = Math.hypot((tile.minX + tile.maxX) * 0.5 - px, (tile.minZ + tile.maxZ) * 0.5 - pz);
       this.visible.push(tile);
-      tris += tile.tris;
+      if (tile.vao) this._grade(tile);
+      tris += tile.far && tile.level ? tile.far[tile.level - 1][1] / 3 : tile.tris;
+      whole += tile.tris;
       bytes += tile.bytes;
     }
     this.visible.sort((a, b) => a.dist - b.dist);
     this.stats.visible = this.visible.length;
     this.stats.triangles = tris;
+    this.stats.whole = whole;
     this.stats.bytes = bytes;
     return this.visible;
   }
 
-  /** Every resident tile that overlaps the box, for the shadow pass. */
+  /**
+   * Every tile that throws a shadow on a square patch of the ground, and with
+   * which of its lists it is to be drawn there (`tile.cast`).
+   *
+   * The middle of the patch goes towards the sun, and a tile is one of them if
+   * it is in the way before that is above its roofs. So a row of houses is there
+   * if it stands next to the patch, and a tower from half a kilometre off. What
+   * has come a long way has soft edges: nothing in a tile has to be finer than
+   * they are, nor than the map can show.
+   *
+   * @param {number} x the middle of the patch
+   * @param {number} z
+   * @param {number} half how far it goes to each side
+   * @param {ArrayLike<number>} sun which way the light comes from
+   * @param {number} texel how much ground a pixel of the map has, in metres
+   * @param {Array} out
+   */
+  casters(x, z, half, sun, texel, out) {
+    const lean = 1 / Math.max(0.12, sun[1]), ex = sun[0] * lean, ez = sun[2] * lean;
+    out.length = 0;
+    for (const tile of this.resident.values()) {
+      if (!tile.vao) continue;
+      let from = 0, to = tile.maxY - tile.minY + 6;
+      for (let k = 0; k < 2; k++) {
+        const at = k ? z : x, by = k ? ez : ex, lo = (k ? tile.minZ : tile.minX) - half, hi = (k ? tile.maxZ : tile.maxX) + half;
+        if (Math.abs(by) < 1e-6) { if (at < lo || at > hi) to = -1; continue; }
+        const p = (lo - at) / by, q = (hi - at) / by;
+        from = Math.max(from, Math.min(p, q));
+        to = Math.min(to, Math.max(p, q));
+      }
+      if (from > to) continue;
+      this._grade(tile);
+      const fine = Math.max(texel, from * lean * SOFTER);
+      let cast = 0;
+      if (tile.tris >= TOO_FEW) while (cast < AFAR.length && AFAR[cast][1] <= fine) cast++;
+      tile.cast = Math.max(cast, tile.level);
+      if (tile.cast) this._want(tile);
+      out.push(tile);
+    }
+    return out;
+  }
+
+  /** Every resident tile that overlaps the box. */
   collectBox(minX, minZ, maxX, maxZ, out) {
     out.length = 0;
     for (const tile of this.resident.values()) {
       if (!tile.vao) continue;
       if (tile.maxX < minX || tile.minX > maxX || tile.maxZ < minZ || tile.minZ > maxZ) continue;
+      this._grade(tile);
       out.push(tile);
     }
     return out;

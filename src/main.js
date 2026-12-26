@@ -75,7 +75,7 @@ import {
   junctionsOf, mastsOf, lightAt,
 } from './game/traffic.js';
 import { CITY, pipesOf, pipeStep, pipeState, pipeReady, blastOn, Blackout, furnitureOf, boxState, boxReady,
-  boxStep, zapOn, atmCash, atmState, atmReady, atmStep, bollardsOf, postsOf, bollardStep, intoBollards, postsUnder } from './game/city.js';
+  boxStep, zapOn, atmCash, atmState, atmReady, atmStep, bollardsOf, postsOf, bollardStep, intoBollards, postsUnder, carryOver, carryJunctions } from './game/city.js';
 import { CRIME, newCrime, crimeStep, crimeRecord, repFor, stopped as crimeStopped } from './game/crime.js';
 import { CEPH, makeGrunt } from './game/demons.js';
 import { DEMON, GAZER, DEMON_LEVEL, makeDemon, makeGazer } from './game/demons.js';
@@ -5215,14 +5215,13 @@ async function main() {
   function cityShelters() {
     const idx = trafficRoads();
     if (shelterIdx !== idx) {
-      const was = shelterList;
-      shelterList = sheltersOf(idx, trafficJunctions(), (cx, cz, x, z, bx, bz) => {
+      const was = shelterList, now = sheltersOf(idx, trafficJunctions(), (cx, cz, x, z, bx, bz) => {
         if (world.isLoaded && !world.isLoaded(x, z)) return false;
         const gc = world.groundHeight(cx, cz), g = world.groundHeight(x, z);
         return world.lineOfSight(cx, gc + 1, cz, x, g + 1, z) && Math.abs(g - gc) < 1.2
           && world.lineOfSight(x, g + 1.2, z, bx, world.groundHeight(bx, bz) + 1.2, bz);
       });
-      carryOver(was, shelterList, ['health', 'broken']);
+      shelterList = carryOver(was, now, ['health', 'broken']);
       shelterIdx = idx;
     }
     return shelterList;
@@ -7844,7 +7843,7 @@ async function main() {
   function trafficJunctions() {
     const idx = trafficRoads();
     if (junctionIdx !== idx) {
-      junctionList = junctionsOf(idx);
+      junctionList = carryJunctions(junctionList, junctionsOf(idx));
       for (const j of junctionList) j.masts = mastsOf(j);
       junctionIdx = idx;
     }
@@ -7888,7 +7887,7 @@ async function main() {
   function cityFurniture() {
     const idx = trafficRoads();
     if (furnitureIdx !== idx) {
-      const was = furniture.boxes.concat(furniture.atms);
+      const was = furniture;
       furniture = furnitureOf(idx, trafficJunctions(), (cx, cz, x, z) => {
         if (world.isLoaded && !world.isLoaded(x, z)) return false;
         const gc = world.groundHeight(cx, cz), g = world.groundHeight(x, z);
@@ -7900,27 +7899,16 @@ async function main() {
       });
       // The roads are worked out again as the city streams round you, and a
       // box set as a trap, or one about to go, must still be one after.
-      carryOver(was, furniture.boxes.concat(furniture.atms), ['fuse', 'spent', 'trap', 'empty', 'spray']);
+      furniture.boxes = carryOver(was.boxes, furniture.boxes, ['fuse', 'spent', 'trap']);
+      furniture.atms = carryOver(was.atms, furniture.atms, ['empty', 'spray']);
       furnitureIdx = idx;
     }
     return furniture;
   }
-  /** What the old ones were doing, onto the new ones standing in the same place. */
-  function carryOver(old, now, keys) {
-    if (!old.length) return;
-    const at = new Map();
-    for (const o of old) at.set(`${Math.round(o.x * 2)},${Math.round(o.z * 2)}`, o);
-    for (const n of now) {
-      const o = at.get(`${Math.round(n.x * 2)},${Math.round(n.z * 2)}`);
-      if (o) for (const k of keys) if (o[k] !== undefined) n[k] = o[k];
-    }
-  }
   function cityBollards() {
     const js = trafficJunctions();
     if (bollardJunctions !== js) {
-      const was = bollardRows;
-      bollardRows = bollardsOf(js);
-      carryOver(was, bollardRows, ['up', 'left']);
+      bollardRows = carryOver(bollardRows, bollardsOf(js), ['up', 'left']);
       bollardJunctions = js;
     }
     return bollardRows;
@@ -7954,7 +7942,7 @@ async function main() {
   function cityPipes() {
     const idx = trafficRoads();
     if (pipeIdx !== idx) {
-      pipeList = pipesOf(idx, trafficJunctions());
+      pipeList = carryOver(pipeList, pipesOf(idx, trafficJunctions()), ['vent', 'fuse', 'spent']);
       pipeIdx = idx;
     }
     return pipeList;

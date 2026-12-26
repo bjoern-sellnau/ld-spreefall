@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { World } from '../../src/engine/world.js';
+import { unwrap } from '../../src/engine/unwrap.js';
 import { FOOTPRINTS } from '../footprints.mjs';
 import { Mason, facing } from '../masonry.mjs';
 import { Mesh } from '../mesh.mjs';
@@ -19,7 +20,7 @@ export const opts = built ? {} : { skip: 'run npm run world first' };
 let flat = null;
 if (built) {
   const file = fs.readFileSync(BIN);
-  flat = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
+  flat = await unwrap(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), JSON.parse(fs.readFileSync(JSN, 'utf8')));
 }
 
 /** A city of its own for every test, because some of them dig in it. */

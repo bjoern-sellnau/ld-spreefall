@@ -824,7 +824,7 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
 
     const ranges = [[0, this.shadowSplits[0]], [this.shadowSplits[0] * 0.75, this.shadowSplits[1]], [0, NEAR_REACH]];
-    let draws = 0;
+    let draws = 0, tris = 0;
     for (let i = 0; i < maps.length; i++) {
       const size = maps[i].width;
       const radius = this._fitCascade(camera, ranges[i][0], ranges[i][1], size, this.lightVp[i]);
@@ -839,18 +839,14 @@ export class Renderer {
 
       const cx = camera.position[0] + camera.forward[0] * (ranges[i][0] + ranges[i][1]) * 0.5;
       const cz = camera.position[2] + camera.forward[2] * (ranges[i][0] + ranges[i][1]) * 0.5;
-      const pad = radius + 240;
-      let x0 = cx - pad, x1 = cx + pad, z0 = cz - pad, z1 = cz + pad;
-      if (this.q.next) {
-        // Only what stands between the patch and the sun can throw a shadow
-        // on it: the patch itself, drawn out towards the light as far as a
-        // hundred metre roof reaches at this height of the sun.
-        const lean = Math.min(620, 100 / Math.max(0.12, this.keyDir[1]));
-        const ex = this.keyDir[0] * lean, ez = this.keyDir[2] * lean;
-        x0 = cx - radius + Math.min(0, ex); x1 = cx + radius + Math.max(0, ex);
-        z0 = cz - radius + Math.min(0, ez); z1 = cz + radius + Math.max(0, ez);
-      }
-      const list = this.tiles.collectBox(x0, z0, x1, z1, this._boxTiles);
+      // Only what stands between the patch and the sun can throw a shadow on it.
+      const list = this.tiles.casters(cx, cz, radius, this.keyDir, radius * 2 / size, this._boxTiles);
+      // The trees and what has come down: the patch itself, drawn out towards
+      // the light as far as a hundred metre roof reaches at this height of the sun.
+      const lean = Math.min(620, 100 / Math.max(0.12, this.keyDir[1]));
+      const ex = this.keyDir[0] * lean, ez = this.keyDir[2] * lean;
+      const x0 = cx - radius + Math.min(0, ex), x1 = cx + radius + Math.max(0, ex);
+      const z0 = cz - radius + Math.min(0, ez), z1 = cz + radius + Math.max(0, ez);
 
       this.progShadow.use().mat4('uLightViewProj', this.lightVp[i]);
       this.wreck.bind();
@@ -858,8 +854,7 @@ export class Renderer {
       for (const tile of list) {
         if (!tile.vao) continue;
         this.progShadow.vec3('uTileOrigin', tile.ox, 0, tile.oz);
-        gl.bindVertexArray(tile.vao);
-        gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
+        tris += this.tiles.draw(tile, tile.cast);
         draws++;
       }
 
@@ -898,6 +893,7 @@ export class Renderer {
     gl.colorMask(true, true, true, true);
     gl.enable(gl.CULL_FACE);
     this.stats.shadowDraws = draws;
+    this.stats.shadowTriangles = tris;
 
     const c = this.cam;
     c.set(this.shadowMat[0], OFF.shadowMat0);
@@ -1019,10 +1015,8 @@ export class Renderer {
     for (const tile of visible) {
       if (!tile.vao) continue;
       prog.vec3('uTileOrigin', tile.ox, 0, tile.oz);
-      gl.bindVertexArray(tile.vao);
-      gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
+      tris += this.tiles.draw(tile);
       draws++;
-      tris += tile.tris;
     }
 
     // The inside of the city, where a blast has taken a bite out of it.
@@ -1042,10 +1036,8 @@ export class Renderer {
       for (const tile of visible) {
         if (!tile.vao || !this.scarredTiles.has(tile.index)) continue;
         prog.vec3('uTileOrigin', tile.ox, 0, tile.oz);
-        gl.bindVertexArray(tile.vao);
-        gl.drawElements(gl.TRIANGLES, tile.count, tile.indexType, 0);
+        tris += this.tiles.draw(tile);
         draws++;
-        tris += tile.tris;
       }
       prog.float('uInside', 0);
       gl.cullFace(gl.BACK);
@@ -1241,7 +1233,7 @@ export class Renderer {
     this.camBlock.upload();
     this.renderShadows(camera);
     this.camBlock.upload();
-    const visible = this.tiles.cull(camera.frustum, camera.position[0], camera.position[2]);
+    const visible = this.tiles.cull(camera.frustum, camera.position, camera.fov);
     this.renderScene(camera, visible);
     this.post(targetWidth, targetHeight);
   }

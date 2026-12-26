@@ -27,10 +27,11 @@ import { Terrain } from './terrain.mjs';
 import { fbm2, hashInt } from './noise.mjs';
 import {
   extrudeBuilding, ribbon, groundPolygon, box, ringArea, ringCentroid,
-  orientedBox, ringLength, pointInRing, lampPost, parkedCar, streetBin, bench,
+  orientedBox, ringLength, pointInRing, lampPost, streetBin, bench,
 } from './geometry.mjs';
 import { LANDMARK_BUILDERS } from './landmarks.mjs';
 import { ROAD_WIDTH } from './synth-osm.mjs';
+import { pack, unpack, PACKED } from '../src/shared/pack.js';
 import { isWood, isOpen, woodedShare, plantWoods, areaIndex, area as woodArea, WOODS } from './woods.mjs';
 import {
   TILE_SIZE, VERTEX_STRIDE, POS_SCALE, UV_SCALE, HEIGHT_SCALE,
@@ -926,8 +927,9 @@ function buildDistrict(district, overflight = false) {
             if (clear(px, pz) && room(px, pz, 2.5)) {
               keep(px, pz, 2.5);
               const g = yAt(px, pz);
-              parkedCar(mesh, px, g, pz, yaw,
-                { seed: hashInt(Math.round(px), Math.round(pz)) & 255 });
+              // Four walls to bump into and a line in the list: the car itself
+              // is put there by the game (src/engine/unpark.js), which used to
+              // begin by striking out the boxes this drew.
               pushBoxCollision(collision, px, pz, yaw, 1.78, 4.3, g, g + 1.5);
               carList.push([round2(px), round2(pz), Math.round(yaw * 100) / 100]);
               props++; cars++;
@@ -1451,10 +1453,18 @@ function buildDistrict(district, overflight = false) {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const binName = `world-${district.id}${suffix}.bin`;
   const jsonName = `world-${district.id}${suffix}.json`;
-  fs.writeFileSync(path.join(OUT_DIR, binName), bundle.buffer);
+  // Packed, and unpacked again to see that nothing has been lost.
+  manifest.packed = PACKED;
+  manifest.bytes = bundle.buffer.length;
+  const flat = new Uint8Array(bundle.buffer.length);
+  flat.set(bundle.buffer);
+  const packed = pack(flat, manifest);
+  if (Buffer.compare(Buffer.from(unpack(packed, manifest).buffer), bundle.buffer)) throw new Error(`${binName} does not come out of its packing as it went in`);
+  const zipped = zlib.gzipSync(packed, { level: 9 });
+  fs.writeFileSync(path.join(OUT_DIR, binName), zipped);
   fs.writeFileSync(path.join(OUT_DIR, jsonName), JSON.stringify(manifest));
 
-  const binBytes = bundle.buffer.length;
+  const binBytes = zipped.length;
   const jsonBytes = fs.statSync(path.join(OUT_DIR, jsonName)).size;
   const gz = gzipSize(path.join(OUT_DIR, binName)) + gzipSize(path.join(OUT_DIR, jsonName));
 
@@ -1475,6 +1485,7 @@ function buildDistrict(district, overflight = false) {
     console.log(`bytes           vertices ${kb(sp.vertices)}, indices ${kb(sp.indices)}, `
       + `height fields ${kb(sp.grids)}, walls ${kb(sp.segments)}, trees ${kb(sp.trees)}, `
       + `footsteps ${kb(sp.surface)}`);
+    console.log(`in memory       ${(flat.length / 1e6).toFixed(2)} MB`);
     console.log(`max tile        ${bundle.maxTileKB.toFixed(1)} kB, ${bundle.maxTileTris} triangles`);
     console.log(`mean tile       ${bundle.meanTileKB.toFixed(1)} kB`);
     console.log(`built in        ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -1487,7 +1498,7 @@ function buildDistrict(district, overflight = false) {
     // is the same place and is not worked out twice.
     updateVariant(district, {
       bin: binName, json: jsonName,
-      bytes: binBytes + jsonBytes, gzip: gz,
+      bytes: binBytes + jsonBytes, gzip: gz, held: flat.length,
       tier: tierIndex, triangles: mesh.triangleCount,
     });
     reportBuild();
@@ -1497,7 +1508,9 @@ function buildDistrict(district, overflight = false) {
   updateIndex(district, {
     name, tier: district.tier,
     bin: binName, json: jsonName,
-    bytes: binBytes + jsonBytes, gzip: gz,
+    // What lies on the server, what comes down, and what it is in memory once
+    // it has been unpacked, which is what the game has to keep an eye on.
+    bytes: binBytes + jsonBytes, gzip: gz, held: flat.length,
     tiles: bundle.tiles.length, nonEmpty: bundle.nonEmpty,
     triangles: mesh.triangleCount,
     buildings: buildingCount,

@@ -37,7 +37,7 @@ import { signTexture } from './signs.js';
 import { Woods } from './woods.js';
 import { Lawn } from './lawn.js';
 import { toGBuffer, toNext, HELD_LENS, MOTION_UNKNOWN } from '../../shaders/gbuffer.js';
-import { WORLD_VS, WORLD_FS } from '../../shaders/world.js';
+import { WORLD_VS, WORLD_FS, EARLY_VS, SHADOW_FS } from '../../shaders/world.js';
 import { BEDROCK_VS, BEDROCK_FS } from '../../shaders/bedrock.js';
 import {
   FULLSCREEN_VS, AO_FS, AO_BLUR_FS, BOUNCE_BLUR_FS, LIGHT_FS, LAMP_VS, LAMP_FS, SSR_FS,
@@ -108,6 +108,7 @@ export class NextPipeline {
     this.set = {
       world: createProgram(gl, WORLD_VS, toGBuffer(WORLD_FS), 'world.g'),
       bedrock: createProgram(gl, BEDROCK_VS, toGBuffer(BEDROCK_FS), 'bedrock.g'),
+      early: createProgram(gl, EARLY_VS, SHADOW_FS, 'early'),
       actors: r.actors.buildSet(toGBuffer, toNext),
     };
     r.setUpWorld(this.set.world);
@@ -346,7 +347,7 @@ export class NextPipeline {
     r.renderShadows(camera);
     r.camBlock.upload();
     this.lawn.chart(eye, q);
-    const visible = r.tiles.cull(camera.frustum, eye[0], eye[2]);
+    const visible = r.tiles.cull(camera.frustum, eye, camera.fov);
 
     const people = r.drawActors && r.actors.crowd.inSight, cars = r.actors.carpark.inSight, told = people || cars;
     if (told) {
@@ -371,7 +372,9 @@ export class NextPipeline {
     r.actors.useSet(this.set.actors);
     gl.activeTexture(gl.TEXTURE8);
     gl.bindTexture(gl.TEXTURE_2D, this.signs.texture);
+    const early = this._early(visible);
     r.drawOpaque(camera, visible, this.set);
+    r.stats.drawCalls += early;
     r.actors.told = null;
     r.drawHand(HAND_DEPTH, [sx, sy]);
     // How what you hold has moved, which is not how the city has.
@@ -605,6 +608,33 @@ export class NextPipeline {
     for (let k = 0; k < this._units; k++) gl.bindSampler(k, null);
     gl.depthMask(true);
     gl.bindVertexArray(null);
+  }
+
+  /**
+   * How far away the tiles close by are, before anything of them is drawn
+   * (EARLY_VS). A little further off than they are, so that nobody has to rely on
+   * two programs coming to the same number. @returns {number} in how many calls
+   */
+  _early(visible) {
+    const r = this.r, gl = this.gl, prog = this.set.early.use();
+    let draws = 0;
+    r._uploadCollapses(prog);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.colorMask(false, false, false, false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1, 2);
+    for (const tile of visible) {
+      if (!tile.vao || tile.level) continue;
+      prog.vec3('uTileOrigin', tile.ox, 0, tile.oz);
+      r.tiles.draw(tile);
+      draws++;
+    }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true, true, true, true);
+    return draws;
   }
 
   /**

@@ -57,7 +57,9 @@ Stages, each one a separate module so it can be tested on its own:
 7. Tiling: the world is cut into 100 m by 100 m tiles. Every triangle is assigned
    to the tile containing its centroid. Per tile we write an interleaved vertex
    buffer, an index buffer, and a collision blob.
-8. `bundle.mjs` writes `public/world.bin` plus `public/world.json`.
+8. `bundle.mjs` writes `public/world.bin` plus `public/world.json`. Since phase
+   164 the first of them is packed and zipped, and what follows is what it is once
+   the game has taken it apart.
 
 ### 2.1 Vertex format, 20 bytes, interleaved
 
@@ -8054,6 +8056,127 @@ any tier, hour and weather, for comparing two states of a shader.
   details](screenshots/v2-55-details.png): the ball of the Fernsehturm, the gable
   of the opera, the doors of the Bode-Museum, the foot of the Siegessäule, the
   reliefs of the Rathaus and the Konzerthaus.
+
+## 164. v2: the city packed, and simpler from afar
+
+- The landmarks of phase 163 have more triangles in them than the whole middle of
+  the made up city had. Four things keep that from being paid for, over the wire
+  and on the card, and they are worth more than what they were made for.
+- **A district travels packed.** It used to be served as the bytes the card reads,
+  with whatever the server makes of them. A corner is twenty bytes of quite
+  different things, and one behind the other they are noise to a packer. Now each
+  kind of number travels by itself, and only what has changed since the corner
+  before; the corners of a triangle are counted down from the highest number there
+  has been, so a new one is a nought as well. What comes of that is zipped. It is
+  the idea [meshoptimizer](https://github.com/zeux/meshoptimizer) has codecs of
+  its own for, written out for the one layout there is (`src/shared/pack.js`).
+  Nothing is lost: the builder unpacks every district again and stops if a single
+  byte of it is another one.
+- **Unpacking** is done on the side (`src/engine/unwrap.js` and its worker), by the
+  browser's own [DecompressionStream](https://web.dev/blog/compressionstreams),
+  which Chrome has had since version 80, Firefox since 113 and Safari since 16.4,
+  [all of them since May
+  2023](https://developer.mozilla.org/en-US/docs/Web/API/Compression_Streams_API).
+  A telephone from before that has its own way out: `src/engine/inflate.js` is the
+  other end of [DEFLATE](https://www.rfc-editor.org/rfc/rfc1951.txt) in a hundred lines.
+  A city that was built before this phase is taken as it lies.
+- **From afar a tile is drawn with fewer triangles.** Corners in one cell of a
+  grid are taken for one of them, and a triangle that has nothing left between its
+  corners goes. That is [vertex
+  clustering](https://www.cs.princeton.edu/courses/archive/fall06/cos526/lectures/simplification.pdf)
+  (Rossignac and Borrel, 1993), the simplest way there is, and it fits: no corner
+  is added, so a tile keeps its own on the card and only gets three more lists of
+  triangles, and nothing moves by more than a cell. Cells are 30 cm wide from
+  190 m on, 80 cm from 490 and 2 m from 1,150, which is about a pixel and a third
+  of a picture with 1,080 lines, and sooner in the smaller pictures of `low` and
+  `medium`. Only corners of the same thing that look the same way are taken for
+  each other, and of a front with windows, a street with lines or a pane only
+  those that lie on the same chart, or the windows would slide along the house.
+  The lists are made by a worker (`src/engine/afar.js`), three tiles at a time,
+  and until they are there a tile is drawn as it is. Through a scope everything is
+  nearer, and drawn as if it were.
+- **Parked cars** are not baked into the ground any more. Phase 162 struck their
+  boxes out when a district landed; now the builder leaves them out.
+- **A shadow map gets what throws a shadow on it.** The sun has two of them, and
+  three at `high` and `ultra`, and each had been handed every tile for a long way
+  round its patch, and all of what is in it: in front of the Dom that was 560,000
+  triangles for one picture at `high`. Now the light is followed from the patch
+  towards the sun, and only a tile it goes through before it is above the roofs is
+  drawn. That is [culling what throws a shadow by what one could fall
+  on](https://www.cg.tuwien.ac.at/research/publications/2011/bittner-2011-scc) in
+  the simplest form there is. And since the sun is [32 minutes of arc
+  across](https://astronomy.swinburne.edu.au/cosmos/S/Sun), the edge of a shadow is
+  soft by a hundredth of the way it has come, so what stands far off towards the
+  sun is drawn with one of the lists for afar, never finer than a pixel of the map
+  or than that edge. It is 268,000 triangles now, and as many as before in the
+  picture.
+- **Depth first**, at `high` and `ultra`. A front there is dressed stone with rain
+  down it, and it was reckoned out in full even where another house was painted
+  over it afterwards: at the Dom a pixel of the city was painted 1.48 times, on
+  Unter den Linden 1.66. Now the tiles close by leave [their depth alone
+  first](https://therealmjp.github.io/posts/to-earlyz-or-not-to-earlyz), and it is
+  1.05 and 1.01.
+- What came up while building it:
+  - **The phone lost its connection whenever a district landed.** Traffic lights,
+    pipes, power boxes, cash machines, bollards and shelters are worked out from
+    the map again then, as new things. Some of them were told what the old ones
+    had been doing and lights and pipes were not, so a light somebody had hacked
+    changed back and a pipe with its fuse lit never blew; and the phone had the
+    old one in its hand in any case. What stands in the same half metre is the
+    same thing now (`carryOver` in `src/game/city.js`). Of five cash machines two
+    paid out in a probe before, and five after.
+  - How many districts are kept is reckoned from what the heaviest of them takes,
+    and that had been read off the size of its file, which says little now. A
+    district says itself how big it is unpacked.
+- **What it costs**, against both phases before, on a machine whose processor has
+  to draw everything (medians), at 3 in the afternoon:
+
+  | tier | picture | where | 162 | 163 | 164 |
+  | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | Pariser Platz | 86 ms | 118 ms | 107 ms |
+  | | | in front of the Reichstag | 89 | 160 | 144 |
+  | | | a street with shops | 111 | 124 | 112 |
+  | | | from 160 m up | 82 | 105 | 89 |
+  | `medium` | 1280 x 720 | Pariser Platz | 152 | 189 | 179 |
+  | | | in front of the Reichstag | 166 | 254 | 235 |
+  | | | a street with shops | 186 | 198 | 184 |
+  | `high` | 960 x 540 | Pariser Platz | 770 | 857 | 851 |
+  | | | in front of the Reichstag | 778 | 1,122 | 937 |
+  | | | a street with shops | 844 | 846 | 717 |
+
+  A street costs what it did or less, and a square in front of a landmark between
+  a tenth and six tenths more. How much of that a graphics card notices could not
+  be measured here: what draws in its place goes through every branch of a shader
+  for every pixel, which a card need not. What there is to draw can be counted:
+
+  | what `high` draws | 162 | 163 | 164 |
+  | --- | --- | --- | --- |
+  | triangles of the city in front of the Reichstag | 95,000 | 349,000 | 162,000 |
+  | the same in a street with shops | 53,000 | 246,000 | 107,000 |
+  | the middle of the made up city over the wire | 4.89 MB | 11.06 MB | 3.10 MB |
+  | the same of the version seen from the air | 1.60 MB | 2.08 MB | 0.75 MB |
+  | all there is to fetch before one can walk, code and index too | 5.66 MB | 11.79 MB | 3.84 MB |
+
+  Unzipping and unpacking the middle takes 0.15 s here, on the side. The picture
+  with and without the lists for afar, with the old and the new shadows and with
+  and without the depth first was held against itself with the time standing
+  still. No more pixels change than do between two pictures of the same, but for
+  the view from 300 m up at `high`, where the lists for afar make it 75 in 100,000
+  instead of 48.
+- What it does not do. A tile goes from one list to the next between two pictures,
+  without a fade. Up to 190 m a landmark is drawn whole: cells of 16 cm for the
+  distance before that would have left 86 triangles in a hundred, so there are
+  none. Cities that are built already travel as they did until they are built
+  again.
+- Checked with 26 more unit tests, 663 in all. `pack.test.mjs` packs and unpacks
+  made up districts and the real one, takes bytes out on the way, and holds the
+  unzipping of our own against what zlib has zipped. `afar.test.mjs` asks of the
+  lists whether a triangle has turned over, whether each is between corners of its
+  own kind and whether what is bigger than a cell is still shut, and of the
+  shadows whether a tile is drawn if anything in it stands in the light of
+  anything there. `city.test.mjs` has a district come in while a fuse burns. Of 50
+  faults put into copies of the code 49 were noticed, and the one that is left
+  changes nothing.
 
 ## CI: the woods put the site over a gigabyte
 

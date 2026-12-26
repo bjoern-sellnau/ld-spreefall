@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { roadIndex, junctionsOf } from '../../src/game/traffic.js';
-import { CITY, pipesOf, pipeStep, pipeState, pipeReady, blastOn, Blackout } from '../../src/game/city.js';
+import { CITY, pipesOf, pipeStep, pipeState, pipeReady, blastOn, Blackout, carryOver, carryJunctions } from '../../src/game/city.js';
 
 const LINES = [
   { cls: 'secondary', w: 12, pts: [-400, 0, 400, 0] },
@@ -78,4 +78,43 @@ test('a blackout: out at once, for its time, not twice at once, and back with a 
   assert.ok(seen.has('dark') && seen.has('lit'), 'a flicker on the way back');
   for (let t = 0; t < 3; t += 0.05) b.update(0.05);
   assert.equal(b.out, 0, 'and the lights are on');
+});
+
+test('a district that comes in leaves every cover the one it was, with its fuse burning', () => {
+  const make = (lines) => { const idx = roadIndex(lines); return pipesOf(idx, junctionsOf(idx)); };
+  const was = make(LINES), lit = was[3], order = was.slice();
+  lit.fuse = 0.8;
+  // A street more, far enough off that nothing else moves, and one that has gone.
+  const now = make([LINES[0], LINES[1], LINES[2], LINES[3], { cls: 'tertiary', w: 8, pts: [900, -300, 900, 300] }]);
+  now[3].yaw += 1;
+  const turned = now[3].yaw, list = carryOver(was, now, ['vent', 'fuse', 'spent']);
+  assert.equal(list.length, now.length);
+  assert.equal(list[3], lit, 'it is the same thing, so the phone is still on it');
+  assert.equal(lit.fuse, 0.8, 'and goes on as it was');
+  assert.equal(lit.yaw, turned, 'though it lies the way it has been worked out now');
+  assert.equal(list.filter((p) => order.includes(p)).length, was.length, 'all of them are');
+  assert.ok(list.some((p) => p.x === 900 && !order.includes(p)), 'and the new ones are new');
+  assert.equal(carryOver(was, make([LINES[1]]), ['vent', 'fuse', 'spent']).some((p) => p.x !== 0), false, 'what has gone is not kept');
+  // Two in one place are two.
+  const [a, b] = [{ x: 5, z: 5, up: 0 }, { x: 5.1, z: 5, up: 0 }], old = { x: 5, z: 5, up: 0.7 };
+  const two = carryOver([old], [a, b], ['up']);
+  assert.ok(two[0] === old && two[1] === b && two[0].up === 0.7 && two[1].up === 0);
+});
+
+test('and every light the one it was, together with those it is worked with', () => {
+  // An avenue with its carriageways forty metres apart, and a street across both.
+  const make = () => junctionsOf(roadIndex([
+    { cls: 'primary', w: 12, pts: [-300, -20, 300, -20] }, { cls: 'primary', w: 12, pts: [300, 20, -300, 20] },
+    { cls: 'secondary', w: 10, pts: [0, -200, 0, 200] }, { cls: 'secondary', w: 10, pts: [200, -200, 200, 200] },
+  ]));
+  const was = make(), pair = was.find((j) => j.group.length > 1);
+  assert.ok(pair, 'the two halves of the avenue are worked as one');
+  for (const j of pair.group) j.hack = { kind: 'green', left: 9 };
+  const members = pair.group.slice(), list = carryJunctions(was, make());
+  assert.equal(list.length, was.length);
+  assert.ok(list.every((j) => was.includes(j)));
+  for (const j of members) {
+    assert.equal(j.hack.left, 9);
+    assert.deepEqual(new Set(j.group), new Set(members), 'they know each other and not what they would have been');
+  }
 });

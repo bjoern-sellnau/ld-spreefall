@@ -1486,3 +1486,31 @@ export const SHADOW_FS = `${VERSION}
 precision highp float;
 void main() {}
 `;
+
+// How far away the city is and nothing else, before anything of it is drawn, so
+// that what stands behind something nearer costs only its corners. The second
+// renderer does this with the tiles close by: a column stands in front of a
+// wall, the wall in front of a court, and to say what a stone looks like is by
+// far the dearest thing about it.
+//
+// Whatever one can see through or that may have a hole in it is left out here,
+// and so is what the picture has somewhere else than it is: panes, balusters,
+// the rooms of a torn house, and the floor under everything.
+const LAND = FACADE_FLAG.LANDMARK | FACADE_FLAG.NO_WINDOWS;
+export const EARLY_VS = `${VERSION}
+precision highp float;
+precision highp int;
+${CAMERA_BLOCK}
+layout(location = 0) in ivec3 aPos;
+layout(location = 3) in uvec4 aPacked;
+layout(location = 4) in uint aHeight;
+uniform vec3 uTileOrigin;
+${COLLAPSE}
+void main() {
+  vec3 p = vec3(aPos) * ${(1 / POS_SCALE).toFixed(8)} + uTileOrigin;
+  if (uCollapseCount > 0 && (aPacked.w & ${FACADE_FLAG.GROUND}u) != 0u) p.y += craterShift(p.xz);
+  gl_Position = uViewProj * vec4(p, 1.0);
+  if (aPacked.x == ${MAT.GLASS}u || aPacked.x >= ${MAT.INSIDE}u || (aPacked.w & ${FACADE_FLAG.BASE | FACADE_FLAG.WRECK}u) != 0u
+    || ((aPacked.w & ${LAND}u) == ${LAND}u && aPacked.x == ${MAT.SANDSTONE}u && (aPacked.y >> 6u) == ${DRESS.CARVED}u && aHeight > 0u)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;

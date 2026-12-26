@@ -4,6 +4,7 @@
 import { craterProfile, CRATER_RIM_OUT } from '../shared/crater.js';
 import { TILE_SIZE, COLLISION_GRID, GROUND_SCALE, SURFACE } from '../shared/constants.js';
 import { unpark } from './unpark.js';
+import { unwrap } from './unwrap.js';
 
 /**
  * Ray against the vertical quad standing on segment a to b between base and top.
@@ -292,7 +293,7 @@ export class World {
       buffer = await res.arrayBuffer();
     }
     if (onProgress) onProgress(1);
-    return this.adopt(entry, manifest, buffer);
+    return this.adopt(entry, manifest, await unwrap(buffer, manifest));
   }
 
   /**
@@ -543,14 +544,15 @@ export class World {
   }
 
   /**
-   * The biggest district this city has, in bytes. A city built at tier 0 has
+   * The biggest district this city has, in bytes of memory: files are packed,
+   * and come to four times and more what they are. A city built at tier 0 has
    * districts ten times the size of the standard one's, and a memory ceiling
    * set for the standard one would let go of the district next door the
    * moment it arrived.
    */
   get heaviest() {
     let most = 0;
-    for (const d of this.catalogue) if (d.built !== false && d.bytes > most) most = d.bytes;
+    for (const d of this.catalogue) if (d.built !== false) most = Math.max(most, d.held || d.bytes || 0);
     return most;
   }
 
