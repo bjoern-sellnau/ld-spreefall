@@ -1,6 +1,6 @@
 import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
 import { GBUFFER_OUT } from './gbuffer.js';
-import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG, DRESS } from '../shared/constants.js';
+import { MAT, POS_SCALE, UV_SCALE, HEIGHT_SCALE, FACADE_FLAG, DRESS, LINES } from '../shared/constants.js';
 import { SURFACE_LAYER as SL, SURFACE_SCALE as SS } from '../engine/surfaces.js';
 import { ROOMS } from './rooms.js';
 import { INSIDE } from './inside.js';
@@ -246,6 +246,7 @@ const uint FLAG_LANDMARK = 2u;
 const uint FLAG_ROOF_SLOPE = 4u;
 const uint FLAG_NO_WINDOWS = 8u;
 const uint FLAG_IS_GROUND = ${FACADE_FLAG.GROUND}u;
+const uint FLAG_PAINTED = ${FACADE_FLAG.PAINTED}u;   // on the ground only
 const uint FLAG_RUBBLE = ${FACADE_FLAG.RUBBLE}u;
 const uint FLAG_WRECK = ${FACADE_FLAG.WRECK}u;
 
@@ -562,31 +563,28 @@ Surface asphalt() {
   Grain g = grainAt(${SL.asphalt}, vWorld.xz, ${SS.asphalt.toFixed(2)}, 1.0);
   s.normal = bend(vNormal, g.slope);
   vec3 col = vec3(0.088, 0.090, 0.096) * g.albedo * (0.80 + 0.20 * g.ao);
-  float across = vUv.x;
-  float along = vUv.y;
-  float halfW = max(vHeight * 0.5, 2.0);
-
-  // Markings are widened to the pixel footprint across the road, and the dashes
-  // dissolve into a continuous line once a pixel is longer than a gap. Drawn
-  // any other way, a road seen almost edge on turns into an interference
-  // pattern rather than a road.
-  float wAcross = max(fwidth(across), 0.0005);
-  float wAlong = max(fwidth(along), 0.0005);
-  float centre = 1.0 - smoothstep(0.06, 0.13 + wAcross * 1.5, abs(across));
-  float dashSoft = smoothstep(2.2, 4.5, wAlong);
-  float dash = mix(step(0.42, fract(along / 9.0)), 0.58, dashSoft);
-  float edge = 1.0 - smoothstep(0.09, 0.17 + wAcross * 1.5, abs(abs(across) - (halfW - 0.42)));
-  float lanes = 0.0;
-  if (halfW > 5.0) {
-    float lanePitch = halfW / floor(halfW / 3.1);
-    float d = abs(fract(across / lanePitch + 0.5) - 0.5) * lanePitch;
-    lanes = (1.0 - smoothstep(0.06, 0.12 + wAcross * 1.5, d))
-          * mix(step(0.5, fract(along / 7.0)), 0.5, dashSoft)
-          * step(1.2, abs(across));
+  float across = vUv.x, along = vUv.y, halfW = max(vHeight * 0.5, 0.5);
+  // What is painted on it came with it, in one byte: LINES in shared/constants.js.
+  uint how = (vFlags & FLAG_PAINTED) != 0u ? vSeed : 0u;
+  float lanes = float(how & ${LINES.LANES}u), paint = 0.0;
+  // How much of a pixel a line fills, not whether its middle is on one: seen
+  // almost edge on a street would be an interference pattern otherwise.
+  float wAcross = max(fwidth(across), 0.0005), wAlong = max(fwidth(along), 0.0005);
+  if (lanes > 1.5) {
+    float pitch = 2.0 * halfW / lanes, k = clamp(floor((across + halfW) / pitch + 0.5), 1.0, lanes - 1.0);
+    float off = abs(across + halfW - k * pitch);
+    // Three metres of it and six of none.
+    vec2 at = (along + vec2(-0.5, 0.5) * wAlong) / 9.0, upTo = floor(at) + min(fract(at) * 3.0, 1.0);
+    float there = clamp((upTo.y - upTo.x) * 3.0 / wAlong, 0.0, 1.0);
+    // Between those who go one way and those who go the other, two unbroken
+    // ones if there are four lanes or more.
+    if ((how & ${LINES.ONE_WAY}u) == 0u && lanes > 3.5 && k == floor(lanes * 0.5 + 0.5)) { off = abs(off - 0.12); there = 1.0; }
+    paint = clamp((min(off + wAcross * 0.5, 0.06) - max(off - wAcross * 0.5, -0.06)) / wAcross, 0.0, 1.0) * there;
   }
-  float paint = clamp(max(centre * dash, max(edge, lanes)), 0.0, 1.0);
-  // Once the marking itself is thinner than a pixel there is nothing to draw.
-  paint *= 1.0 - smoothstep(0.16, 0.55, wAcross);
+  // The bar over the lanes of whoever has to wait. Going along it the right
+  // hand side of a street is the one below nought.
+  bool bar = (how & ${LINES.STOP_RIGHT}u) != 0u && across < -0.15 || (how & ${LINES.STOP_LEFT}u) != 0u && across > 0.15;
+  if (bar) paint = max(paint, smoothstep(0.0, 0.05 + wAcross, halfW - 0.25 - abs(across)));
   // Paint wears where the wheels run, and the wear is the same grain the
   // road itself has: the bitumen shows through where the chippings stand up.
   float wear = 0.62 + 0.52 * (g.albedo - 1.0 + 0.5);
@@ -621,7 +619,56 @@ Surface cobble() {
   return s;
 }
 
+// A pavement as this city lays them: a kerb, small stones, slabs standing on
+// their corners between two rows of stones with a point like a mitre, and small
+// stones again. Its chart begins at the kerb and runs along with it.
+Surface walk() {
+  Surface s;
+  s.metallic = 0.0;
+  s.emissive = vec3(0.0);
+  float d = vUv.x + vHeight * 0.5, along = vUv.y, px = max(max(fwidth(d), fwidth(along)), 0.0005);
+  bool face = abs(vNormal.y) < 0.5;
+  Grain g = grainAt(${SL.pavement}, face ? vec2(along, vWorld.y) : vWorld.xz, ${SS.pavement.toFixed(2)}, 0.8);
+  // How far it is to the next joint, in metres, how wide that is, and which stone this is.
+  float joint, gap = 0.006, id;
+  vec3 col;
+  const float SLAB = 0.35, POINT = 0.49497, MIDDLE = 1.80, HALF = 2.0 * POINT, MITRE = 0.11;
+  float q = d - MIDDLE, e = abs(q);
+  if (d < 0.15) {
+    // Granite, a metre a piece.
+    joint = min((0.5 - abs(fract(along) - 0.5)), face ? 1.0 : 0.15 - d);
+    id = hash12(vec2(floor(along), 3.0));
+    col = vec3(0.262, 0.258, 0.252) * (0.90 + 0.20 * id);
+  } else if (e < HALF + MITRE) {
+    vec2 r = vec2(min(e, HALF - 0.01) * sign(q) + along, min(e, HALF - 0.01) * sign(q) - along) * 0.70711 / SLAB, f = abs(fract(r) - 0.5);
+    joint = e < HALF ? (0.5 - max(f.x, f.y)) * SLAB : (0.5 - abs(fract(along / POINT) - 0.5)) * POINT;
+    joint = min(joint, HALF + MITRE - e);
+    id = hash12(floor(r) + 11.0);
+    col = vec3(0.236, 0.229, 0.214) * mix(1.0, 0.84 + 0.26 * id, 1.0 - smoothstep(0.12, 0.40, px));
+  } else {
+    const float STONES = 17.0;
+    float far = smoothstep(0.35, 1.3, px * STONES);
+    col = vec3(0.150, 0.148, 0.143);
+    joint = 1.0;
+    if (far < 1.0) {
+      vec3 c = cells(vWorld.xz * STONES);
+      joint = c.y / STONES;
+      gap = 0.009;
+      col = mix(col * (0.72 + 0.72 * c.z), col, far);
+      vec2 lean = vec2(dFdx(c.x), dFdy(c.x)) * 2.0 * (1.0 - far);
+      g.slope += lean;
+    } else joint = 1.0;
+  }
+  float line = mix(smoothstep(0.0, gap + px, joint), 1.0, smoothstep(0.02, 0.10, px));
+  col *= g.albedo;
+  s.albedo = mix(col * 0.38, col, line) * (0.86 + 0.14 * g.ao);
+  s.normal = bend(vNormal, g.slope);
+  s.roughness = d < 0.15 ? 0.70 : 0.86;
+  return s;
+}
+
 Surface pavement() {
+  if ((vFlags & FLAG_PAINTED) != 0u) return walk();
   Surface s;
   s.metallic = 0.0;
   s.emissive = vec3(0.0);

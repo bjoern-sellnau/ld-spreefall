@@ -53,6 +53,15 @@ export const DRESS = {
   POLISHED: 3,    // red granite, cut and polished
 };
 
+// What is painted on a street: how many lanes, and what else (tools/lines.mjs).
+// It travels in the seed of a piece of ground that is PAINTED.
+export const LINES = {
+  LANES: 15,
+  ONE_WAY: 16,    // all of them go the same way
+  STOP_RIGHT: 32, // a bar across the lanes of whoever goes along it
+  STOP_LEFT: 64,  // and of whoever comes the other way
+};
+
 // Surface ids carried by the collision layer, used to pick a footstep sound.
 export const SURFACE = {
   ASPHALT: 0,
@@ -68,6 +77,9 @@ export const FACADE_FLAG = {
   GROUND_FLOOR: 1,
   LANDMARK: 2,
   ROOF_SLOPE: 4,
+  // The same bit on the ground, which has no roof: a street whose seed says what
+  // is painted on it, or a pavement that has a chart of its own, from its kerb.
+  PAINTED: 4,
   NO_WINDOWS: 8,
   // This vertex is the ground: a street, a pavement, a park, a square, the
   // water, a railway bed. The collapse code moves these into craters and

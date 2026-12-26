@@ -23,7 +23,7 @@ the sound and the data pipeline are all written from scratch.
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 3.84 MB over the wire for the city built here, 0.72 MB of it the code; the middle of the real one was 13.56 MB before it travelled packed |
+| Payload | the code, the index and the district you are standing in: 4.01 MB over the wire for the city built here, 0.73 MB of it the code; the middle of the real one was 13.56 MB before it travelled packed |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -890,10 +890,11 @@ three cells and what you have taken so far.
   moment and wants the phone kept on them; look away and it is lost, and the
   battery with it. What you take is kept between visits.
 - **Traffic.** Cars and yellow double deckers drive the real streets round
-  you in the right hand lane, take the next street at the end of one, keep
-  their distance, stop for anybody standing in the road, and the buses pull
-  in every so often. One car in ten is a taxi, in ivory with a sign on its
-  roof. Pointed at a car, the phone shows its plate and who it is registered
+  you in the middle of a lane of their own, leave one way streets alone from
+  the wrong end, take the next street at the end of one, keep their distance,
+  stop for anybody standing in the road, and the buses pull in every so often.
+  One car in ten is a taxi, in ivory with a sign on its roof. Pointed at a
+  car, the phone shows its plate and who it is registered
   to: **Q** stalls it dead in the road, **E** takes its throttle and sends it
   flat out at whatever is ahead of it. Pointed at a bus: **Q** stops it,
   **E** opens its doors and lets its passengers off.
@@ -1386,7 +1387,7 @@ diagonal pairs, each about its own root.
 
 ## The city is eighty one districts
 
-Mitte at full detail is 3.10 MB over the wire and 6.5 square kilometres;
+Mitte at full detail is 3.22 MB over the wire and 6.5 square kilometres;
 Berlin out to the city boundary is 1,718 square kilometres of lattice, and at
 Mitte's detail that would be hundreds of megabytes. So the city is cut into
 districts, built one at a time, thinned with distance from the middle, and
@@ -1419,7 +1420,7 @@ standing on a boundary arrives whole in both.
 
 | tier | where | districts | what it carries |
 |---|---|---|---|
-| full | Mitte | 1 | every building, landmark models, stelae, windows, 33 point height field |
+| full | Mitte | 1 | every building, landmark models, stelae, windows, pavements with kerbs, 33 point height field |
 | near | next door | 4 | buildings over 40 m2, simplified footprints, windows, 17 point field |
 | block | out to the ring | 19 | buildings over 120 m2, flat roofs, no windows, driving roads only, 9 point field |
 | outline | the rest of the city | 36 | buildings over 250 m2, 5 point field |
@@ -1457,14 +1458,14 @@ kilometres, which is 0.062 MB of download per square kilometre. That was before
 woods and landmarks, and before a district travelled packed; it has not been
 weighed as a whole since. None of it is what a player downloads. What comes down
 before you can walk is the code, the index and the district you are standing in:
-3.84 MB for the city built here.
+4.01 MB for the city built here.
 
 **It travels packed.** A corner of the city is twenty bytes of quite different
 things, and one behind the other they are noise to a packer. So each kind of
 number travels by itself, and only what has changed since the corner before
 (`src/shared/pack.js`), and what comes of that is zipped. Nothing is lost by it:
 the builder unpacks every district again and stops if one byte is another. Mitte
-is 3.10 MB that way, where it would be 10.41 as it lies in memory with a zip over it.
+is 3.22 MB that way, where it would be 10.63 as it lies in memory with a zip over it.
 A worker takes it apart while the loading screen is up, in about 0.15 seconds.
 
 **It is simpler from afar.** Past 190 metres a tile is drawn with fewer
@@ -1499,9 +1500,9 @@ site at the link above is built from it. They are not the same city.
 | Street | 41.8 km | 340.8 km |
 | Trees | 7,003 | 7,514 |
 | Stelae | 2,711 | 2,711 |
-| Triangles | 680,566 | 741,881 |
-| Over the wire | 3.10 MB | 13.56 MB |
-| In memory | 26.88 MB | 39.06 MB |
+| Triangles | 694,205 | 741,881 |
+| Over the wire | 3.22 MB | 13.56 MB |
+| In memory | 27.43 MB | 39.06 MB |
 
 Mitte alone, both of them, measured on 25 December 2026, the deployed one before its
 landmarks were built stone by stone and before it travelled packed.
@@ -1678,9 +1679,12 @@ downloaded textures and no downloaded models anywhere in this project:
 - The 2711 stelae of the Holocaust Memorial are placed on Eisenman's grid inside
   the real outline, on an undulating floor sampled from smooth noise, so the
   field rises past your head as you walk into the middle of it.
-- Roads draw their own lane markings, kerbs and cobblestones; water animates two
-  wave trains and reflects the sky; trees are instanced billboards with a real
-  trunk.
+- Main streets have lines between their lanes and a bar where one has to wait,
+  painted by formula from a byte the ground carries; quiet ones have none. A
+  pavement has a granite kerb, small stones at the kerb and by the houses and
+  large slabs on their corners between them, as Berlin lays it, and it stops where
+  another street crosses. Water animates two wave trains and reflects the sky;
+  trees are instanced billboards with a real trunk.
 - Water comes from the water areas in the data, a long canal or river put
   together from the pieces it is mapped in, and where a river or canal has
   only its centreline, a band of water its width (the `width` tag, or 30 m
@@ -1720,6 +1724,8 @@ tools/
   gate.mjs, reichstag.mjs, cathedral.mjs, towers.mjs, temples.mjs, domes.mjs,
   brick.mjs          the landmarks themselves
   statues.mjs        whoever stands on them, thinned out by thin.mjs
+  lines.mjs          lanes, lines and stop bars
+  junctions.mjs      what is left of a street or a pavement where another crosses
   terrain.mjs        the ground height field
   build-world.mjs    the whole pipeline, tiling and the binary bundle
   build-dist.mjs     produces dist/
@@ -1786,22 +1792,22 @@ capture, which the verification run writes.
 ```
 parsed 1.85 MB: nodes 14587  ways 1743  relations 9
 features: buildings 1635  roads 74  areas 1  water 2  green 7  rails 2  trees 5935
-geometry: 1223635 vertices, 680566 triangles, 1624 buildings, 2711 stelae,
+geometry: 1262400 vertices, 694205 triangles, 1624 buildings, 2711 stelae,
           7003 trees, 776 lamps, 937 cars, 65 seats and bins, 41.8 km of road
 tiles           646 of 34 by 19 (646 non empty)
-world-core.bin  3.08 MB
+world-core.bin  3.20 MB
 world-core.json 0.18 MB
-over the wire   3.10 MB gzipped
-in memory       26.88 MB
-max tile        843.6 kB, 26131 triangles
-mean tile       39.1 kB
-built in        23.0 s
+over the wire   3.22 MB gzipped
+in memory       27.43 MB
+max tile        847.8 kB, 26235 triangles
+mean tile       39.9 kB
+built in        23.8 s
 ```
 
 That is Mitte, which is the district you land in. It has five times the
 triangles of the first version of this table, two thirds of them in nineteen
-landmarks, which is also what nearly all of the 23 seconds go into. The download
-went from 2.28 MB to 4.89, to 11.06 with the landmarks, and back to 3.10 when a
+landmarks, which is also what nearly all of the 24 seconds go into. The download
+went from 2.28 MB to 4.89, to 11.06 with the landmarks, and back to 3.22 when a
 district began to travel packed. There is no ceiling on that number any more, only
 the question of whether the wait and the frame rate are still something you would
 sit through.
@@ -1818,27 +1824,27 @@ Triangles in view, and draw calls, on each of the four [tiers](#graphics):
 
 | Viewpoint | low | medium | high | ultra |
 |---|---|---|---|---|
-| Pariser Platz | 28,216 in 65 | 36,426 in 104 | 39,530 in 164 | 38,930 in 164 |
-| Through the Gate | 55,080 in 94 | 69,617 in 120 | 102,206 in 182 | 101,426 in 185 |
-| Unter den Linden | 40,612 in 76 | 55,254 in 99 | 95,475 in 148 | 102,161 in 154 |
-| Inside the stelae field | 45,982 in 69 | 58,362 in 103 | 71,484 in 177 | 71,380 in 178 |
-| The Reichstag across the lawn | 37,248 in 87 | 64,884 in 125 | 244,825 in 215 | 502,278 in 220 |
-| Under the Fernsehturm | 15,435 in 48 | 17,906 in 62 | 164,627 in 117 | 420,705 in 121 |
-| Gendarmenmarkt | 34,802 in 62 | 50,665 in 101 | 80,182 in 176 | 80,182 in 176 |
-| Unter den Linden at night | 48,028 in 82 | 67,838 in 128 | 112,804 in 215 | 117,944 in 218 |
+| Pariser Platz | 151,486 in 69 | 161,790 in 108 | 167,175 in 227 | 169,019 in 229 |
+| Through the Gate | 160,547 in 92 | 186,844 in 115 | 231,597 in 195 | 243,016 in 200 |
+| Unter den Linden | 104,160 in 74 | 143,855 in 101 | 244,266 in 166 | 283,672 in 176 |
+| Inside the stelae field | 123,207 in 76 | 161,458 in 107 | 189,603 in 235 | 208,945 in 237 |
+| The Reichstag across the lawn | 159,597 in 86 | 182,970 in 126 | 359,938 in 241 | 644,457 in 252 |
+| Under the Fernsehturm | 58,991 in 56 | 62,365 in 75 | 200,369 in 123 | 455,582 in 131 |
+| Gendarmenmarkt | 186,267 in 80 | 222,352 in 131 | 291,446 in 240 | 310,286 in 248 |
+| Unter den Linden at night | 118,646 in 71 | 200,412 in 110 | 288,982 in 230 | 320,975 in 239 |
 
 What makes the difference above medium is trees with leaves and lawns with
-grass. The shadow maps take another 90 to 190 calls, and the two upper tiers 22
+grass. The shadow maps take another 50 to 130 calls, and the two upper tiers 22
 to 24 passes over the screen.
 
-One frame of a quiet street at 1280 by 720, drawn by the processor: 78 ms at
-low, 128 ms at medium, 1.1 seconds at high and 2.1 at ultra. The upper tiers do
+One frame of a street with shops at 1280 by 720, drawn by the processor: 124 ms
+at low, 191 ms at medium, 1.2 seconds at high and 2.2 at ultra. The upper tiers do
 their work for every point of the picture, which is what a graphics chip is
 built for and a processor is not.
 
 `npm run verify` also reads each frame back at 64 by 36 and describes it: how
 much of it is lit, how many tones are in it, and what share of neighbouring
-pixels differ enough to count as an edge. A city frame runs from 34 to 63 per
+pixels differ enough to count as an edge. A city frame runs from 35 to 61 per
 cent edges at ultra, so a frame under five per cent fails the run. This is not
 decoration. The Reichstag viewpoint spent weeks pointing at the inside of a
 generated building, with a wall a hundred millimetres from the camera, and the
@@ -1882,6 +1888,24 @@ builds without a network connection, not the real one the site serves.
 
 ![Pariser Platz](docs/screenshots/01-pariser-platz.png)
 *The spawn, on Pariser Platz looking west at the Gate, towards evening.*
+
+![The Brandenburg Gate before and now](docs/screenshots/v2-49-gate-before-and-now.png)
+*The Gate as it was up to phase 162, and as it is.*
+
+![The quadriga](docs/screenshots/v2-50-quadriga.png)
+*The quadriga. Every figure in the city is modelled when the city is built.*
+
+![The Reichstag before and now](docs/screenshots/v2-51-reichstag-before-and-now.png)
+*The Reichstag, before and now.*
+
+![Gendarmenmarkt](docs/screenshots/v2-53-gendarmenmarkt.png)
+*Gendarmenmarkt from above: the Konzerthaus between the two domes.*
+
+![A street before and now](docs/screenshots/v2-56-street-before-and-now.png)
+*A street before and now: lines, a kerb, and the pavement of Berlin.*
+
+![Traffic in its lanes](docs/screenshots/v2-58-traffic.png)
+*Five lanes, and traffic that keeps to them.*
 
 ![The Tiergarten](docs/screenshots/v2-12-park.png)
 *The Tiergarten, with leaves on its trees and grass that grows.*
@@ -1979,11 +2003,12 @@ which dataset the build actually got, so a silent fallback cannot go unnoticed.
 The other way to publish this repository is **Deploy from a branch**, where
 GitHub serves the branch contents as they are and the Actions workflow never
 deploys. That path needs the built bundle in the repository rather than
-gitignored, which is why `public/world.bin` and `public/world.json` are committed
-and there is a `.nojekyll` at the root. They are redundant now that Actions does
-the deploying. They are also build output, so as long as they are kept, run
-`npm run world` and commit the result after changing anything under `tools/`, or
-a branch served site would go on serving the old city.
+gitignored, which is why Mitte (`public/world-core.*`) and the index
+(`public/world.json`) are committed and there is a `.nojekyll` at the root. The
+unit tests stand on that Mitte too, and the Actions run them before they build
+anything. It is build output, so run `npm run world` in a fresh clone and commit
+the result after changing what is built under `tools/`, or a branch served site
+would go on serving the old city.
 
 To host it anywhere else: run `npm run build` and copy `dist/`. There is no
 backend, no environment variable, and no build step at the far end.

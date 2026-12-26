@@ -31,6 +31,8 @@ import {
 } from './geometry.mjs';
 import { LANDMARK_BUILDERS } from './landmarks.mjs';
 import { ROAD_WIDTH } from './synth-osm.mjs';
+import { isLined, lanesOf, linesOf, crossings, stretches } from './lines.mjs';
+import { Junctions, rankOf } from './junctions.mjs';
 import { pack, unpack, PACKED } from '../src/shared/pack.js';
 import { isWood, isOpen, woodedShare, plantWoods, areaIndex, area as woodArea, WOODS } from './woods.mjs';
 import {
@@ -723,20 +725,25 @@ function buildDistrict(district, overflight = false) {
   // carries them, which is both what you want to read and the reason they
   // cost nothing on a city of eighty one of these.
   const streetNames = [];
+  const wide = (r) => { const w = parseLength(r.tags.width); return Number.isFinite(w) && w > 1 ? w : (ROAD_WIDTH[r.tags.highway] || 6); };
+  const footway = (r) => ['footway', 'path', 'cycleway', 'steps'].includes(r.tags.highway);
+  // The ones with cars on them, what is painted on each, and where they meet.
+  const streets = new Map(roads.filter((r) => !footway(r)).map((r, no) => [r, { line: r.line, half: wide(r) / 2, rank: rankOf(r.tags.highway), no, mat: roadMaterial(r.tags), paint: null }]));
+  if (tierIndex < 4) {
+    const lined = [...streets].filter(([r, s]) => s.mat === MAT.ASPHALT && isLined(r.tags)), zones = crossings(lined.map(([, s]) => s));
+    lined.forEach(([r, s], i) => { s.paint = stretches(linesOf(r.tags, s.half * 2), zones[i], s.line); });
+  }
+  const meet = new Junctions([...streets.values()], tier.kerbs);
   for (const r of roads) {
     const cls = r.tags.highway;
-    const explicit = parseLength(r.tags.width);
-    const width = Number.isFinite(explicit) && explicit > 1 ? explicit : (ROAD_WIDTH[cls] || 6);
-    const mat = roadMaterial(r.tags);
-    const isFoot = cls === 'footway' || cls === 'path' || cls === 'cycleway' || cls === 'steps';
-    const lift = isFoot ? 0.06 : 0.0;
-    ribbon(mesh, r.line, width / 2, mat, yAt, { lift, flags: 0, seed: hashInt(Math.round(r.line[0][0]), Math.round(r.line[0][1])) & 255 });
-    if (!isFoot && tier.kerbs) {
+    const width = wide(r);
+    const isFoot = footway(r), s = streets.get(r);
+    const seed = hashInt(Math.round(r.line[0][0]), Math.round(r.line[0][1])) & 255;
+    if (isFoot) ribbon(mesh, r.line, width / 2, roadMaterial(r.tags), yAt, { lift: 0.06, seed });
+    else {
+      meet.drive(mesh, s, yAt, { seed });
       // Kerb and pavement either side.
-      for (const side of [-1, 1]) {
-        const off = offsetLine(r.line, (width / 2 + 1.6) * side);
-        ribbon(mesh, off, 1.7, MAT.PAVEMENT, yAt, { lift: 0.12 });
-      }
+      if (tier.kerbs) for (const side of [-1, 1]) meet.walk(mesh, s, side, yAt);
     }
     roadMetres += polylineLength(r.line);
     roadPoints += r.line.length;
@@ -752,6 +759,11 @@ function buildDistrict(district, overflight = false) {
         pts: simplify(r.line, 1.5).flatMap((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]),
       };
       if (r.tags.name) line.n = r.tags.name;
+      // How many lanes one can see on it, and which way one may drive if only one:
+      // the traffic keeps to both.
+      const lanes = lanesOf(r.tags, width);
+      if (s.paint) line.l = lanes.n;
+      if (lanes.one) line.one = r.tags.oneway === '-1' ? -1 : 1;
       roadLines.push(line);
       if (r.tags.name) streetNames.push(...streetLabels(r.tags.name, r.line, cls));
     }

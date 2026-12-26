@@ -60,8 +60,10 @@ jobs:
     # first test, and the suites behind it have grown: the run that first got
     # past the district walk was cancelled at 45 minutes with every check so
     # far passing, ten checks short of the end of the machines. Run 251 took
-    # 66 minutes with every suite passing, and the phone came after it.
-    timeout-minutes: 90
+    # 66 minutes with every suite passing, and the phone came after it. The
+    # landmarks take a processor up to six tenths longer to draw at low, so a
+    # slow machine could have come to 90 with nothing wrong.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

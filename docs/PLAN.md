@@ -132,7 +132,8 @@ rendered as a full screen triangle at maximum depth. Two cascade shadow maps at
 shader from the per building seed: window grid derived from the level count,
 shopfront band on the ground floor, plaster colour from `building:colour` or from
 a Berlin palette, emissive windows at night with a per window random on state.
-Roads draw lane markings and kerbs from the uv run, cobblestone uses a Worley like
+Roads draw lane markings and kerbs from the uv run (which was written here and
+was not to be seen until phase 165, see there), cobblestone uses a Worley like
 cell noise, water uses two scrolling normal waves and a sky reflection
 approximation. Trees are instanced billboards with a real trunk quad cross.
 Post: tone map (ACES fit), threshold plus blur bloom, FXAA, vignette. A quality
@@ -8177,6 +8178,115 @@ any tier, hour and weather, for comparing two states of a shader.
   anything there. `city.test.mjs` has a district come in while a fuse burns. Of 50
   faults put into copies of the code 49 were noticed, and the one that is left
   changes nothing.
+
+## 165. v2: streets
+
+- Section 4 has said since the first version that roads have their lane markings
+  drawn on them. Nobody has ever seen one. The metres across a street are counted
+  from its middle, so half of them are below nought, and the number they
+  travelled in had no sign: to the shader every street was two kilometres wide,
+  and a line on it thinner than anything it draws. The sign came with phase 163,
+  and with it the time to do it properly.
+- And a street was a strip along a line with two more beside it for the
+  pavements, so where two of them crossed six strips lay on one another, and the
+  pavements of each ran right across the carriageway of the other, kerbs and all.
+  Every junction looked like that.
+- **Lines.** A main street has one between every two of its lanes, [12 cm wide,
+  a third of the way painted and two thirds
+  not](https://www.hofmannmarking.de/en/glossary/types-of-road-markings). In
+  towns the piece that is painted is [mostly three metres
+  long](https://www.wandernundmehr.at/faq/wie-gro-sind-fahrbahnmarkierungen), so
+  the gap is six; that is reckoned from the two and not read anywhere. [An
+  unbroken line](https://www.gesetze-im-internet.de/stvo_2013/anlage_2.html)
+  parts those who go one way from those who go the other, and from four lanes on
+  there are two of them side by side, which is by eye. How many lanes there are
+  says the map, or the width of the street if the map does not. A quiet street
+  has none: [in a zone of 30 km/h they are not
+  allowed](https://www.Potsdam-Mittelmark.de/fileadmin/Redakteure/PDF/Formulare_Fachbereiche/FB_Sicherheit_Ordnung_und_Verkehr/FD_Strassenverkehrsbehoerde/Zone_30.pdf).
+  Where another main street comes across the lines stop, with a bar over the
+  lanes of whoever has to wait. The bar is half a metre wide and two metres off
+  the other street, both by eye.
+- **It fits into a byte** the ground had to spare: how many lanes, whether all of
+  them go one way, and on which side a bar is. The shader draws the paint in
+  metres of the street and reckons how much of a pixel a line fills, so it is
+  sharp under one's feet and does not flicker at the end of the street. Wear lets
+  the road through, and rain, snow and a crater treat it as they treat the road.
+- **Junctions.** What lies where another street has the better claim is cut out
+  of a strip now, exactly, triangle by triangle: a pavement ends where somebody
+  drives, and of two streets the smaller one ends at the edge of the bigger. A
+  drive or a yard does not break a pavement off, it runs on across it as it does
+  in Berlin (`tools/junctions.mjs`, `tools/lines.mjs`).
+- **Kerbs.** A pavement had been a sheet of paper twelve centimetres up, and one
+  looked under it from a low angle. It has a stone along the street now, 15 cm
+  wide, and a face down to the road, round every corner that was cut, and at the
+  back as well where the ground falls away behind it. The rules of the city say
+  [150 by 300 mm in concrete or granite, with a step of ten centimetres, at least
+  six and at most
+  sixteen](https://www.berlin.de/sen/uvk/_assets/verkehr/service/rechtsvorschriften/bautechnik/av_geh-und_radwege-2023.pdf).
+- **The pavement of Berlin**: [small stones by the houses, larger slabs in the
+  middle and small stones again at the kerb; the slabs 35 cm square, standing on
+  their corners, with a row of stones like a bishop's hat on either side of
+  them](https://www.the-berliner.com/berlin/pavement-pattern-bishops-hat-bernburger-mosaik-object-lesson/).
+  The same rules call the three an upper strip, a lower strip and a path between
+  them. The small stones are [four to six
+  centimetres](https://www.berlin.de/ba-reinickendorf/politik-und-verwaltung/aemter/strassen-und-gruenflaechenamt/strassenbau/strassenbaumassnahmen-im-bezirk-reinickendorf/halalistr_anlage4-rq_02.pdf)
+  across. How wide each strip is, 65 cm at the kerb, two metres of slabs and the
+  rest, is by eye, and so are the colours.
+- **Traffic** knows about it. It used to drive a bit over a quarter of the width
+  to the right of the middle, at most 2.4 m, whatever was painted there: with
+  five lanes that is on top of the double line. It takes the middle of a lane of
+  its own now, the one nearest to where it always was. And it had never heard of
+  one way streets: it drove down them against everybody, and does not any more,
+  nor does it turn into one from the wrong end unless there is no other way out.
+- What came up while building it:
+  - The lines first travelled in the byte that says how many storeys a house
+    has. On the ground that one says how burnt it is, so every painted street
+    came out charred.
+  - Where the count along a street starts over, a triangle had two kilometres of
+    paving on it, see phase 163: on a street with lines a dark smear as long as
+    the triangle. A street starts over between two triangles now.
+  - Where two streets meet at a slant a piece of kerb could stand out into the
+    street by itself, a finger thick and up to 70 cm long: what was smaller than
+    two hands was not worth cutting off, I had thought. It was seen in one of the
+    pictures for this page. There were twelve of them in the middle of the made up
+    city, and there is a test for it now.
+- **Mitte in the repository is this one.** The files of the middle district had
+  been committed in phase 96 and never since, with an index that speaks of eight
+  districts where one is there. The unit tests stand on them, and the Actions run
+  those before they build anything, so they would have been asked for a Gate that
+  is not in there. They are what `npm run world` makes of a fresh clone now, byte
+  for byte, and weigh 4.3 MB together instead of 23.2.
+- **What it costs**: nothing one could measure in the pictures of the table in
+  phase 164, at none of the three tiers. The middle of the made up city has
+  694,000 triangles instead of 681,000 and is 3.22 MB over the wire instead of
+  3.10.
+- What it does not do. There are no zebra crossings and no arrows. Corners are cut
+  square and not rounded, and a kerb is not lowered where a drive crosses it. Only
+  the middle of the city has pavements and kerbs; the districts round it have the
+  lines. A path across a square lies over the lines. Cities that are built already
+  keep their streets until they are built again.
+- Checked with 13 more unit tests, 676 in all. `junctions.test.mjs` lays streets
+  across and against one another at a slant and asks every place how many surfaces
+  lie on it and whose, whether there is a kerb wherever a pavement ends at a street
+  and whether it looks at the street, which street is broken off at which, and
+  where the lines and bars of one are;
+  `traffic.test.mjs` has cars take the middle of a lane of their own and leave a one
+  way street alone from its wrong end. Of 47 faults put into copies of the code
+  every one was noticed in the end.
+- The middle of the real city has eight times as much street as the made up one, so
+  300 km of random ones went into a copy of that, with roundabouts among them and
+  ways cut in two as they are on the map. It takes 29 seconds to build instead of
+  24, has 789,000 triangles and is 3.92 MB over the wire, and the game runs on it
+  as it does on the other.
+- Screenshots: [a street as it was and as it
+  is](screenshots/v2-56-street-before-and-now.png), [a
+  junction](screenshots/v2-57-junction-before-and-now.png) as well, [traffic in
+  five lanes](screenshots/v2-58-traffic.png), [the
+  pavement](screenshots/v2-59-pavement.png) from close by and [the same in rain, in
+  snow and with a hole in it](screenshots/v2-60-rain-snow-and-a-crater.png). The
+  thirteen reference pictures have been taken again, two of them from another
+  place: the old ones stand under a tree and in front of a wall since the Dom is
+  where the map has it.
 
 ## CI: the woods put the site over a gigabyte
 

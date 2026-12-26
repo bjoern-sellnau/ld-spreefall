@@ -25,6 +25,8 @@ export const AFAR = [[190, 0.3], [490, 0.8], [1150, 2.0]];
 /** Tiles with fewer triangles than this are always drawn as they are. */
 export const TOO_FEW = 160;
 
+const LINED = FACADE_FLAG.GROUND | FACADE_FLAG.PAINTED;
+
 const mix = (h, v) => Math.imul(h ^ v, 0x9e3779b1) ^ (h >>> 15);
 
 /**
@@ -59,6 +61,9 @@ export function afar(bytes, order, wide) {
     const nx = way[b + 6], ny = way[b + 7], nz = way[b + 8], ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
     let k = mix(mix(29, mat | raw[b + 15] << 8 | flags << 16), ay > ax && ay > az ? (ny > 0 ? 0 : 1) : ax > az ? (nx > 0 ? 2 : 3) : nz > 0 ? 4 : 5);
     if (mat === MAT.GLASS) k = mix(k, uv[p + 5] >> 9 & 127 | (uv[p + 6] >> 9 & 127) << 8);
+    // A street has its lines by where it lies on its chart, and where two meet
+    // each has one of its own: to a metre across it and to eight along.
+    else if ((flags & LINED) === LINED) k = mix(k, uv[p + 5] + 16 >> 5 & 2047 | (uv[p + 6] >> 8 & 255) << 11);
     else if (raw[b + 16] && !(flags & FACADE_FLAG.NO_WINDOWS)) {
       // A front has its windows by where it lies on its chart: only corners of
       // the same chart are the same, or they would slide along the whole of it.

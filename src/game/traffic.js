@@ -1,9 +1,10 @@
 // Traffic: cars and buses on the real streets, for .BACKDOOR.
 //
 // Each one drives a centreline out of the map in the right hand lane, a
-// share of the road's width to the right of the line, and at the end of the
-// line takes whichever other line starts or ends near it, or turns round if
-// none does. It keeps its distance from whatever is in its lane ahead of
+// share of the road's width to the right of the line or the middle of the
+// painted lane nearest to that, and at the end of the line takes whichever
+// other line starts or ends near it and may be driven that way, or turns
+// round if none does. It keeps its distance from whatever is in its lane ahead of
 // it, waits for anybody standing in the road, and a bus stops every so
 // often as if there were a stop there. What it drives is an ordinary
 // vehicle: this only decides what its driver would do with the pedals and
@@ -38,7 +39,9 @@ const key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 /**
  * The lines a car may drive, and where each one begins and ends, so the end
  * of one can find the next.
- * @param {{cls:string, w:number, pts:number[]}[]} lines the map's road centrelines
+ * @param {{cls:string, w:number, pts:number[], l?:number, one?:number}[]} lines the
+ *   map's road centrelines: `l` lanes are painted on it, and everybody goes the
+ *   way it is drawn (`one` is 1) or the other way (-1)
  */
 export function roadIndex(lines) {
   const roads = [];
@@ -49,7 +52,7 @@ export function roadIndex(lines) {
     for (let i = 2; i < r.pts.length; i += 2) len += Math.hypot(r.pts[i] - r.pts[i - 2], r.pts[i + 1] - r.pts[i - 1]);
     if (len < 12) continue;
     const li = roads.length;
-    roads.push({ cls: r.cls, w: r.w || 7, pts: r.pts, len, n: r.pts.length / 2, name: r.n || '' });
+    roads.push({ cls: r.cls, w: r.w || 7, pts: r.pts, len, n: r.pts.length / 2, name: r.n || '', lanes: r.l || 0, one: r.one || 0 });
     for (const end of [0, 1]) {
       const x = end ? r.pts[r.pts.length - 2] : r.pts[0];
       const z = end ? r.pts[r.pts.length - 1] : r.pts[1];
@@ -65,9 +68,21 @@ export function roadIndex(lines) {
 /** Point i of a road. */
 const pt = (road, i) => ({ x: road.pts[i * 2], z: road.pts[i * 2 + 1] });
 
-/** How far right of the line the lane is. */
-export function laneOffset(road) {
-  return Math.min(TRAFFIC.laneMost, road.w * TRAFFIC.lane);
+/** How far right of the line the lane is, for whoever goes along it (1) or back (-1). */
+export function laneOffset(road, dir = 1) {
+  const plain = Math.min(TRAFFIC.laneMost, road.w * TRAFFIC.lane), n = road.lanes || 0;
+  if (n < 2) return plain;
+  // Lanes one can see: the middle of the nearest one that goes this way. Of an odd
+  // number the one in the middle belongs to those who go along the line, as the
+  // shader has it that paints them.
+  const pitch = road.w / n, mine = Math.floor(n / 2 + 0.5);
+  let best = plain, least = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (!road.one && (i < mine) !== (dir > 0)) continue;
+    const off = (road.w / 2 - (i + 0.5) * pitch) * dir;
+    if (Math.abs(off - plain) < least) { least = Math.abs(off - plain); best = off; }
+  }
+  return best;
 }
 
 /**
@@ -89,7 +104,7 @@ export function aimPoint(road, run, at, look = TRAFFIC.look) {
   const l = Math.hypot(dx, dz) || 1;
   dx /= l; dz /= l;
   // Right of travel is (-dz, dx): going north (-z) it is east (+x).
-  const off = laneOffset(road);
+  const off = laneOffset(road, run.dir);
   const end = i === last && Math.hypot(p.x - at.x, p.z - at.z) < look;
   return { x: p.x - dz * off, z: p.z + dx * off, end };
 }
@@ -104,7 +119,7 @@ export function aimPoint(road, run, at, look = TRAFFIC.look) {
 export function nextLeg(index, li, dir, rand = Math.random, ahead = null) {
   const road = index.roads[li];
   const endPt = dir > 0 ? pt(road, road.n - 1) : pt(road, 0);
-  const found = [];
+  let found = [];
   const cx = Math.floor(endPt.x / CELL), cz = Math.floor(endPt.z / CELL);
   for (let a = -1; a <= 1; a++) {
     for (let b = -1; b <= 1; b++) {
@@ -118,6 +133,9 @@ export function nextLeg(index, li, dir, rand = Math.random, ahead = null) {
   if (!found.length) {
     return { li, dir: -dir, i: dir > 0 ? road.n - 2 : 1 };
   }
+  // Not into a one way street from its wrong end, unless there is nothing else.
+  const may = found.filter((f) => index.roads[f.li].one !== (f.end === 0 ? -1 : 1));
+  if (may.length) found = may;
   let e = found[Math.floor(rand() * found.length)];
   if (ahead) {
     // Which way each one leaves the junction, and the straightest of them.
@@ -160,12 +178,12 @@ export function pickSpawn(index, px, pz, { near = TRAFFIC.near, far = TRAFFIC.fa
     const road = roads[li];
     const a = pt(road, i - 1), b = pt(road, i);
     const x0 = (a.x + b.x) / 2, z0 = (a.z + b.z) / 2;
-    const dir = rand() < 0.5 ? 1 : -1;
+    const toss = rand() < 0.5 ? 1 : -1, dir = road.one || toss;
     const from = dir > 0 ? a : b, to = dir > 0 ? b : a;
     let dx = to.x - from.x, dz = to.z - from.z;
     const l = Math.hypot(dx, dz) || 1;
     dx /= l; dz /= l;
-    const off = laneOffset(road);
+    const off = laneOffset(road, dir);
     const x = x0 - dz * off, z = z0 + dx * off;
     if (!ok(x, z)) continue;
     return { li, dir, i: dir > 0 ? i : i - 1, x, z, yaw: headingTo(dx, dz) };
@@ -212,7 +230,7 @@ export function nearestLane(index, x, z, yaw = 0) {
       const dir = Math.cos(wrap(fwd - yaw)) >= 0 ? 1 : -1;
       const l = Math.sqrt(l2);
       const ux = (dx / l) * dir, uz = (dz / l) * dir;
-      const off = laneOffset(road);
+      const off = laneOffset(road, dir);
       best = { d, li, dir, i: dir > 0 ? i : i - 1, x: px - uz * off, z: pz + ux * off, yaw: headingTo(ux, uz) };
     }
   });

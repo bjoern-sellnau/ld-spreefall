@@ -2,7 +2,7 @@
 // solids the landmark shapes are assembled from. Everything writes into a Mesh.
 
 import { triangulate, signedArea } from './earcut.mjs';
-import { MAT, FACADE_FLAG } from '../src/shared/constants.js';
+import { MAT, FACADE_FLAG, LINES } from '../src/shared/constants.js';
 
 const TAU = Math.PI * 2;
 
@@ -590,26 +590,16 @@ export function bench(mesh, x, y, z, yaw, opts = {}) {
 // ---------------------------------------------------------------------------
 // Ribbons, for roads, pavements and rails
 
-/**
- * Build a flat strip along a centreline. u runs across the strip in metres from
- * the centre, v runs along it in metres, which is what the lane marking shader
- * wants. yAt(x, z) supplies the ground height.
- */
-export function ribbon(mesh, line, half, mat, yAt, opts = {}) {
-  if (line.length < 2) return;
+/** The two edges of a strip along a line, and how far along it each of their corners is. */
+export function edgesOf(line, half, piece = GROUND_PIECE) {
   // Long straight runs are cut up for the same reason the ground polygons
   // are: a vertex is a sixteen bit offset from its tile and a quad five
   // hundred metres long comes back from that clamp bent. Both edges of the
   // strip are cut at the same places, so the strip stays watertight, and the
   // extra points let a road follow the ground it is laid on.
-  line = subdivideLine(line, opts.piece || GROUND_PIECE);
-  const lift = opts.lift || 0;
-  // A road, a pavement, a railway bed: all of them ground. See groundPolygon.
-  const flags = (opts.flags || 0) | FACADE_FLAG.GROUND;
-  const seed = opts.seed || 0;
-  const left = [], right = [];
+  line = subdivideLine(line, piece);
+  const left = [], right = [], runs = [];
   let run = 0;
-  const runs = [];
   for (let i = 0; i < line.length; i++) {
     const p = line[i];
     const a = line[Math.max(0, i - 1)];
@@ -622,14 +612,63 @@ export function ribbon(mesh, line, half, mat, yAt, opts = {}) {
     left.push([p[0] - dz * half, p[1] + dx * half]);
     right.push([p[0] + dz * half, p[1] - dx * half]);
   }
-  let prevL = -1, prevR = -1;
-  for (let i = 0; i < line.length; i++) {
-    const lY = yAt(left[i][0], left[i][1]) + lift;
-    const rY = yAt(right[i][0], right[i][1]) + lift;
-    const vl = mesh.vertex(left[i][0], lY, left[i][1], 0, 1, 0, -half, runs[i], mat, seed, 0, flags, half * 2, 255);
-    const vr = mesh.vertex(right[i][0], rY, right[i][1], 0, 1, 0, half, runs[i], mat, seed, 0, flags, half * 2, 255);
-    if (i > 0) mesh.quad(prevL, vl, vr, prevR);
-    prevL = vl; prevR = vr;
+  return { line, left, right, runs };
+}
+
+/**
+ * How far the chart along a street runs before it starts over, in metres: a
+ * number of whole dashes (lines.mjs), and no more than can be written down.
+ */
+const CHART_RUN = 900;
+
+/**
+ * Build a flat strip along a centreline. u runs across the strip in metres from
+ * the centre, v runs along it in metres, which is what the lane marking shader
+ * wants. yAt(x, z) supplies the ground height.
+ *
+ * @param {object} opts
+ * @param {number[][]} [opts.paint] what is painted on it, a byte from so many
+ *   metres along it on: stretches in lines.mjs
+ * @param {boolean} [opts.turned] u runs across it the other way
+ * @param {(tri: object[]) => object[][]} [opts.shape] what is to be laid of each
+ *   triangle, in pieces with no dent in them: junctions.mjs
+ */
+export function ribbon(mesh, line, half, mat, yAt, opts = {}) {
+  if (line.length < 2) return;
+  const { line: mid, left, right, runs } = edgesOf(line, half, opts.piece);
+  const { lift = 0, seed = 0, paint, shape } = opts;
+  // A road, a pavement, a railway bed: all of them ground. See groundPolygon.
+  const flags = (opts.flags || 0) | FACADE_FLAG.GROUND | (paint ? FACADE_FLAG.PAINTED : 0);
+  const sides = [[left, opts.turned ? half : -half], [right, opts.turned ? -half : half]];
+  // With lanes on it a street is two strips side by side. Where one bends, the
+  // middle of a piece is not where the middle of the street is.
+  if (paint && paint.some(([, code]) => code & LINES.LANES)) sides.splice(1, 0, [mid, 0]);
+  const across = (i, t, from) => sides.map(([side, u]) => {
+    const a = side[i], b = side[Math.min(mid.length - 1, i + 1)], x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t;
+    const ya = yAt(a[0], a[1]), y = t ? ya + (yAt(b[0], b[1]) - ya) * t : ya;
+    return { x, y: y + lift, z, u, v: (t ? runs[i] + (runs[i + 1] - runs[i]) * t : runs[i]) - from };
+  });
+  const lay = (piece, code) => {
+    const at = piece.map((p) => mesh.vertex(p.x, p.y, p.z, 0, 1, 0, p.u, p.v, mat, paint ? code : seed, 0, flags, half * 2, 255));
+    for (let i = 2; i < at.length; i++) mesh.tri(at[0], at[i - 1], at[i]);
+  };
+  let k = 0, last, from = -1;
+  const on = (next) => {
+    for (let s = 1; s < sides.length; s++) {
+      const [a, b, c, d] = [last[s - 1], next[s - 1], next[s], last[s]], code = paint ? paint[k][1] : 0;
+      if (shape) for (const piece of [...shape([a, b, c]), ...shape([a, c, d])]) lay(piece, code);
+      else lay([a, b, c, d], code);
+    }
+    last = next;
+  };
+  for (let i = 0; i + 1 < mid.length; i++) {
+    const start = CHART_RUN * Math.floor(runs[i] / CHART_RUN);
+    if (start !== from) last = across(i, 0, from = start);
+    for (; paint && k + 1 < paint.length && paint[k + 1][0] < runs[i + 1] - 0.02; k++) {
+      const t = (paint[k + 1][0] - runs[i]) / (runs[i + 1] - runs[i]);
+      if (t > 0) on(across(i, t, from));
+    }
+    on(across(i + 1, 0, from));
   }
 }
 
