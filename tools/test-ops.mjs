@@ -73,6 +73,10 @@ async function run() {
     s.setQuality('low');
     s.startOps();
     s.state.opsTravel = false;
+    // For the whole of this file. Between two checks the game goes on, camps
+    // and demons and all, and somebody they kill in there is down for every
+    // check until one of them stands the run up. What is meant to hurt is
+    // counted where it lands, or god mode is off for that check.
     s.setCheat('godmode', true);
     for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
     const sites = s.campaign.allSites();
@@ -519,7 +523,6 @@ async function run() {
     s.teleport(site.x + 60, site.z);
     for (let i = 0; i < 5; i++) s.fixedForTest(1 / 60);
     const run = s.tactics.live.get(site.id);
-    s.setCheat('godmode', true);
     s.tactics.raiseAlarm(run);
     const sizes = [];
     const real = s.tactics.onCall;
@@ -529,7 +532,6 @@ async function run() {
     const gap = s.tacticsSpec.extreme.gap;
     for (let i = 0; i < 60 * (s.tacticsSpec.callDelay + gap * 6 + 2); i++) s.fixedForTest(1 / 60);
     s.tactics.onCall = real;
-    s.setCheat('godmode', false);
     return { waves: run.waves, sizes, gap };
   });
   await page.evaluate(() => { const s = window.spreefall; s.setCheat('extremeEnemies', false); s.clearConvoys && s.clearConvoys(); });
@@ -654,9 +656,6 @@ async function run() {
   await fresh();
   const convoy = await page.evaluate(() => {
     const s = window.spreefall;
-    // The men out of the jeeps shoot, and this measures them arriving rather
-    // than how long you last against them.
-    s.setCheat('godmode', true);
     const site = s.campaign.allSites()[1] || s.campaign.allSites()[0];
     const run = s.tactics.live.get(site.id);
     s.vehicles.reset();
@@ -700,10 +699,6 @@ async function run() {
     const site = s.campaign.allSites()[1] || s.campaign.allSites()[0];
     const run = s.tactics.live.get(site.id);
     s.vehicles.reset();
-    // On your feet, and staying there: the crew that comes with the tank
-    // shoots as well, and a man they have killed is not shelled.
-    s.combat.revive();
-    s.setCheat('godmode', true);
     s.teleport(site.x + 40, site.z + 20);
     for (let i = 0; i < 5; i++) s.fixedForTest(1 / 60);
     // The second wave: serious.
@@ -723,7 +718,6 @@ async function run() {
     out.hostile = tank.v.hostile;
     out.health = Math.round(s.combat.health);
     out.laid = tank.v.ai ? +Math.abs(tank.v.ai.turretAim - (tank.v.yaw + tank.v.turret)).toFixed(2) : null;
-    s.setCheat('godmode', false);
     // Stood down with the run: nothing of theirs is left in the street.
     s.tactics.clear();
     out.cleared = s.convoys.length === 0 && !s.vehicles.active.some((v) => v.hostile) && !s.vehicles.active.includes(tank.v);
@@ -969,6 +963,10 @@ async function run() {
     const eye = { x: t.x + 20, y: t.y + 1.62 * 3.5, z: t.z };
     const hit = s.soldiers.raycast(eye.x, eye.y, eye.z, -1, 0, 0, 40);
     out.headshot = !!(hit && hit.soldier === t && hit.core);
+    // They wait for the next check, which is about how they come for you: the
+    // game goes on between the two, and a brute that saw you in there has
+    // roared with nobody counting and is too close to do it again.
+    s.soldiers.enabled = false; s.drones.enabled = false;
     return out;
   });
   check('three demons that walk and one that floats, the tyrant three and a half times a man',
@@ -987,11 +985,7 @@ async function run() {
     const charge = s.soldiers.onCharge;
     s.soldiers.onCharge = (d) => { roars++; charge(d); };
     const brute = s.soldiers.active.find((x) => x.demon === 'brute');
-    // The game goes on between the last check and this one. A brute that saw
-    // you in those few pictures has roared already, with nobody counting, and
-    // by the time it would again it is too close to need to.
-    brute.charging = 0;
-    brute.chargeLeft = 0;
+    s.soldiers.enabled = true; s.drones.enabled = true;
     const start = s.soldiers.active.filter((x) => x.demon).map((x) => Math.hypot(x.x - s.player.x, x.z - s.player.z));
     let px = brute.x, pz = brute.z;
     for (let i = 0; i < 60 * 6; i++) {
@@ -1464,6 +1458,7 @@ async function run() {
     out.hip = onScreen();
     s.soldiers.reset();
     // Held up: fire from in front does nothing to you.
+    s.setCheat('godmode', false);
     s.combat.reset();
     const before = s.combat.health + s.combat.shield;
     s.setAim(true);
@@ -1475,6 +1470,7 @@ async function run() {
       vx: -f.x * 30, vy: 0, vz: -f.z * 30, splash: { radius: 2, damage: 30 }, weapon: 'demon' });
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
     out.blocked = s.combat.health + s.combat.shield === before;
+    s.setCheat('godmode', true);
     // Raised just as it arrives: it goes back.
     s.setAim(false);
     for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);

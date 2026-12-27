@@ -394,6 +394,10 @@ async function run() {
   // --- the flamethrower ----------------------------------------------------
   const flame = await page.evaluate(async () => {
     const s = window.spreefall;
+    // From here on there are soldiers about, and machines after them. Somebody
+    // they shoot is down for every check until one of them stands the run up.
+    // Not through the cheats, which marks a run, and that is asked further down.
+    s.combat.godmode = true;
     s.soldiers.enabled = true;
     s.weapon.giveAll();
     const chose = s.weapon.select('flamer');
@@ -570,7 +574,7 @@ async function run() {
     s.soldiers.active.length = 0;
     for (let i = 0; i < 60 * 12; i++) s.machinesTick(1 / 60);
     const standing = s.soldiers.active.filter((x) => x.machine);
-    return {
+    const out = {
       on: s.machines.active,
       wasCheated, cheated: s.cheats.used,
       fog: s.renderer.fogDensity, armageddon: s.renderer.armageddon,
@@ -582,6 +586,9 @@ async function run() {
       slider: Number(slider.toFixed(1)),
       kept: Number(kept.toFixed(2)),
     };
+    // The reset above took it off with the cheats.
+    s.combat.godmode = true;
+    return out;
   });
   check('Rise of the Machines is picked on the title screen', mode.on && mode.timeShown,
     'with the time of day to go with it');

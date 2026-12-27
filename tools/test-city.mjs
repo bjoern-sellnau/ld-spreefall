@@ -816,7 +816,10 @@ async function run() {
   const ram = await page.evaluate(() => {
     const s = window.spreefall;
     s.vehicles.reset();
-    s.soldiers.enabled = false; s.drones.enabled = false;
+    // Whoever gets out of the tank in there has the house coming down on them,
+    // and to somebody who is down the world goes by at a fifth of its speed
+    // until a picture is drawn: what follows would take five times as long.
+    s.setCheat('godmode', true);
     const out = {};
     // How fast the jeep gets on the flat: along the open length of Unter den
     // Linden east of the spawn, eight seconds of full throttle.
@@ -871,7 +874,6 @@ async function run() {
     };
     out.jeep = drive('jeep', walls[0]);
     out.tank = drive('tank', walls[1]);
-    s.soldiers.enabled = true; s.drones.enabled = true;
     return out;
   });
   check('the jeep reaches its top speed, past a hundred and thirty kilometres an hour', ram.top >= 36,
@@ -892,8 +894,7 @@ async function run() {
     const s = window.spreefall;
     const W = await import('/src/engine/world.js');
     const C = await import('/src/shared/constants.js');
-    s.soldiers.enabled = false; s.drones.enabled = false; s.soldiers.reset(); s.drones.reset();
-    // Nor the tank from the frontage above, which nobody is in any more: it
+    // The tank from the frontage above goes, which nobody is in any more: it
     // was still going, and took a hundred and seventy rooms while this ran.
     s.vehicles.reset();
     const w = s.world, d = s.demolition, L = d.lattice, CELL = 4, SOLID = 1, GONE = 2;
@@ -954,7 +955,7 @@ async function run() {
           if (up > 0.6) { air++; high = Math.max(high, up); }
         }
       }
-      out.push({ name, at: blasts[0].slice(0, 2).map(Math.round), rooms, tops, held, hung, roofs, tiles, tris, lie, air, high: +high.toFixed(2), bodies, quiet: +t.toFixed(1), worst: Math.round(worst), rubble: Math.round(d.heaps.volume) });
+      out.push({ name, at: blasts[0].slice(0, 2).map(Math.round), down: !!s.state.death, rooms, tops, held, hung, roofs, tiles, tris, lie, air, high: +high.toFixed(2), bodies, quiet: +t.toFixed(1), worst: Math.round(worst), rubble: Math.round(d.heaps.volume) });
     };
     // Shells landing beside each other.
     runCase('shells', [[300, -60, 10, 900], [312, -52, 10, 900], [322, -66, 10, 900], [306, -74, 10, 900], [316, -60, 12, 1400]]);
@@ -967,12 +968,11 @@ async function run() {
   for (const r of slabs) {
     check({ shells: 'shells landing beside each other leave nothing hanging in the air',
       void: 'and nor does a hole eighteen metres across', warhead: 'and nor does a warhead' }[r.name],
-    r.rooms > 3 && r.held === 0 && r.hung === 0 && r.air <= Math.ceil(r.lie * 0.02) && r.quiet < 39, JSON.stringify(r));
+    r.rooms > 3 && !r.down && r.held === 0 && r.hung === 0 && r.air <= Math.ceil(r.lie * 0.02) && r.quiet < 20, JSON.stringify(r));
   }
   check('and a roof whose room went goes with it rather than hanging over the inside',
     slabs.reduce((n, r) => n + r.tops, 0) > 20 && slabs.every((r) => r.roofs === 0),
     `${slabs.map((r) => r.roofs).join(', ')} pieces of roof left over ${slabs.map((r) => r.tops).join(', ')} top rooms that went`);
-  await page.evaluate(() => { const s = window.spreefall; s.soldiers.enabled = true; s.drones.enabled = true; });
 
   const fly = await page.evaluate(async () => {
     const s = window.spreefall;
@@ -1639,6 +1639,9 @@ async function run() {
       if (!best || hit.t < best.t) best = { t: hit.t, a, d };
     }
     if (!best) return { skip: true, why: 'no frontage to shoot at' };
+    // Somebody who is down looks at themselves from outside, and everything from
+    // here on looks along the camera.
+    if (s.state.death) return { skip: true, why: 'the player is down' };
     s.teleport(s.player.x + best.d.x * (best.t - 13), s.player.z + best.d.z * (best.t - 13));
     s.look(best.a * 180 / Math.PI, 0);
     for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);

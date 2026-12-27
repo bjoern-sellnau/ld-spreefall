@@ -8547,6 +8547,27 @@ any tier, hour and weather, for comparing two states of a shader.
 - So it was the check and not the game. The arsenal suite has cleared the square since the
   same thing happened to it in October; the drones and the cheats do now as well, and the
   drones say what every round met.
+- With that all 16 jobs are green (run 52050234175, 793 of 793 checks), and one of the
+  same suites, run once more here, was red in four places in the city suite: a hole nobody
+  sees in a parked car, soot that is not dark, a wall that is not cut. The player had been
+  shot. The suite starts without soldiers and drones, and two of its checks had switched
+  them on when they were done; from there on anybody might come over the square, and
+  somebody who is down looks at themselves from outside. Killed on purpose before those
+  checks the suite says the same four things with the same numbers. They stay off now.
+- That run showed the next one: `quiet` 40 s after a warhead, which is where the check gives
+  up. The player was down there too, every time: they get out of the tank in the house it
+  has just driven through, the house comes down on them, and the world goes by at a fifth
+  of its speed until a picture is drawn. Alive it is quiet after 4 to 7 s instead of 27 to 40
+  (8 to 12 in the live city, where the house is another one), so the check asks for 20
+  instead of 39, and says whether the player was down.
+- Twice is a pattern, so every suite ran once with something beside it that writes down
+  when the player goes down, what of and through which checks they stay down. It found
+  three more: the drone suite had somebody shot while its pictures were taken, just
+  before the check on dying; the machines had one lying there from the flamethrower to
+  the second launcher; and in the modes a demon got through between two checks and the
+  player was down for seventy two looks, most of Slayer. Soldiers stay off in the first
+  now, and in the other two nobody dies whom no check wants dead. In the arsenal, the
+  interface, the phone, the weather, The Hunt and .BACKDOOR nobody goes down unasked.
 
 ## v2: played at random
 
