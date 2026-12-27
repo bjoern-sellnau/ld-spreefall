@@ -8340,6 +8340,100 @@ any tier, hour and weather, for comparing two states of a shader.
   place: the old ones stand under a tree and in front of a wall since the Dom is
   where the map has it.
 
+## 166. v2: version 1 is still there
+
+- Asked for while version 2 was being put up for merging: could one have both and
+  simply switch. One can. Version 2 is at the address of the site and version 1 in
+  `v1/` under it, as it was on 7 November, with the last commit before version 2.
+- **What one sees.** Both names stand on the title of either version, the one you
+  are in marked, and the pause of either has a line Zu Version 1 or Zu Version 2.
+  Where you stand, which way you look, the hour and the time of year go along,
+  because both have always written those into the address while one plays. So does
+  the game you are in: you come out on its page with that place behind it, and
+  Spielen carries on from there without the flight. That it does not simply carry
+  on by itself is the browser's doing, which [gives no page the
+  mouse](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock)
+  before somebody has clicked in it.
+- Settings, money and campaigns are the same in both and nothing had to be done for
+  it: a browser keeps such things [by the site and not by the
+  page](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage), and
+  version 2 still uses the names version 1 gave them.
+- **Not into a wall.** The two cities differ where the landmarks are, and the address
+  says where one is and not how high, so what is the street in one version, or the air
+  over a roof, can be the inside of a house in the other. Of the places in the middle
+  of the made up city, five metres apart, 40 are in the open in version 1 and in a
+  house in version 2, and 113 the other way round. Whoever is sent into a house now
+  comes out in the nearest street beside it, 3 and 6 metres off on average and at most
+  24, and in a yard only if there is nothing else within 150 m. What tells a yard from
+  a street is whether one can see 70 m in any direction. That holds for every link, so
+  it also gets out who had reloaded the page over a roof or in the hole a warhead had
+  made. Whether a place is in a house is a question the city of version 1 cannot be
+  asked, so it has moved out of the class of the city into `src/engine/outlines.js`,
+  and the page of version 1 asks it from outside.
+- Which of the two you were in last is not remembered. The address says which it is,
+  so a link opens what it says it does, and the plain one is version 2.
+- **No second copy in the tree.** Version 1 is a commit, and `tools/version1.mjs`
+  takes it out of git: `1954094`, which is what was on the site (Pages run
+  42401755767). Its city is built by the tools it had, from the same extracts as
+  that of version 2, so a street that is new is new in both. Not a line of its code
+  is another one. What has to be done to it is done in its page, which gets a style
+  sheet and a script of ours; the tool looks for the two lines they hang on, and
+  where one of them is not there exactly once it stops.
+- **Room.** [A site on Pages may have a
+  gigabyte](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits),
+  and version 1 had 947 MB of that by itself, since its city lay there as the card
+  reads it. The files of it are zipped one by one now. Of the made up city with all
+  81 districts, two of them in full detail as on the site, 701 MB become 224, and
+  with version 2 beside it the site has 404 MB. What the real ones will have is
+  reckoned and not measured: all of the site as it is now comes to 300 MB zipped, by
+  the log of the run above, and version 2 in the same proportion as here would be
+  240. The scales of the deploy (`tools/fit-pages.mjs`, `tools/fit-city.mjs`) have
+  both on them.
+- **Unzipping.** Pages cannot be told that a file is zipped already, because [nobody can
+  set a header there](https://github.com/orgs/community/discussions/54257), so no
+  browser would unzip it by itself. The page does it: `src/engine/zipped.js` stands in front of the browser's own
+  fetch, looks at the first two bytes of whatever comes from `public/`, and sends it
+  through [DecompressionStream](https://web.dev/blog/compressionstreams) if they are
+  those of a zip, or through the inflate of phase 164 where a browser has none. A
+  city that is not zipped, or a server that unzips by itself, comes through as it is.
+  From opening the page to its title are 2.1 seconds with it and 2.1 without, four
+  times each and by turns, on this machine. There is as much to download as before if
+  Pages zips such files on their way by itself, as has been reckoned here so far, and
+  a third of it if it does not. The site cannot be reached from here to look.
+- It has to stand there before version 1 asks for its city, and that is the first
+  thing version 1 does. Scripts that are modules [wait in one line with the deferred
+  ones](https://jakearchibald.com/2017/es-modules-in-browsers/), and those run [in
+  the order they have in the
+  page](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script).
+- **On a home screen** version 1 has a name of its own, and its
+  [scope](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/scope)
+  takes in version 2, because a browser puts its bar over an app that leaves that.
+- **On a phone** on its side the two names stand beside the buttons, because under them
+  there was no room: an iPhone has the bars of its browser there and a hint about them
+  on the title. All of it fits into 667 by 331 pixels, which is what was taken for a
+  small one of those, from memory and not read anywhere.
+- **The deploy** builds both cities at the same time. The step was tried here just as
+  the workflow has it, with all 81 made up districts: 258 seconds and at most 1.2 GB
+  of memory for the two of them, on four processors like those of a runner. If either
+  fails nothing is deployed, and the site stays as it is.
+- Not in it: version 1 gets nothing new, no repairs either, and there is no way from
+  the middle of a flight or a fight in the one to the same moment in the other.
+- Without a `v1/` there is no switch: a clone has none until `npm run v1` has made
+  it, and `version.json` says whether there is one, so nothing asks for a file that
+  is not there.
+- Checks: versions.test.mjs, twelve, for the way there and back, what is unzipped and
+  in how many pieces, and what is done to the page, and three more in
+  indoors.test.mjs for where one comes out. Of 39 faults built in they find all but
+  one, and that one only makes it ask when there is nothing to ask. test-versions.mjs,
+  23 in a browser, goes there and back by itself: the same place, heading, hour, game
+  and difficulty, out of a house in either, the city of version 1 bit for bit the one
+  that was zipped, on the smallest phone too and with a browser that cannot unzip. It
+  has been run against the finished site as well, under a path like the one it has on
+  Pages. In CI it is the thirteenth suite.
+- Screenshots: [the title with both names](screenshots/versions-01-title-2.png),
+  [the same on an iPhone](screenshots/versions-05-phone.png), and [one place in
+  version 1 and in version 2](screenshots/v2-61-one-place-in-both.png).
+
 ## v2: played at random
 
 - When all of it stood, a script that does not know what it is doing played it: it

@@ -32,6 +32,7 @@ import { metaFile } from './fetch-osm.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUB = path.join(ROOT, 'public');
 const INDEX = path.join(PUB, 'world.json');
+const OLD = path.join(ROOT, 'v1');
 
 function walk(dir, out = []) {
   for (const name of fs.readdirSync(dir)) {
@@ -49,8 +50,9 @@ const size = (rel) => {
 
 /**
  * What the published site weighs: the page, the code, the index and every
- * bundle the index lists, which is what tools/build-dist.mjs ships. The code
- * is counted before its comments are stripped, so this errs high.
+ * bundle the index lists, which is what tools/build-dist.mjs ships, and version
+ * 1 beside them if there is one. The code is counted before its comments are
+ * stripped, so this errs high.
  */
 export function siteBytes() {
   let bytes = fs.statSync(path.join(ROOT, 'index.html')).size + fs.statSync(INDEX).size;
@@ -61,6 +63,7 @@ export function siteBytes() {
     bytes += size(d.bin) + size(d.json);
     if (d.lo) bytes += size(d.lo.bin) + size(d.lo.json);
   }
+  if (fs.existsSync(OLD)) for (const f of walk(OLD)) bytes += fs.statSync(f).size;
   return bytes;
 }
 

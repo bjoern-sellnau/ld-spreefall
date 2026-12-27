@@ -1,0 +1,35 @@
+/* Version 1 or version 2. In a file of its own because the page of version 1
+   takes it as well, on top of the styles it had. */
+.versions {
+  display: inline-flex;
+  margin: 1.3rem auto 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+}
+.version {
+  padding: 10px 18px;
+  font: 600 12px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+a.version:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.version.on { background: rgba(226, 201, 141, 0.16); color: var(--accent); }
+/* Under the names the build has less way to go. */
+.versions ~ .buildline { margin-top: 1.2rem; }
+body.touch .version { padding: 18px 22px; }
+@media (max-height: 520px) {
+  .versions { margin-top: 0.9rem; }
+  .versions ~ .buildline { margin-top: 0.9rem; }
+}
+/* A phone on its side is low and wide, and an iPhone has a hint to show there as
+   well: the names stand beside the buttons then, and as high as they are. */
+@media (max-height: 520px) and (min-width: 560px) {
+  #tpmain:not(.hidden) { display: grid; grid-template-columns: 1fr auto auto 1fr; column-gap: 14px; }
+  #tpmain > * { grid-column: 1 / -1; }
+  #tpmain > .playbuttons { grid-column: 2; }
+  #tpmain > .versions { grid-column: 3; }
+  #tpmain > .hint:not(.hidden) + .buildline { margin-top: 0; }
+  .version { display: flex; align-items: center; }
+}

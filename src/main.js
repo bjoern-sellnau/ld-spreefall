@@ -2,6 +2,7 @@
 
 import { createContext } from './engine/gl.js';
 import { World, tileMesh } from './engine/world.js';
+import { openNear } from './engine/outlines.js';
 import { TileManager } from './engine/tiles.js';
 import { Pavement } from './engine/pavement.js';
 import { Camera } from './engine/camera.js';
@@ -59,7 +60,8 @@ import { MACHINE_MUZZLE } from './render/actors.js';
 import { CAST } from './render/rigs.js';
 import { HealthBars } from './ui/healthbars.js';
 import { CompassBar, bearing, distanceLabel } from './ui/compassbar.js';
-import { loadBuildLine } from './ui/version.js';
+import { buildLine, loadBuild } from './ui/version.js';
+import { addSwitch } from './ui/versions.js';
 import { CockpitHud, project as projectPoint, glassClip } from './ui/cockpit.js';
 import { Visor, VISOR } from './ui/visor.js';
 import { Campaign, OPS, SITE } from './game/campaign.js';
@@ -491,6 +493,10 @@ async function main() {
       }
     }
   }
+
+  // Somebody on a roof, in an aircraft or in version 1, which has the landmarks
+  // elsewhere, can be over what is a house here, and the link says only where.
+  if (deepLink) Object.assign(spawn, openNear(world, spawn.x, spawn.z));
 
   renderer.timeOfDay = spawn.tod;
   renderer.dayOfYear = spawn.doy;
@@ -10602,7 +10608,11 @@ async function main() {
   }
   el.newGame.addEventListener('click', () => titlePage('tpmodes'));
   for (const b of document.querySelectorAll('#title .tback')) b.addEventListener('click', () => titlePage(b.dataset.to));
-  loadBuildLine().then((line) => { el.buildLine.textContent = line; });
+  loadBuild().then((v) => {
+    el.buildLine.textContent = buildLine(v);
+    // Version 1 lies beside this one on the site, and here if somebody has made it.
+    if (v && v.v1) addSwitch(2);
+  });
 
   // The hour a game starts at. Rise of the Machines keeps its own, the hour
   // it really is unless moved; the rest start at whatever was last picked on

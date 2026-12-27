@@ -1,4 +1,5 @@
-// Whether a point is in a house, and that nobody and nothing is set down in one.
+// Whether a point is in a house, that nobody and nothing is set down in one, and
+// where somebody comes out who is sent into one.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +8,7 @@ import { Demolition } from '../../src/game/demolition.js';
 import { Soldiers } from '../../src/game/soldiers.js';
 import { Pickups } from '../../src/game/pickups.js';
 import { campSpot } from '../../src/game/tactics.js';
+import { openNear } from '../../src/engine/outlines.js';
 import { town, plan, GROUND } from './town.mjs';
 
 /** The walls of a ring, the way round it is given. */
@@ -97,4 +99,50 @@ test('a camp is not in a hall, however much room there is in it', () => {
   luck(3, () => {
     for (let i = 0; i < 400; i++) assert.equal(campSpot(w, entry, Math.random, 9), null, 'the streets are too narrow for one');
   });
+});
+
+/** A house by itself, a block round a yard of forty metres, and two houses with a slit between them. */
+const quarter = () => town(({ collision }) => {
+  const g = GROUND;
+  walls(collision, plan(100, 100, 140, 130), g - 1, g + 15);
+  walls(collision, plan(40, 180, 120, 260), g - 1, g + 18);
+  walls(collision, plan(60, 200, 100, 240), g - 1, g + 18);
+  walls(collision, plan(200, 100, 230, 130), g - 1, g + 15);
+  walls(collision, plan(231, 100, 261, 130), g - 1, g + 15);
+}, 3);
+const from = (p, x, z) => Math.hypot(p.x - x, p.z - z);
+
+test('who is sent to the street comes out right there, and who is sent into a house beside it', () => {
+  const w = quarter();
+  for (const [x, z] of [[20, 20], [99.8, 115], [80, 220]]) assert.deepEqual(openNear(w, x, z), { x, z }, `at ${x}, ${z} is no house`);
+  for (const [x, z, way] of [[136, 115, 4], [103, 112, 3], [120, 103, 3], [120, 115, 15]]) {
+    const p = openNear(w, x, z);
+    assert.ok(!w.indoors(p.x, p.z), `in the open from ${x}, ${z}`);
+    assert.ok(Math.max(100 - p.x, p.x - 140, 100 - p.z, p.z - 130) >= 0.59, `with room to the wall, at ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`);
+    assert.ok(from(p, x, z) < way + 2.5, `and by the nearest way out, ${from(p, x, z).toFixed(1)} m of ${way}`);
+  }
+  assert.ok(from(openNear(w, 260.7, 129.7), 260.7, 129.7) < 1.1, 'and round the corner of a house its walls have ended');
+});
+
+test('nobody comes out in a yard or a slit while there is a street', () => {
+  const w = quarter(), inBlock = (p) => p.x > 40 && p.x < 120 && p.z > 180 && p.z < 260;
+  const p = openNear(w, 104, 220);
+  assert.ok(!inBlock(p) && from(p, 104, 220) < 20, `the yard was four metres away and the street sixteen: ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`);
+  const q = openNear(w, 104, 220, 12);
+  assert.ok(inBlock(q) && !w.indoors(q.x, q.z), 'the yard is better than the wall, if there is nothing else as far as one looks');
+  const s = openNear(w, 228, 115);
+  assert.ok(!w.indoors(s.x, s.z) && (s.z < 100 || s.z > 130), 'a metre between two houses is no place to stand');
+  assert.deepEqual(openNear(w, 104, 220, 2), { x: 104, z: 220 }, 'and with nowhere to go one stays');
+});
+
+test('nor in the river, nor where the ground has not been loaded', () => {
+  const w = quarter();
+  const but = (o) => ({ waterLevel: w.waterLevel, isLoaded: (x, z) => w.isLoaded(x, z), groundHeight: (x, z) => w.groundHeight(x, z),
+    forEachSegmentTile: (...a) => w.forEachSegmentTile(...a), raycast: (...a) => w.raycast(...a), ...o });
+  assert.ok(openNear(but({}), 138, 115).x > 140, 'a city that has nothing but these will do, and version 1 has them');
+  const wet = openNear(but({ raycast: () => null, groundHeight: (x, z) => (x > 140 ? w.waterLevel - 2 : w.groundHeight(x, z)) }), 138, 115);
+  assert.ok(wet.x < 140 && !w.indoors(wet.x, wet.z), 'the east of it is the river');
+  const gone = openNear(but({ isLoaded: (x) => x < 140.3 }), 138, 115);
+  assert.ok(gone.x < 140.3 && !w.indoors(gone.x, gone.z), 'the east of it is not there yet');
+  assert.deepEqual(openNear(but({ isLoaded: () => false }), 138, 115), { x: 138, z: 115 });
 });

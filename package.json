@@ -11,6 +11,7 @@
     "world:offline": "node tools/fetch-osm.mjs --all --offline && node tools/build-world.mjs --all",
     "world:full": "node --max-old-space-size=12000 tools/fetch-osm.mjs --all --profile=full && node --max-old-space-size=12000 tools/build-world.mjs --all --profile=full",
     "test": "node --test tools/test/*.test.mjs",
+    "v1": "node tools/version1.mjs",
     "build": "node tools/build-dist.mjs",
     "serve": "node tools/serve.mjs",
     "verify": "node tools/verify.mjs",
@@ -26,6 +27,7 @@
     "test:ops": "node tools/test-ops.mjs",
     "test:hunt": "node tools/test-hunt.mjs",
     "test:weather": "node tools/test-weather.mjs",
+    "test:versions": "node tools/test-versions.mjs",
     "clip": "node tools/capture-walk.mjs",
     "all": "npm run world && npm run test && npm run build"
   },

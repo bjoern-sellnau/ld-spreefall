@@ -30,13 +30,15 @@ const TYPES = {
 };
 
 /**
- * What a development page is: the commit checked out and when it was made.
- * The Pages build writes a version.json of its own; this answers in its place
- * when there is none on the disk.
+ * What a development page is: the commit checked out and when it was made, and
+ * whether `npm run v1` has put version 1 beside it. The Pages build writes a
+ * version.json of its own; this answers in its place when there is none on the
+ * disk.
  */
 function devVersion() {
   const git = (args) => { try { return execSync(`git ${args}`, { cwd: ROOT }).toString().trim(); } catch { return ''; } };
-  return { build: 'dev', commit: git('rev-parse --short HEAD'), time: git('log -1 --format=%cI') || null };
+  return { build: 'dev', commit: git('rev-parse --short HEAD'), time: git('log -1 --format=%cI') || null,
+    v1: fs.existsSync(path.join(DIR, 'v1', 'version.json')) };
 }
 
 const server = http.createServer((req, res) => {

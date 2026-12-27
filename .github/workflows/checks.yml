@@ -138,6 +138,7 @@ jobs:
           - { run: test-backdoor, what: Get into the city in .BACKDOOR }
           - { run: test-weather, what: Go out in every weather }
           - { run: test-mobile, what: Play it on a phone }
+          - { run: test-versions, what: Go from version 2 to version 1 and back }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -150,6 +151,21 @@ jobs:
         with:
           name: city
           path: public
+      - name: The day, for the one suite that needs the extract of it
+        if: matrix.run == 'test-versions'
+        run: echo "OSM_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+      - name: Read the OSM extract of the day, if there is one
+        if: matrix.run == 'test-versions'
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: osm-${{ env.OSM_DAY }}
+      - name: Put version 1 beside it
+        # From the same extracts, with its own tools. Without the cache it is
+        # built from the made up extract the repository has, and the suite goes
+        # from one city into another one, which it does not mind.
+        if: matrix.run == 'test-versions'
+        run: node tools/version1.mjs
       - name: Run it
         # The viewpoints are smaller and cheaper than the reference shots taken
         # by hand: the live city is three times the geometry, and a software

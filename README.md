@@ -40,7 +40,8 @@ npm run serve        # http://localhost:8080/
 screenshots in a headless browser and fails on any console error, `npm run
 test:ui` drives the whole game layer through a real browser, `npm run
 test:combat` fights drones in one and checks the damage, the cover and the
-memorial's force field, and `npm run clip` records the walk. `npm run build` writes a `dist/` folder that can be copied onto GitHub Pages,
+memorial's force field, `npm run test:versions` goes from version 2 to version 1
+and back, and `npm run clip` records the walk. `npm run build` writes a `dist/` folder that can be copied onto GitHub Pages,
 Cloudflare Pages, or any static host. There is nothing to run on the server.
 
 A fresh clone has Mitte and nothing round it. Three checks, two in `npm run
@@ -92,6 +93,21 @@ cheat menu as well, at any time.
 edge with **Weiter**, **Grafik**, all seven games (one click starts it where
 you stand, with no title and no flight in) and **Hauptmenü**. Esc again
 carries on.
+
+### Version 1 and version 2
+
+Version 1, the game as it was on 7 November 2026, is on the same site, in
+[`v1/`](https://bjoern-sellnau.github.io/ld-spreefall/v1/). Under the buttons on
+the title of either is **Version 1 | Version 2**, and in the pause of either
+**Zu Version 1** or **Zu Version 2**. You come out where you stood, looking the
+same way at the same hour, on the page of the game you were in; **Spielen**
+carries on from there. Where the other version has a house in that place, you come
+out in the street beside it. Settings, money and campaigns are the same in both.
+
+A clone has only version 2 at first. `npm run v1` takes version 1 out of the git
+history, builds its city with the tools it had and puts it in `v1/`, a few seconds
+for Mitte; from then on `npm run serve` has the switch, and `npm run build` takes
+it along.
 
 ## Controls
 
@@ -1736,6 +1752,7 @@ tools/
   terrain.mjs        the ground height field
   build-world.mjs    the whole pipeline, tiling and the binary bundle
   build-dist.mjs     produces dist/
+  version1.mjs       version 1 out of the git history, to lie beside this one
   verify.mjs         headless screenshots and console error check
   test-ui.mjs        headless test of the game layer
   test-combat.mjs    headless test of the shooter, in a real browser
@@ -1973,6 +1990,10 @@ on comes down.*
 ![A warhead](docs/screenshots/v2-26-warhead.png)
 *A warhead over the centre, eight seconds after.*
 
+![One place in version 1 and in version 2](docs/screenshots/v2-61-one-place-in-both.png)
+*Pariser Platz in version 1 and in version 2, with the pause open and the way to the
+other one in it.*
+
 ![A tornado](docs/screenshots/v2-27-tornado.png)
 *Extreme weather, announced, and shelters to get under.*
 
@@ -2001,8 +2022,9 @@ The live site is at <https://bjoern-sellnau.github.io/ld-spreefall/>.
 
 The Pages source is **GitHub Actions**, so `.github/workflows/pages.yml` is what
 publishes it. On every push it runs the unit tests, fetches a live OpenStreetMap
-extract from the Overpass API, builds the world bundle and `dist/`, and deploys
-that. The runners can reach Overpass, so **the deployed city is real map data**,
+extract from the Overpass API, builds the world bundle of version 2 and that of
+version 1 (`tools/version1.mjs`, zipped, because both have to fit into a gigabyte)
+and `dist/`, and deploys that. The runners can reach Overpass, so **the deployed city is real map data**,
 not the offline fallback described above. The Overpass fetch takes three to five
 minutes, which is most of the run. The `Record which source was used` step prints
 which dataset the build actually got, so a silent fallback cannot go unnoticed.
