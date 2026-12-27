@@ -16,14 +16,14 @@ the sound and the data pipeline are all written from scratch.
 
 | | |
 |---|---|
-| Rendering | raw WebGL2, own shaders, own matrix maths, own scene graph |
+| Rendering | raw WebGL2, own shaders, own matrix maths, own scene graph; two renderers, one that a phone can run and one with weather in the sky, light that bounces and wet streets that mirror (see [Graphics](#graphics)) |
 | Physics | own capsule character controller against a 2D segment world |
 | Combat | own hitscan raycasting against the same world, own flight AI |
 | Audio | raw Web Audio API, every sound synthesised at run time |
 | Map data | OpenStreetMap, parsed and triangulated by our own code |
 | Shipped as | one HTML file, JS modules, one bundle per district, no backend |
 | Extent | Berlin, out to the city boundary, 1,718 km2 in 81 districts, one in memory at a time |
-| Payload | the code, the index and the district you are standing in: 4.69 MB over the wire for the city built here, 8.89 MB for the heaviest district of the real one |
+| Payload | the code, the index and the district you are standing in: 4.01 MB over the wire for the city built here, 0.73 MB of it the code; about 7.9 MB with the real Mitte in its place |
 | Difficulty | easy, normal and hard, with shields that come back |
 | Third party code at run time | none |
 
@@ -40,13 +40,18 @@ npm run serve        # http://localhost:8080/
 screenshots in a headless browser and fails on any console error, `npm run
 test:ui` drives the whole game layer through a real browser, `npm run
 test:combat` fights drones in one and checks the damage, the cover and the
-memorial's force field, and `npm run clip` records the walk. `npm run build` writes a `dist/` folder that can be copied onto GitHub Pages,
+memorial's force field, `npm run test:versions` goes from version 2 to version 1
+and back, and `npm run clip` records the walk. `npm run build` writes a `dist/` folder that can be copied onto GitHub Pages,
 Cloudflare Pages, or any static host. There is nothing to run on the server.
+
+A fresh clone has Mitte and nothing round it. Three checks, two in `npm run
+test:districts` and one in `npm run test:cheats`, want to go into the district next
+door: `npm run world:offline` makes all 81 up and builds them, in about five minutes.
 
 ### All of Berlin at full detail, on your own machine
 
-The deployed city has the detail of Mitte only in the middle, because GitHub
-Pages will not publish a site over a gigabyte. On a machine of your own every
+The deployed city has the detail of Mitte in the middle and in as many districts
+round it as the deploy gets done (see below). On a machine of your own every
 district can be built at tier 0, with the block tier for the fast travel
 flight to pass over:
 
@@ -59,11 +64,13 @@ npm run serve
 |---|---|
 | Fetch | two hours or so, nearly all of it waiting on Overpass; districts bigger than three kilometres a side are asked for in pieces |
 | Build | about half an hour; the biggest district needs about 3.5 GB of memory |
-| Disk | five to eight gigabytes in `public/` |
+| Disk | about a gigabyte in `public/`, reckoned from Mitte; it was five to eight before a district travelled packed |
 | Browser | a desktop with its own graphics card; the game holds three of the biggest district at once, up to 1.5 GB |
 
 The deploy builds the standard city and then moves districts up to tier 0 from
-the middle outward for as long as the site stays under 950 MB
+the middle outward, for eight minutes, as long as the site stays under 950 MB,
+because GitHub Pages will not publish one over a gigabyte, and none that takes
+more than 64 MB in memory, because a phone has to hold three of them
 (`tools/fit-pages.mjs`). `--profile=` on `tools/fetch-osm.mjs` and
 `tools/build-world.mjs` picks the city; `--tier=` and `--over=` set one
 district by hand. A comparison of the same street at either tier is in
@@ -71,10 +78,10 @@ district by hand. A comparison of the same street at either tier is in
 
 ## The title
 
-The start page is the name, a line on what this is, **Neues Spiel**, and
-the build it is (`build 263 | 24.10.2026 um 01:30`, Berlin time: the run
-number and the time of the Pages build, or `dev` and the last commit on a
-local server). Neues Spiel lists the seven games (Berlin Phototour, Rise of
+The start page is the name, a line on what this is, **Neues Spiel**,
+**Grafik**, and the version and build it is (`Version 2.0 | build 263 |
+24.10.2026 um 01:30`, Berlin time: the run number and the time of the Pages
+build, or `dev` and the last commit on a local server). Neues Spiel lists the seven games (Berlin Phototour, Rise of
 the Machines, Just a Walk, Tactics, Slayer, The Hunt, .BACKDOOR); picking one
 opens its page with what it is, what can be set for it (the time of day it
 starts at and the weather for every game, the difficulty where anybody is
@@ -83,8 +90,26 @@ always one page back. The time of day and the weather can be set in the
 cheat menu as well, at any time.
 
 **Esc** in the street pauses: the world stops and a bar runs down the left
-edge with **Weiter**, all seven games (one click starts it where you stand,
-with no title and no flight in) and **Hauptmenü**. Esc again carries on.
+edge with **Weiter**, **Grafik**, all seven games (one click starts it where
+you stand, with no title and no flight in) and **Hauptmenü**. Esc again
+carries on.
+
+### Version 1 and version 2
+
+Version 1, the game as it was on 7 November 2026, is on the same site, in
+[`v1/`](https://bjoern-sellnau.github.io/ld-spreefall/v1/). Under the buttons on
+the title of either is **Version 1 | Version 2**, and in the pause of either
+**Zu Version 1** or **Zu Version 2**. You come out where you stood, looking the
+same way at the same hour, on the page of the game you were in; **Spielen**
+carries on from there. Where the other version has a house in that place, you come
+out in the street beside it. Settings, money and campaigns are the same in both.
+Version 1 is the lighter of the two: on the processor here, which has to draw for
+itself, a picture at `low` takes 1.1 to 1.8 times as long in version 2.
+
+A clone has only version 2 at first. `npm run v1` takes version 1 out of the git
+history, builds its city with the tools it had and puts it in `v1/`, a few seconds
+for Mitte; from then on `npm run serve` has the switch, and `npm run build` takes
+it along.
 
 ## Controls
 
@@ -115,7 +140,7 @@ with no title and no flight in) and **Hauptmenü**. Esc again carries on.
 | R | reload; with the bow in hand, the head on the next arrow: plain, fire, poison or explosive |
 | J | in Tactics and Slayer, the journal: every district, and the camps or nests given back, or given back harder |
 | driving | W forward, S back, A D steer, Shift brake, left mouse fires; drive into a wall fast enough and you go through it |
-| flying | it flies where you look; W S throttle (a fighter holds it), A D turn, Space climbs, right mouse drops |
+| flying | it flies where you look; W S throttle (a fighter holds it), A D turn, left mouse the gun, right mouse rockets; a helicopter climbs on Space and comes down on Shift |
 | F4 | debug overlay |
 | V | free travel: pick a place on the map and fly there |
 | Q | back to the weapon you had before; in The Hunt, the suit's armour |
@@ -127,7 +152,7 @@ with no title and no flight in) and **Hauptmenü**. Esc again carries on.
 | ^ (left of 1), or B on a pad | a kick; in the air, a flying kick |
 
 | `spreefall.debugMode(n)` in the console | 1 material, 2 normals, 3 uv, 4 world position, 5 material id, 6 detail fade, 7 view distance |
-| F1 F2 F3 | quality tier: low, medium, high |
+| F1 F2 F3 F8 | quality tier: low, medium, high, ultra; it stays that way the next time (see [Graphics](#graphics)) |
 
 ### On a phone
 
@@ -142,7 +167,8 @@ tap it again), reload, jump, use, the weapon before and after, and hit. Further
 out, what belongs to where you are: slow motion; the phone's two hacks (named
 as the card names them) and the blackout in .BACKDOOR; armour, cloak, grenade,
 visor and heat in The Hunt, and the draw weight with the bow; brake in a car,
-up and down in a helicopter, the rocket pod, dash and view in a mech, and out;
+rockets, up and down in a helicopter, rockets in a fighter, the rocket pod,
+dash and view in a mech, and out;
 and blow, while there are charges down. Along the top: pause, the map, the
 cheats, and three dots with every other key: the number row, the weapons of
 their own, the kick, travel, photo, the journal, sound, help, full screen,
@@ -165,11 +191,57 @@ starts a quality tier down and holds at most half a gigabyte of districts.
 ![The three dots: every other key](docs/screenshots/mobile-04-drawer.png)
 ![The Hunt on a phone: the suit on the buttons](docs/screenshots/mobile-09-hunt.png)
 
-Getting within 40 m of one of the eleven landmarks slides in a card with its
-name and a sentence of history. Find all eleven and you get a completion screen
+Getting within 40 m of one of the twelve landmarks slides in a card with its
+name and a sentence of history. Find all twelve and you get a completion screen
 with the time taken and the distance walked. The URL always carries your
 position, heading and time of day, so a link opens exactly the view you were
 looking at.
+
+## Graphics
+
+There are two renderers in here. The first is the one this game was built
+with: it draws every surface with its light on it, once, and a phone can do
+that. The second came with version 2. It writes down first what every point of
+the picture is made of, and works out the light afterwards, in two dozen passes
+over the screen, which is how it can afford clouds that throw their shadow over
+the city, light that goes on bouncing off a pale wall, a wet street that mirrors
+the shop across it and sixty lamps at once.
+
+| Tier | Key | What draws | Meant for |
+|---|---|---|---|
+| Niedrig | F1 | the first renderer, at 0.72 of the screen each way | phones and old machines |
+| Mittel | F2 | the first renderer at 0.9, with smooth edges, a glow round what is bright, more lamps and more trees | tablets and older laptops |
+| Hoch | F3 | the second renderer at 0.7, put together to the full size out of several frames | laptops |
+| Ultra | F8 | the second renderer at the full size, with grass twice as far out, more smoke, finer shadows and a shadow from every lamp | a strong card |
+
+**Automatisch** is where it starts: a phone at medium, a browser that has to
+draw with the processor at low, a card known to be strong at ultra, anything
+else at high. Then the first seconds are measured, and a tier that is too slow
+is given up for a lower one. What it came to counts for two weeks on that
+card, so the next visit does not stutter through it again. A tier picked by
+hand, on the page or with its key, is never taken back.
+
+**Grafik**, on the title and in the pause, opens all of it down the left edge,
+with the city beside it drawn as it is set at that moment: the tiers, the
+resolution from half to all of what the tier has, whether the picture may be
+drawn smaller for a while when it stutters, and a box for each of these.
+
+| Box | Without it | From tier |
+|---|---|---|
+| Schatten | nothing throws a shadow of the sun or the moon | low |
+| Rauch und Staub | dust, smoke and the clouds of a blast are gone; fire, poison gas, steam, tornadoes and the cloud of a warhead stay, because one has to see those | low |
+| Schein um helles Licht | lamps and fires end where they end | medium |
+| Wolken | the sky is only air | high |
+| Spiegelungen | wet streets, windows and the Spree show the sky and not the city | high |
+| Lichtstrahlen im Dunst | the sun comes through no gaps, and lamps have no halo | high |
+| Dunkle Ecken und Fugen | every corner has all of the sky | high |
+| Licht, das Wände zurückwerfen | shade has only the colour of the sky | high |
+| Gras | lawns are painted on | high |
+| Filmkorn und Linse | no grain and no fringe of colour at the rim | high |
+
+A card or a driver that will not take the second renderer draws the upper
+tiers with the first, as well as that can. How it all works, and where every
+formula is from, is in [docs/PLAN.md](docs/PLAN.md), 151 to 158.
 
 ## Staying alive
 
@@ -235,8 +307,8 @@ field nothing can be damaged. A blast there or one that reaches into it brings
 no stele down, digs no crater, sets no tree alight and leaves no scorch mark,
 while the street outside the circle comes down as it would anywhere else. The
 field is a low dome of hexagons, faint until something lands on it and then lit
-from the point of the hit outward. It is enforced in the shader, the baked
-ruins, the collision and the ground alike, and the combat test checks each.
+from the point of the hit outward. It is enforced for the walls, the ground,
+the picture of both and what you bump into, and the combat test checks each.
 
 What is under the hood:
 
@@ -465,8 +537,8 @@ The two destruction switches are separate because the two halves of a blast
 are separate: a warhead with the buildings switch off digs its crater in a
 square where every frontage is still standing, and with the ground switch off
 it brings the block down onto a street that stays level. Both are honoured by
-the picture, by the collision and by the ruin that is written into the city
-afterwards, so what you walk on is always what you can see.
+the picture and by the collision, which are put together from the same list, so
+what you walk on is always what you can see.
 
 What the seven gore switches actually are:
 
@@ -479,12 +551,11 @@ What the seven gore switches actually are:
   against the ground height field once they are not, which is a deliberate
   trade: a raycast per chunk per frame with forty in the air is half a
   millisecond nobody here has.
-- **Ragdoll** is a rigid body, not a jointed one, and the README says so rather
-  than implying a solver that is not there. The whole figure takes the angular
-  momentum of the shot, tumbles about its feet, leaves the ground, lands and
-  slides to a stop. Which way it turns comes from where the hit landed relative
-  to the way they were facing. It settles onto its back or its face, because
-  those are the two stable ways to lie.
+- **Ragdoll** throws the whole figure with the momentum of the shot: it leaves
+  the ground, lands and slides to a stop. For the game that is one rigid body.
+  What you see of it has joints: a man who is let go of is fifteen points with
+  weight on sticks of a fixed length, his knees and elbows bend one way only,
+  and he lies the way he fell. That much is so with the switch off as well.
 - **Blood** is dark and heavy and gone in half a second, with a mist that hangs
   for a moment. It is nearly black rather than bright red, because blood on a
   grey street at four in the afternoon is, and the bright version looks like
@@ -616,11 +687,10 @@ seconds of charge. Each one reaches out at everybody it passes on the way
 down and lands the way the cannon's own shot does, a green flash the width
 of a street and a tendril to everybody in reach that a wall does not hide.
 
-The skeleton is real geometry rather than a texture. The soldier mesh carries
-a ribcage, a spine, a pelvis, a skull and limb bones inside the body, and the
-vertex shader collapses one set of parts or the other to nothing depending on
-how burnt they are, so a person and a skeleton are the same mesh and the same
-draw call.
+The skeleton is real geometry rather than a texture: a skull, a spine, ribs, a
+pelvis and every long bone, of whoever it is, the demons too. It moves with the
+bones that move the body, so it is in the same pose, and it is drawn as soon as
+the fire has eaten a hole to see it through.
 
 ## Spree Fall Tactics
 
@@ -844,12 +914,14 @@ three cells and what you have taken so far.
   moment and wants the phone kept on them; look away and it is lost, and the
   battery with it. What you take is kept between visits.
 - **Traffic.** Cars and yellow double deckers drive the real streets round
-  you in the right hand lane, take the next street at the end of one, keep
-  their distance, stop for anybody standing in the road, and the buses pull
-  in every so often. Pointed at a car, the phone shows its plate and who it
-  is registered to: **Q** stalls it dead in the road, **E** takes its
-  throttle and sends it flat out at whatever is ahead of it. Pointed at a
-  bus: **Q** stops it, **E** opens its doors and lets its passengers off.
+  you in the middle of a lane of their own, leave one way streets alone from
+  the wrong end, take the next street at the end of one, keep their distance,
+  stop for anybody standing in the road, and the buses pull in every so often.
+  One car in ten is a taxi, in ivory with a sign on its roof. Pointed at a
+  car, the phone shows its plate and who it is registered
+  to: **Q** stalls it dead in the road, **E** takes its throttle and sends it
+  flat out at whatever is ahead of it. Pointed at a bus: **Q** stops it,
+  **E** opens its doors and lets its passengers off.
   Two that meet crash, and a car hits whoever it drives into. **F** at a
   car in the traffic throws the driver out and it is yours.
 - **Crime.** Every half minute or so somebody near you snatches a bag and
@@ -914,10 +986,12 @@ visits, because it is a choice about what you came for rather than a setting.
 ## The people who live here
 
 In Just a Walk the streets have somebody on them. They are soldiers in the one
-sense that matters to the engine, which is the walking, the ground under them,
-the capsule you can hit and the single draw call; everything else about them is
-about fifteen lines. They carry nothing, wear no helmet, have a coat in one of
-four colours picked per person, and walk from somewhere to somewhere else. A
+sense that matters to the game, which is the walking, the ground under them and
+the capsule you can hit; everything else about them is about fifteen lines.
+There are four sorts of them, in a jacket, in a coat with a bag, in a hooded one
+with a rucksack and somebody older with a cap and a beard, no two in quite the
+same colours or of the same height, and they walk from somewhere to somewhere
+else. A
 shot inside seventy metres, a blast, or anything arriving in a sphere of light
 sends every one of them running straight away from it for seven seconds, and
 then they go back about their business. They are not in the fight, nothing
@@ -959,8 +1033,8 @@ saw was a tank reversing.
 |---|---|
 | Jeep | 24 m/s, light, a mounted gun on the back |
 | Tank | 12 m/s, two and a half thousand health, one shell every two and a half seconds |
-| Helicopter | hovers; space climbs, right mouse holds the rockets |
-| Fighter | 180 m/s, and it stops flying below 38 |
+| Helicopter | hovers; Space climbs, Shift comes down, a gun and a rocket every half second |
+| Fighter | 180 m/s, and it stops flying below 38; a cannon out to 1.5 km and a rocket every 0.9 s that leaves with the fighter's own speed |
 
 Destroyed, none of them goes up at once. It catches, burns for three
 seconds with the fire climbing higher, and then the tank goes: a fireball
@@ -993,10 +1067,11 @@ catch fire and they go up.
 
 Everything with wheels or tracks keeps a damage model, and shows it.
 
-- A round stops in the box the vehicle stands in, so a car is cover and a
-  shot over its roof misses. It leaves a hole with a ring of bare metal
-  round it in the side it went into, up to fifteen a side, and pushes the
-  panel in only a little. Above the waistline it takes the glass with it.
+- A round stops in the bodywork of a car and in the box anything bigger
+  stands in, so a car is cover and a shot over its roof misses. It leaves a
+  hole with a ring of bare metal round it where it went in, twelve on a car
+  and up to fifteen a side on the others, and pushes the panel in only a
+  little. Above the waistline it takes the glass with it.
 - The windscreen is laminated, two sheets on a plastic film: hit, it
   crazes white and stays in its frame. The side and rear windows are
   toughened and go all at once into small pieces, leaving the frame empty.
@@ -1009,15 +1084,20 @@ Everything with wheels or tracks keeps a damage model, and shows it.
   under 15 % it is on fire and burns down by itself until it goes up.
 - It takes most of a magazine from the rifle to set a car or a jeep
   alight, about three for a bus, and a tank does not notice.
-- A parked car is part of the street, so it shows a hit as glass coming off
-  and smoke as it runs down, and goes up as it always has.
+- A car that has gone up is a shell: no paint, no glass and no tyres left on
+  it, down on its rims, and three in four have lost a wheel. What flew off it
+  lies about.
+- All of that goes for the cars at the kerb as well, and a burnt one is still
+  there when you come back to that part of town.
 
 In .BACKDOOR the road blockers take part: a car driven into them is stopped
 dead and its nose pushed in, and blockers coming up under a car standing
 over them go into its floor and throw it, nose up, back off the row. The
 posts stand no more than 1.2 m apart, so there is always one under a car.
 
-![A car shot through the side](docs/screenshots/backdoor-09-shot-car.png)
+![Shot, and burnt out](docs/screenshots/v2-47-shot-and-burnt.png)
+*One that has been shot at, and what a fire leaves of the next.*
+
 ![Thrown by the blockers](docs/screenshots/backdoor-11-thrown-car.png)
 
 ## Free travel
@@ -1097,7 +1177,8 @@ metres across round where it was announced.
 
 Shelter is a roof: a bus shelter (glass, a bench and the stop's green H on
 yellow) or a kiosk's awning, one every hundred and thirty metres or so of
-street, the passages of the Brandenburg Gate, any other roof over the way
+street where the pavement has room for it, the passages of the Brandenburg
+Gate, any other roof over the way
 (a canopy, an arcade), or the inside of a vehicle or a mech. Under it you are
 out of all four, except the very core of a tornado; the rain stops round you
 there, and a line under the warning says whether where you stand keeps it
@@ -1111,56 +1192,83 @@ or a kiosk down, and then it shelters nobody.
 
 ## Destruction
 
-Buildings come down, and the ground craters. This section used to say the
-opposite, and the reasoning for that is still in `docs/PLAN.md`, because the
-constraint that drove it has not changed: the city is baked into per tile
-vertex buffers at build time, and nothing here rebuilds geometry in the middle
-of a frame. What happens instead is that the vertex shader bends the city
-around a short list of collapse sites.
+A house comes down because nothing holds it up any more, and only that part of
+it. The city is still baked into per tile vertex buffers at build time and the
+bundles still know nothing about storeys or rooms, so the game reads them back
+out of the triangles while nobody is shooting: the city is ruled in columns
+four metres square, each with the storeys of the house on it, which makes a
+cell about a room.
 
-- **A building comes apart in stages, from the top.** Damage accumulates on a
-  22 m grid, about the width of one Berlin apartment block. Each step takes
-  another quarter off: the shader cuts the building back to the share of its
-  own height that is left, so at a quarter gone it is the top quarter that is
-  missing and the storeys below it are still a building with windows in them.
-  Five rockets into the same frontage take it from standing to a heap, one
-  piece at a time, and each step throws its own rubble off the line it broke
-  at and makes its own noise.
-- **A collapse pulls what is above the cut down onto what is below it** and
-  pushes it outward, with a per vertex scatter, so a facade folds into a heap
-  rather than squashing flat. The normals go to vertical, the render goes to
-  broken concrete and brick dust, and the lit windows go out, but only for the
-  part that moved. The shadow pass runs the same displacement, or a flattened
-  building would go on casting a standing shadow. A big collapse rolls
-  outward from its middle rather than dropping flat.
-- **The collision follows, partway through the fall rather than at the end**,
-  so you are never stopped by a wall that is visibly no longer there. Walls
-  are stored as one quad per building edge and an edge can be thirty metres
-  long, so the first time a collapse touches a tile its long walls are cut
-  into five metre pieces; otherwise a whole facade would open up or not
-  depending on which side of the blast its midpoint happened to be. Each piece
-  then loses its own height, measured from what it was before any of this
-  started.
-- **A warhead craters the ground, and the crater is nothing like the size of
-  the blast.** A hundred and seventy metres of blast digs a hole thirty six
-  metres across and eleven deep, with a ring of thrown up ground around the
-  lip and flat street again well inside the collapse. The collision height
-  field is dug with the same profile the vertex shader draws, so a crater you
-  can see is a crater you can walk into. Small blasts do not crater at all:
-  the ground mesh is a 12.5 m grid, so a hole eight metres across would have
-  no vertices to move and would be an invisible trap in the collision.
-- **The rubble has weight.** A lump of concrete lands once and stays where it
-  fell; a lighter piece skips. Whatever is still sliding rolls as it goes, and
-  the roll is what takes the last of the speed out of it. Pieces come off the
-  line the building broke at rather than out of the ground, and they pile up
-  towards the middle of a collapse rather than lying flat across it.
-- **Sixteen sites at once.** A new collapse that overlaps an old one grows it
-  rather than taking a slot, and when all sixteen are taken the nearest one
-  swallows the new one. Nothing is ever evicted, because evicting a site would
-  stand a flattened building back up. An undamaged city leaves the count at
-  zero and the vertex shader skips the loop entirely, so nobody pays for this
-  until they have knocked something down.
-- The memorial does not come down, by the same rule as everything else.
+- **A room stands if its weight has a way to the ground**, straight down or
+  across to the next column that does: two rooms in brick and stone, four in
+  concrete and glass. Brick arches over a gap, concrete slabs stick out a
+  little past what holds them. Shoot the corner out of a ground floor and the
+  corner above it comes down and the rest of the house stays. What hangs on a
+  room that cannot carry it makes it creak for a second or two, and then it
+  tears off.
+- **Damage is done to rooms, and it adds up.** A rocket opens two or three
+  rooms of a brick house and one of a concrete one, a grenade one now and
+  then, a burst of fire leaves dents and holes, and five rockets into one
+  front take it apart where they land and nowhere else.
+- **You see into what is left.** Where a room beside a gap still stands there
+  is its floor, broken off, its ceiling, how thick the wall is, and somebody's
+  wallpaper. The break shows bricks, blocks of stone, or concrete with the
+  steel sticking out of it. A shell hole is a hole for the eye, for a bullet
+  and for you.
+- **What falls is a body.** Rooms come down with the windows still in them and
+  are crushed from below as they land; slabs of the front fly, turn over,
+  knock a corner and come to lie on the slope. They take the next house with
+  them if they hit it, or a car, or whoever is standing there. A tower whose
+  foot has been shot away on one side goes over that side in one piece.
+- **It leaves a heap**, a third of the volume of the house, which slides until
+  it lies no steeper than rubble does. It is ground from then on: you climb
+  it, a tank climbs it, a shell goes off on it. The larger pieces on top are
+  cover until somebody shoots them away too.
+- **Holes in the street** are cut into the ground itself, in edges short enough
+  for the size of the hole, from a metre or so across to the thirty six metres
+  of a warhead. The slabs, setts or asphalt are gone from them, what is left
+  round the edge has cracked and lies askew, and under it is sand. A deep one
+  beside a house takes its footing.
+- **The bytes a tile came with are never written to.** What has gone is kept
+  as a list and the tile is put together from the two whenever the list
+  changes, the picture and the walls you bump into from the same one. A
+  district you leave and come back to is as you left it.
+- The memorial does not come down, unless you are inside its field to do it,
+  and it is whole again when you have gone.
+
+Where the numbers come from, what is a source and what is a choice, and what
+went wrong on the way is in `docs/PLAN.md`, phase 157.
+
+## Smoke, dust and fire
+
+A puff of smoke is a body, not a blur. When the game loads it builds sixteen of
+them out of little cubes and works out, for each, how much light comes back from
+the right, the left, above, below, the front and the back. When one is drawn, the
+light that is really there is taken apart the same way: the sun, as far as the
+houses and the rest of the cloud let it through, the sky above, the street below
+and the fire beside it.
+
+- **It goes where smoke goes.** A puff takes in the air it is pushed through, so
+  it grows by fifteen parts in a hundred of its way, slows down and thins out.
+  From that alone a small one stops where it is and a large one rolls down the
+  street, the wind bends a column over, and what is hot rises. Dust goes round
+  houses and up their fronts.
+- **Fire is soot that glows**, in the colour and at the brightness of something
+  that hot, and a moment later it is only soot. Every fire is also a lamp: it
+  lights the street, the fronts, the smoke over it and the wet road.
+- **A cloud is one thing.** It is dark underneath and on the side away from the
+  sun, and at the two upper tiers it throws a shadow. Walk into it and it closes
+  round you.
+- A warhead's cloud is a ring that rolls itself up and draws its stem after it,
+  with a wall of dust going out along the streets. A house coming down pushes the
+  air under it out to all sides. A rocket leaves a line across the sky, a
+  flamethrower throws a liquid that burns, and a tornado hangs out of the cloud it
+  comes from.
+- There is only as much of it as the machine can take: what is counted is how
+  many screens of it lie one over the other, from the front, and what nobody
+  would see behind all the rest is left out.
+
+Where the numbers come from is in `docs/PLAN.md`, phase 158.
 
 ## Trees burn
 
@@ -1194,9 +1302,8 @@ sets light to whatever is in it and goes on burning it afterwards. The second
 trigger throws a wall. It is a line of fire eleven metres across that leaves
 you and runs away at a jogging pace, following the ground as it goes, up a
 kerb and down into a crater, burning what it passes over and leaving the road
-itself alight behind it for eleven seconds. The wall is not geometry: it emits
-flame particles along its length, the same way every other fire here is drawn,
-so it costs nothing on the card.
+itself alight behind it for eleven seconds. The wall is not geometry: it is made
+of the same burning puffs as every other fire here.
 
 The incendiary bomb on B is the same idea thrown: a modest blast and then a
 ring of burning pools, so a street is on fire for the next half minute rather
@@ -1209,7 +1316,8 @@ A second way to play the same city, picked on the title screen along with the
 time of day. The sky goes the colour of a dead screen, warheads come down
 every two or three seconds somewhere on the skyline, and the things on the
 street are steel skeletons with one red eye each, which hum while they look
-for you and fire a beam when they find you. Nothing in it is a new enemy
+for you and fire a beam from the end of their rifle when they find you. Nothing
+in it is a new enemy
 type: a machine is a soldier with a different body, a different gun and no
 skin, because the soldier already knows how to take cover behind a real wall
 and how to lose you when you break line of sight, and that behaviour is the
@@ -1304,7 +1412,7 @@ diagonal pairs, each about its own root.
 
 ## The city is eighty one districts
 
-Mitte at full detail is 4.40 MB over the wire and 6.5 square kilometres;
+Mitte at full detail is 3.22 MB over the wire and 6.5 square kilometres;
 Berlin out to the city boundary is 1,718 square kilometres of lattice, and at
 Mitte's detail that would be hundreds of megabytes. So the city is cut into
 districts, built one at a time, thinned with distance from the middle, and
@@ -1337,7 +1445,7 @@ standing on a boundary arrives whole in both.
 
 | tier | where | districts | what it carries |
 |---|---|---|---|
-| full | Mitte | 1 | every building, landmark models, stelae, windows, 33 point height field |
+| full | Mitte | 1 | every building, landmark models, stelae, windows, pavements with kerbs, 33 point height field |
 | near | next door | 4 | buildings over 40 m2, simplified footprints, windows, 17 point field |
 | block | out to the ring | 19 | buildings over 120 m2, flat roofs, no windows, driving roads only, 9 point field |
 | outline | the rest of the city | 36 | buildings over 250 m2, 5 point field |
@@ -1371,11 +1479,25 @@ between are at different tiers.
 **What it weighs.** All of Berlin at these tiers is 304 MB deployed and 107 MB
 over the wire, measured on 13 October 2026 with every one of the eighty one
 districts built from the live extract: 102,691 buildings over 1,717 square
-kilometres, which is 0.062 MB of download per square kilometre. None of that
-is what a player downloads. What comes down before you can walk is the code,
-the index and the district you are standing in: 4.69 MB for the eight built
-here, and 8.89 MB for the biggest district in the real city, with most at two
-to five.
+kilometres, which is 0.062 MB of download per square kilometre. That was before
+woods and landmarks, and before a district travelled packed; it has not been
+weighed as a whole since. None of it is what a player downloads. What comes down
+before you can walk is the code, the index and the district you are standing in:
+4.01 MB for the city built here.
+
+**It travels packed.** A corner of the city is twenty bytes of quite different
+things, and one behind the other they are noise to a packer. So each kind of
+number travels by itself, and only what has changed since the corner before
+(`src/shared/pack.js`), and what comes of that is zipped. Nothing is lost by it:
+the builder unpacks every district again and stops if one byte is another. Mitte
+is 3.22 MB that way, where it would be 10.63 as it lies in memory with a zip over it.
+A worker takes it apart while the loading screen is up, in about 0.15 seconds.
+
+**It is simpler from afar.** Past 190 metres a tile is drawn with fewer
+triangles between the corners it has, past 490 and 1,150 with fewer still, so
+that nothing is off by more than about a pixel. The lists for that are worked out
+by a worker when a district lands (`src/engine/afar.js`), and nobody downloads
+them.
 
 There was a hard ceiling on that number, 25 MB a district, carried over from
 the brief. It is gone. It never bound anything, because the biggest district
@@ -1396,25 +1518,31 @@ build runs on the offline fallback described below. The deploy has no such
 limit: GitHub Actions fetches the live Overpass extract on every push, and the
 site at the link above is built from it. They are not the same city.
 
-| | offline fallback | deployed, live OSM |
+| | offline fallback | live OSM |
 |---|---|---|
-| Source | 1.47 MB of generated OSM XML | 22.78 MB from overpass-api.de |
-| Buildings | 1,672 | 3,354 |
-| Street | 44.3 km | 364.1 km |
-| Trees | 3,728 | 5,582 |
+| Source | 1.85 MB of generated OSM XML | 33.21 MB from overpass-api.de |
+| Buildings | 1,624 | 3,135 |
+| Street | 41.8 km | 340.8 km |
+| Trees | 7,003 | 7,514 |
 | Stelae | 2,711 | 2,711 |
-| Triangles | 132,397 | 413,173 |
-| Payload | 9.42 MB, 2.28 MB gzipped | 21.33 MB, 7.90 MB gzipped |
+| Triangles | 694,205 | 1,200,712 |
+| Over the wire | 3.22 MB | 7.10 MB |
+| In memory | 27.43 MB | 48.50 MB |
+
+Mitte alone, both of them, measured on 26 December 2026. Before the landmarks were
+built stone by stone and a district travelled packed, the live one had 741,881
+triangles and was 13.56 MB over the wire.
 
 Everything this project knows about Berlin that OpenStreetMap does not is in
-`tools/berlin-facts.mjs`: the surveyed footprints of the landmarks, the eleven
-card texts, and the size and count of the stelae. `tools/annotate.mjs` attaches
+`tools/berlin-facts.mjs`: how high and of what kind the landmarks are, the
+card texts, and the size and count of the stelae; `tools/footprints.mjs` has their
+outlines, as OpenStreetMap had them in December 2026. `tools/annotate.mjs` attaches
 those facts to whatever extract the build was handed, and it prefers the real
-feature every time. On the live extract it finds 21 of the 23 landmarks already
-mapped and gives them their proper shapes on their real footprints, adds the two
-it cannot find, and hangs the stelae field on the memorial outline that OSM
-already draws. Only where the data has nothing does a surveyed footprint get
-used as it stands.
+feature every time: the one that has the right size and the right name and is near
+enough. On the live extract it finds all 21 landmarks and gives them their proper
+shapes on their real footprints, and hangs the stelae field on the memorial outline
+that OSM already draws. Only where the data has nothing does a surveyed footprint
+get used as it stands.
 
 This matters more than it sounds. Every piece of curated content rides on those
 facts, including the force field: the game finds the memorial through the
@@ -1434,16 +1562,9 @@ work, because the shadow line under a projecting band is what makes a frontage
 read as relief. Only in the middle, where you walk: it costs a quarter of the
 triangles of that district and is only worth that from the pavement.
 
-**A shell opens the wall it goes off against.** A hole is a `discard` inside
-the same ragged noise edge the shader already drew the soot with, so the rim
-and the scorching are the same shape and it reads as torn rather than cut. The
-tiles round a blast are drawn a second time inside out, which is what fills
-the hole with the inside of the building instead of the sky. Measured by
-drawing the frame twice, once with the hole and once with the same scar at
-nought: 2.31 m of hole and 40.5 per cent of the frame different between them.
-Two limits worth knowing: the hole is in the picture only, so the collision
-still has the wall whole and a shot through it stops, and it lives as long as
-the sixteen most recent blast marks. What is permanent is the collapse.
+**A shell opens the wall it goes off against.** For good, and in the
+collision as well as in the picture: the room behind it is there to be seen
+and to be shot through. How that works is under Destruction above.
 
 **The city streams.** Walking into another district used to be a card and a
 wait. The neighbour now comes down while you are still nine hundred metres
@@ -1487,6 +1608,48 @@ survives distance, since the card averages a mip chain down for free and a
 fractal noise run per pixel has to be faded out instead. Still nothing
 downloaded: 2.6 MB of bytes computed in a fifth of a second.
 
+**What you hold.** Every weapon has a shape of its own and hands on it, some
+25,000 triangles of both, and there is no model file either: a small workshop
+(`src/render/forge.js`) mills, turns, cuts and moulds each one when it is
+wanted, takes the edges off it and works out the shade between its parts. And
+it is worked. A magazine leaves with the hand that pulls it, shells go in one
+after the other and only as many as are missing, two barrels break in the
+middle, a cylinder swings out, a string is drawn and the limbs of the bow give.
+In the suit of The Hunt the arms are the suit's, and with its cloak on you see
+through them and through what they hold.
+
+**Who is out there.** Soldiers, machines, passers by, demons and what comes down
+in The Hunt have a body each, up to 78,000 triangles of it, and there is no
+model and no recorded movement behind them either. They are put together out of
+simple solids that run into each other where they touch (`src/render/sculpt.js`),
+on 23 bones, and how they walk is worked out while they do it: a foot that is
+down stays where it is, steps are as long and as many as have been measured of
+people, the hips turn to where one goes and the chest to what one looks at. A
+rifle is held with both hands and points at you before it goes off, and the shot
+leaves the end of it.
+
+**The cars.** Six sorts, from a small one to a van, in the shares and the colours
+they have on German streets, and taxis. A sort is a page of measures and a few
+lines, out of which a coachbuilder (`src/render/coach.js`) makes the bodywork
+while the game runs, in four finenesses. Gaps, lamps and grilles are drawn on it
+by formula, so they are sharp from a hand's breadth. The paint has flakes under a
+clear coat, a window is looked through into a room with seats, a wheel and whoever
+drives, and the plates are ones Berlin could give out. A car stands on its four
+wheels and its body on springs: it leans on a kerb, dips when it brakes and rocks
+when it is hit. Those at the kerb are the same cars as those that drive past.
+
+**The landmarks.** Nineteen of them are built the way a mason would, by
+`tools/masonry.mjs` and what stands on it: walls with openings in them, mouldings,
+columns of the three orders with their flutes and capitals, doors, domes, letters.
+Each is as large as its sources say, from the Gate with its quadriga, its metopes
+and its two gatehouses to the ramps in the dome of the Reichstag, the mosaic of the
+Siegessäule and the king on his horse in front of the Alte Nationalgalerie. The
+statues are modelled out of the same clay as the people. The shader knows how a
+stone was dressed, what the rain has done to it and where copper turns green. You
+walk up the steps, stand between the columns and go through the Gate, and a round
+is stopped by stone where you see stone and by nothing else. Which measure is from
+which source, and what is by eye, is in [docs/PLAN.md](docs/PLAN.md), phase 163.
+
 **What stands on the street.** Lamp posts every forty five metres, alternating
 sides the way they do here, cars parked at the kerb down the quieter streets,
 and a bench or a bin at the odd corner. None of it is in the map: OpenStreetMap
@@ -1500,6 +1663,19 @@ nothing stands inside anything else: a piece that would land on a car, a lamp
 or a tree is dropped, which is 178 of them across Mitte. It costs 75,000
 triangles there, against 188,000 for the city it stands in, and it is on in
 the middle tier only, like the relief.
+
+**Woods are planted.** A tree in OpenStreetMap is a node, and in Berlin the
+nodes are mostly street trees; a wood is an area (`natural=wood` or
+`landuse=forest`), and the build used to read none. What the map says is
+wooded is now planted on a grid laid over the whole city, 59 trees a hectare,
+13 to 22 metres tall so the crowns close, clear of the paths, the water and the
+buildings, and around any tree somebody has mapped. The Grosser Tiergarten,
+which is about two thirds woody ground (Rohner 2008), gets groves where the map
+leaves its ground unsaid, until it is that wooded. Past the distance trees are
+drawn whole, they are drawn as their crown alone out to 0.7, 1.1 or 1.6 km by
+the quality tier, so a wood stays a wood across a park and from the air. See
+[before](docs/screenshots/tiergarten-03-before-air.png) and
+[after](docs/screenshots/tiergarten-04-after-air.png).
 
 **The shape of a building is what OpenStreetMap says it is.** Height or
 levels, `building:part` pieces instead of the envelope around them,
@@ -1523,19 +1699,18 @@ downloaded textures and no downloaded models anywhere in this project:
 - Facades are generated in the fragment shader from a per building random seed
   and the building's own storey count, so a five storey block gets five rows of
   windows in its own rhythm, with shopfronts on the ground floor and lit windows
-  at night. Landmarks get a separate monumental treatment: taller arched
-  openings on a wider pitch and a rusticated base.
-- Landmark silhouettes are assembled from primitives to match the real building:
-  twelve Doric columns and the quadriga on the Gate, four corner towers and
-  Foster's glass dome on the Reichstag, a copper dome and four turrets on the
-  Cathedral, a tapering concrete shaft with a sphere and an antenna on the
-  Fernsehturm.
+  at night.
+- Landmarks are reckoned out stone by stone when the city is built, on the outline
+  the map has of them: see above.
 - The 2711 stelae of the Holocaust Memorial are placed on Eisenman's grid inside
   the real outline, on an undulating floor sampled from smooth noise, so the
   field rises past your head as you walk into the middle of it.
-- Roads draw their own lane markings, kerbs and cobblestones; water animates two
-  wave trains and reflects the sky; trees are instanced billboards with a real
-  trunk.
+- Main streets have lines between their lanes and a bar where one has to wait,
+  painted by formula from a byte the ground carries; quiet ones have none. A
+  pavement has a granite kerb, small stones at the kerb and by the houses and
+  large slabs on their corners between them, as Berlin lays it, and it stops where
+  another street crosses. Water animates two wave trains and reflects the sky;
+  trees are instanced billboards with a real trunk.
 - Water comes from the water areas in the data, a long canal or river put
   together from the pieces it is mapped in, and where a river or canal has
   only its centreline, a band of water its width (the `width` tag, or 30 m
@@ -1565,21 +1740,38 @@ tools/
   fetch-osm.mjs      Overpass client, retry with exponential backoff, caching
   synth-osm.mjs      the offline fallback dataset, in the same OSM XML schema
   berlin-facts.mjs   the surveyed coordinate table
+  footprints.mjs     the outlines of the landmarks, read off the map
   osm-xml.mjs        our own OSM XML reader, one forward pass, no library
   earcut.mjs         our own ear clipping triangulator with hole support
-  geometry.mjs       extrusion, roofs, ribbons, and the landmark primitives
-  landmarks.mjs      the bespoke shape for each building people came to see
+  geometry.mjs       extrusion, roofs, ribbons, lamps
+  landmarks.mjs      who builds which of the buildings people came to see
+  masonry.mjs        walls, openings, mouldings, columns, doors, letters
+  palace.mjs         porches, cornices, balustrades, domes, stairs, roofs
+  gate.mjs, reichstag.mjs, cathedral.mjs, towers.mjs, temples.mjs, domes.mjs,
+  brick.mjs          the landmarks themselves
+  statues.mjs        whoever stands on them, thinned out by thin.mjs
+  lines.mjs          lanes, lines and stop bars
+  junctions.mjs      what is left of a street or a pavement where another crosses
   terrain.mjs        the ground height field
   build-world.mjs    the whole pipeline, tiling and the binary bundle
   build-dist.mjs     produces dist/
+  version1.mjs       version 1 out of the git history, to lie beside this one
   verify.mjs         headless screenshots and console error check
   test-ui.mjs        headless test of the game layer
   test-combat.mjs    headless test of the shooter, in a real browser
 src/
-  shared/            constants the pipeline and the runtime both import
+  shared/            constants the pipeline and the runtime both import, and how
+                     a district is packed
   engine/            maths, GL plumbing, tile streaming, controller, input, loop,
-                     and the world raycast the shooting is built on
-  render/            renderer, sun position, drones, sparks and the viewmodel
+                     the world raycast the shooting is built on, what takes a
+                     district apart (unwrap.js, inflate.js) and what makes it
+                     simpler from afar (afar.js), both on a worker
+  render/            the first renderer, sun position, drones, sparks, smoke, the
+                     lamps, the tiers, what the graphics page sets, the
+                     weapons with the hands that hold and work them, and
+                     everybody else with a body and what moves it
+  render/next/       the second renderer: its passes, the sky and its weather,
+                     trees, grass and the signs over the shops
   shaders/           all GLSL, as JS template strings
   game/              landmarks, minimap, audio, photo mode, intro, URL state,
                      and the shooter: drones, weapon, combat rules, effects
@@ -1591,13 +1783,15 @@ The world is cut into 100 m by 100 m tiles. Each tile carries an interleaved
 vertex buffer at 20 bytes a vertex, an index buffer, a collision blob and a tree
 instance list, all inside one `world-<district>.bin`, with
 `world-<district>.json` listing the offsets and `world.json` indexing the
-districts.
+districts. The file itself is packed and zipped (`src/shared/pack.js`); what
+follows is what it is once it has been taken apart, and how a bundle from before
+that lies on the server.
 
 ```
 offset  type        meaning
 0       int16 x3    position, tile local, quantised at 1/64 m
 6       int8  x4    normal, plus a vertex ambient occlusion term
-10      uint16 x2   uv in units of 1/32 m
+10      int16 x2    uv in units of 1/32 m
 14      uint8       material id
 15      uint8       facade palette index in the low six bits, variation above
 16      uint8       storeys
@@ -1623,24 +1817,27 @@ capture, which the verification run writes.
 ### The build
 
 ```
-parsed 1.52 MB: nodes 10852  ways 1760  relations 5
-features: buildings 1673  roads 67  areas 1  water 2  green 7  rails 2  trees 3746
-geometry: 599587 vertices, 263051 triangles, 1662 buildings, 2711 stelae,
-          3699 trees, 790 lamps, 1013 cars, 72 seats and bins, 43.9 km of road
+parsed 1.85 MB: nodes 14587  ways 1743  relations 9
+features: buildings 1635  roads 74  areas 1  water 2  green 7  rails 2  trees 5935
+geometry: 1262400 vertices, 694205 triangles, 1624 buildings, 2711 stelae,
+          7003 trees, 776 lamps, 937 cars, 65 seats and bins, 41.8 km of road
 tiles           646 of 34 by 19 (646 non empty)
-world-core.bin  16.68 MB
-world-core.json 0.16 MB
-over the wire   4.40 MB gzipped
-max tile        827.5 kB, 15842 triangles
-mean tile       23.6 kB
-built in        3.0 s
+world-core.bin  3.20 MB
+world-core.json 0.18 MB
+over the wire   3.22 MB gzipped
+in memory       27.43 MB
+max tile        847.8 kB, 26235 triangles
+mean tile       39.9 kB
+built in        23.8 s
 ```
 
-That is Mitte, which is the district you land in. It has doubled in triangles
-since the first version of this table: the relief, the street furniture and
-the surface maps all went into it, and the download went from 2.28 MB to 4.40.
-There is no ceiling on that number any more, only the question of whether the
-wait and the frame rate are still something you would sit through.
+That is Mitte, which is the district you land in. It has five times the
+triangles of the first version of this table, two thirds of them in nineteen
+landmarks, which is also what nearly all of the 24 seconds go into. The download
+went from 2.28 MB to 4.89, to 11.06 with the landmarks, and back to 3.22 when a
+district began to travel packed. There is no ceiling on that number any more, only
+the question of whether the wait and the frame rate are still something you would
+sit through.
 
 ### Frame rate
 
@@ -1650,22 +1847,32 @@ roughly two orders of magnitude slower than any real graphics chip. They are
 reported because they are what was actually measured, and because they set a
 floor: everything below is what a pure software rasteriser managed.
 
-| Viewpoint | triangles in view | draw calls |
-|---|---|---|
-| Pariser Platz | 31,459 | 125 |
-| Through the Gate | 64,800 | 162 |
-| Unter den Linden | 21,508 | 79 |
-| Inside the stelae field | 39,274 | 46 |
-| The Reichstag across the lawn | 33,521 | 75 |
-| Under the Fernsehturm | 7,468 | 42 |
-| Gendarmenmarkt | 16,845 | 53 |
+Triangles in view, and draw calls, on each of the four [tiers](#graphics):
 
-Software rasteriser, 1600 by 900: 3 to 5 fps.
+| Viewpoint | low | medium | high | ultra |
+|---|---|---|---|---|
+| Pariser Platz | 151,486 in 69 | 161,790 in 108 | 167,175 in 227 | 169,019 in 229 |
+| Through the Gate | 160,547 in 92 | 186,844 in 115 | 231,597 in 195 | 243,016 in 200 |
+| Unter den Linden | 104,160 in 74 | 143,855 in 101 | 244,266 in 166 | 283,672 in 176 |
+| Inside the stelae field | 123,207 in 76 | 161,458 in 107 | 189,603 in 235 | 208,945 in 237 |
+| The Reichstag across the lawn | 159,597 in 86 | 182,970 in 126 | 359,938 in 241 | 644,457 in 252 |
+| Under the Fernsehturm | 58,991 in 56 | 62,365 in 75 | 200,369 in 123 | 455,582 in 131 |
+| Gendarmenmarkt | 186,267 in 80 | 222,352 in 131 | 291,446 in 240 | 310,286 in 248 |
+| Unter den Linden at night | 118,646 in 71 | 200,412 in 110 | 288,982 in 230 | 320,975 in 239 |
+
+What makes the difference above medium is trees with leaves and lawns with
+grass. The shadow maps take another 50 to 130 calls, and the two upper tiers 22
+to 24 passes over the screen.
+
+One frame of a street with shops at 1280 by 720, drawn by the processor: 124 ms
+at low, 191 ms at medium, 1.2 seconds at high and 2.2 at ultra. The upper tiers do
+their work for every point of the picture, which is what a graphics chip is
+built for and a processor is not.
 
 `npm run verify` also reads each frame back at 64 by 36 and describes it: how
 much of it is lit, how many tones are in it, and what share of neighbouring
-pixels differ enough to count as an edge. A city frame runs from 15 to 52 per
-cent edges, so a frame under five per cent fails the run. This is not
+pixels differ enough to count as an edge. A city frame runs from 35 to 61 per
+cent edges at ultra, so a frame under five per cent fails the run. This is not
 decoration. The Reichstag viewpoint spent weeks pointing at the inside of a
 generated building, with a wall a hundred millimetres from the camera, and the
 screenshot went on being saved and never looked at. Edges rather than colour,
@@ -1674,16 +1881,16 @@ first version of this check called Pariser Platz empty.
 
 **No measurement on real hardware, and none on a phone.** The build environment
 has no GPU and no device to test on, so the 60 fps on integrated graphics and
-30 fps on a mid range phone that the brief asks for are unverified. What the
-project does instead is make the budget explicit and keep the geometry inside it:
-under 65,000 triangles and under 170 draw calls in view at any time, one draw
-call per tile, no per object uniform updates beyond a tile origin, two shadow
-cascades rather than four, and an automatic quality tier chosen from the measured
-median frame time over the first three seconds. The shooter adds four draws to
-that, whatever is happening: one instanced call for every drone in the air and
-one more for their shadows, one for every spark in the world, and one for the
-weapon in your hands. Anyone with a GPU can run
-`npm run verify` and replace this section with real numbers.
+30 fps on a mid range phone that the brief asks for are unverified, and so is
+how fast the upper tiers are on a card of their own. What the project does
+instead is keep to a budget and let the machine have the last word: one draw
+call per tile, no per object uniform updates beyond a tile origin, 20 bytes a
+point for everything the second renderer writes down, a picture that is drawn
+smaller while it stutters, and a tier that is picked by the median frame time
+of the first three seconds. What there is of smoke is counted in layers over the
+screen, not in clouds, and what is over the tier's share is left out from the
+back. The graphics page says how many pictures a second there are and at what
+size, so anyone with a card can see what this section cannot say.
 
 Three things in here were found by measuring rather than by looking, and they are
 worth naming because each of them was invisible until something was checked:
@@ -1702,69 +1909,115 @@ worth naming because each of them was invisible until something was checked:
 
 ## Screenshots
 
+These are at `ultra` and drawn by a processor, so they show what the renderer
+does and not how fast. The city in them is the synthetic one this repository
+builds without a network connection, not the real one the site serves.
+
 ![Pariser Platz](docs/screenshots/01-pariser-platz.png)
-*The spawn, on Pariser Platz looking west at the Gate.*
+*The spawn, on Pariser Platz looking west at the Gate, towards evening.*
+
+![The Brandenburg Gate before and now](docs/screenshots/v2-49-gate-before-and-now.png)
+*The Gate as it was up to phase 162, and as it is.*
+
+![The quadriga](docs/screenshots/v2-50-quadriga.png)
+*The quadriga. Every figure in the city is modelled when the city is built.*
+
+![The Reichstag before and now](docs/screenshots/v2-51-reichstag-before-and-now.png)
+*The Reichstag, before and now.*
+
+![Gendarmenmarkt](docs/screenshots/v2-53-gendarmenmarkt.png)
+*Gendarmenmarkt from above: the Konzerthaus between the two domes.*
+
+![A street before and now](docs/screenshots/v2-56-street-before-and-now.png)
+*A street before and now: lines, a kerb, and the pavement of Berlin.*
+
+![Traffic in its lanes](docs/screenshots/v2-58-traffic.png)
+*Five lanes, and traffic that keeps to them.*
+
+![The Tiergarten](docs/screenshots/v2-12-park.png)
+*The Tiergarten, with leaves on its trees and grass that grows.*
+
+![A shop](docs/screenshots/v2-11-shops.png)
+*A shop has a room behind its window, and what is in it depends on the shop.*
+
+![A wet street at night](docs/screenshots/v2-06-wet-night.png)
+*Rain at night: every lamp is a light, and the street gives it back.*
 
 ![The stelae field](docs/screenshots/04-memorial.png)
-*Inside the field of 2711 stelae, on the undulating floor.*
+*Inside the field of 2711 stelae, on the undulating floor, under the force
+field that keeps the fighting out.*
 
-![The Fernsehturm](docs/screenshots/08-tower-over-the-roofs.png)
-*The Fernsehturm over the roofs, with the Cathedral dome on the left.*
+![Nine weapons](docs/screenshots/v2-33-weapons.png)
+*Nine of the fifty one. Every one is made when it is wanted, hands and all.*
 
-![Unter den Linden at night](docs/screenshots/09-night.png)
-*Unter den Linden after dark, with the windows lit.*
+![Six of them being loaded](docs/screenshots/v2-34-loading.png)
+*Two shells for two barrels, six chambers tipped empty, one more for the tube, a
+magazine, a rocket from the front, a bolt for the crossbow.*
 
-![Contact over Pariser Platz](docs/screenshots/combat-01-contact.png)
-*Four drones over Pariser Platz, with the Gate behind them.*
+![The suit](docs/screenshots/v2-36-suit.png)
+*The Hunt at night: in the suit, with its armour up, and hidden by it.*
 
-![The force field over the memorial](docs/screenshots/field-01-dome.png)
-*Inside the memorial the weapon is holstered and the screen says why.*
+![Six of those one meets](docs/screenshots/v2-38-everybody.png)
+*Six of the eleven one can meet: a soldier, a machine, two passers by, a ghoul
+and a brute.*
 
-![Soldiers on Pariser Platz](docs/screenshots/combat-05-soldiers.png)
-*Soldiers working across Pariser Platz, with a banana on the cobbles.*
+![Four passers by](docs/screenshots/v2-39-passers-by.png)
+*The four passers by there are. Coat, skin and hair go by who it is.*
 
-![Pickups on Pariser Platz](docs/screenshots/combat-06-pickups.png)
-*All five pads on the square: ammunition, a medical kit, quad damage,
-ultrashield and overload, with two of them running on the chips bottom left.*
+![Demons in the evening](docs/screenshots/v2-40-demons.png)
+*Demons in the evening. The one behind is six metres tall.*
 
-![The cheat menu](docs/screenshots/cheat-01-menu.png)
-*The cheat menu, with the run already marked bottom right.*
+![A fight at night](docs/screenshots/v2-42-night-fight.png)
+*A shot leaves the end of the weapon one sees, and lights up the street.*
+
+![Six sorts of cars](docs/screenshots/v2-44-six-sorts.png)
+*The six sorts of cars there are, one of them a taxi, and one driving past.*
+
+![Two streets before and now](docs/screenshots/v2-43-boxes-and-cars.png)
+*The same streets with the cars they had, and with those they have.*
+
+![Rain at night](docs/screenshots/v2-45-rain-at-night.png)
+*Traffic in the rain at night.*
+
+![A car on fire at dusk](docs/screenshots/v2-48-car-on-fire.png)
+*A car on fire at dusk, a moment after it has gone up.*
+
+![A blast in a house](docs/screenshots/v2-23-blast.png)
+*Two seconds after thirty metres of blast: smoke is lit from six sides, dust
+rolls down the street and what was a house is rubble one can climb.*
+
+![The rooms behind a front](docs/screenshots/v2-18-rooms.png)
+*What stands after a hit has rooms in it, and what has nothing left to stand
+on comes down.*
+
+![A warhead](docs/screenshots/v2-26-warhead.png)
+*A warhead over the centre, eight seconds after.*
+
+![One place in version 1 and in version 2](docs/screenshots/v2-61-one-place-in-both.png)
+*Pariser Platz in version 1 and in version 2, with the pause open and the way to the
+other one in it.*
+
+![A tornado](docs/screenshots/v2-27-tornado.png)
+*Extreme weather, announced, and shelters to get under.*
+
+![The graphics page](docs/screenshots/v2-30-graphics.png)
+*The graphics page, with the game going on beside it. The number of pictures a
+second is that of a processor drawing them.*
 
 ![Putting a warhead somewhere](docs/screenshots/cheat-02-targeting.png)
 *Picking a target. The gold circle is the memorial, the dashed ring around it
 is where the blast may not reach, and the red circle is the blast itself.*
 
-![A warhead down Unter den Linden](docs/screenshots/cheat-03-warhead.png)
-*Half a kilometre east, a few seconds after.*
-
-![The Gate, half down](docs/screenshots/city-01-collapse.png)
-*Two rounds into the Gate. The colonnade has gone and the quadriga is on the
-cobbles, the blocks either side have lost their upper storeys, and the rest of
-the square is untouched.*
-
-![The Gate, flattened](docs/screenshots/city-04-flattened.png)
-*Three more rounds into the same place.*
-
 ![Vehicles on Pariser Platz](docs/screenshots/city-05-vehicles.png)
-*A jeep, a tank, a helicopter and a fighter, parked on the square.*
+*A jeep, a tank, a helicopter and a fighter, parked on the square, as the first
+renderer draws them, which is what `low` and `medium` look like.*
 
-![Cobbles in a low sun](docs/screenshots/surface-01-ground.png)
-*Sett at eight in the morning. Every stone has its own slope, out of a map
-built when the page loaded, and the grain carries into the middle distance
-instead of going smooth at thirty metres.*
-
-![A street with things on it](docs/screenshots/street-01-furniture.png)
-*A side street in Mitte: cars at the kerb and a lamp post standing beside
-them.*
-
-![Flying across the city](docs/screenshots/city-03-travel.png)
-*Free travel, halfway across: three hundred metres up over the roofs of Mitte,
-with Unter den Linden running through it.*
-
-The rest are in [docs/screenshots](docs/screenshots), and
+The rest are in [docs/screenshots](docs/screenshots); the ones whose names
+begin with `v2-` are the new renderer's and
+[docs/PLAN.md](docs/PLAN.md) says what each of them is of.
 [docs/media/gate-to-tower.webm](docs/media/gate-to-tower.webm) is the eleven
-second walk from the Gate down Unter den Linden to the foot of the Fernsehturm.
-`npm run clip` records it, straight from the page.
+second walk from the Gate down Unter den Linden to the foot of the Fernsehturm,
+in version 1. `npm run clip` records it, straight from the page.
 
 ## Deploying
 
@@ -1772,8 +2025,9 @@ The live site is at <https://bjoern-sellnau.github.io/ld-spreefall/>.
 
 The Pages source is **GitHub Actions**, so `.github/workflows/pages.yml` is what
 publishes it. On every push it runs the unit tests, fetches a live OpenStreetMap
-extract from the Overpass API, builds the world bundle and `dist/`, and deploys
-that. The runners can reach Overpass, so **the deployed city is real map data**,
+extract from the Overpass API, builds the world bundle of version 2 and that of
+version 1 (`tools/version1.mjs`, zipped, because both have to fit into a gigabyte)
+and `dist/`, and deploys that. The runners can reach Overpass, so **the deployed city is real map data**,
 not the offline fallback described above. The Overpass fetch takes three to five
 minutes, which is most of the run. The `Record which source was used` step prints
 which dataset the build actually got, so a silent fallback cannot go unnoticed.
@@ -1781,11 +2035,12 @@ which dataset the build actually got, so a silent fallback cannot go unnoticed.
 The other way to publish this repository is **Deploy from a branch**, where
 GitHub serves the branch contents as they are and the Actions workflow never
 deploys. That path needs the built bundle in the repository rather than
-gitignored, which is why `public/world.bin` and `public/world.json` are committed
-and there is a `.nojekyll` at the root. They are redundant now that Actions does
-the deploying. They are also build output, so as long as they are kept, run
-`npm run world` and commit the result after changing anything under `tools/`, or
-a branch served site would go on serving the old city.
+gitignored, which is why Mitte (`public/world-core.*`) and the index
+(`public/world.json`) are committed and there is a `.nojekyll` at the root. The
+unit tests stand on that Mitte too, and the Actions run them before they build
+anything. It is build output, so run `npm run world` in a fresh clone and commit
+the result after changing what is built under `tools/`, or a branch served site
+would go on serving the old city.
 
 To host it anywhere else: run `npm run build` and copy `dist/`. There is no
 backend, no environment variable, and no build step at the far end.
@@ -1799,6 +2054,8 @@ PNG that photo mode saves, because screenshots travel further than the page does
 
 Any derived database produced from this data must be released under the ODbL. The
 geometry in `public/world.bin` is a produced work in ODbL terms: it is generated
-from OSM data and is distributed with the attribution above.
+from OSM data and is distributed with the attribution above. The outlines of the
+landmarks in `tools/footprints.mjs` are map data themselves, read off OpenStreetMap
+on 25 December 2026, and are under the ODbL and not under the licence of the code.
 
 The code in this repository is offered under the MIT licence.

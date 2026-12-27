@@ -58,6 +58,46 @@ test('at the end of a road it takes the one that begins there, and turns round w
   assert.deepEqual([back.li, back.dir], [0, 1]);
 });
 
+test('where lanes are painted it drives in the middle of one that goes its way', () => {
+  for (const [n, w] of [[2, 7], [3, 10.5], [3, 16], [4, 14], [5, 17.5], [6, 21], [4, 11]]) for (const one of [0, 1, -1]) {
+    const road = { w, lanes: n, one }, pitch = w / n, mine = Math.floor(n / 2 + 0.5);
+    for (const dir of one ? [one] : [1, -1]) {
+      // Counted from the right hand edge of whoever goes along the line.
+      const place = (w / 2 - laneOffset(road, dir) * dir) / pitch, lane = Math.floor(place);
+      assert.ok(Math.abs(place - lane - 0.5) < 1e-9, `${n} lanes, ${one}, ${dir}: ${place}`);
+      assert.ok(lane >= 0 && lane < n);
+      if (!one) assert.equal(lane < mine, dir > 0, `${n} lanes: ${lane} going ${dir}`);
+      assert.ok(laneOffset(road, dir) >= 0 && laneOffset(road, dir) <= Math.max(3.6, pitch));
+    }
+  }
+  // Where none are it is as it always was.
+  for (const w of [5, 7, 8, 12]) for (const lanes of [undefined, 0, 1]) assert.equal(laneOffset({ w, lanes }, -1), Math.min(2.4, w * 0.27));
+  const idx = roadIndex([{ ...line('secondary', [0, 0], [200, 0]), w: 17.5, l: 5 }]);
+  assert.equal(aimPoint(idx.roads[0], { i: 1, dir: 1 }, { x: 0, z: 3.5 }).z, 3.5);
+  assert.equal(aimPoint(idx.roads[0], { i: 9, dir: -1 }, { x: 200, z: -3.5 }).z, -3.5);
+  // Three wide ones: whoever goes along the line has the middle one, and nobody comes towards them there.
+  const three = roadIndex([{ ...line('trunk', [0, 0], [200, 0]), w: 16, l: 3 }]).roads[0];
+  assert.deepEqual([aimPoint(three, { i: 1, dir: 1 }, { x: 0, z: 0 }).z, aimPoint(three, { i: 9, dir: -1 }, { x: 200, z: 0 }).z].map((z) => +z.toFixed(2) + 0), [0, -5.33]);
+});
+
+test('nobody turns into a one way street from its wrong end or is put there facing the wrong way', () => {
+  const lines = (one) => [line('secondary', [0, 0], [200, 0]), { ...line('residential', [200, 0], [200, -200]), one }, { ...line('residential', [200, 200], [200, 0]), one }];
+  for (const [one, li, dir] of [[1, 1, 1], [-1, 2, -1]]) {
+    const idx = roadIndex(lines(one));
+    for (const dice of [0, 0.3, 0.6, 0.99]) for (const ahead of [null, { x: 0, z: 1 }, { x: 0, z: -1 }]) {
+      const n = nextLeg(idx, 0, 1, () => dice, ahead);
+      assert.deepEqual([n.li, n.dir], [li, dir]);
+    }
+    for (let k = 0; k < 40; k++) {
+      const at = pickSpawn(idx, 200, 0, { near: 20, far: 150, rand: () => (k * 0.6180339) % 1 });
+      if (idx.roads[at.li].one) assert.equal(at.dir, one);
+    }
+  }
+  // Nothing but the wrong end of one: better that than nowhere at all.
+  const idx = roadIndex([line('secondary', [0, 0], [200, 0]), { ...line('residential', [200, -200], [200, 0]), one: 1 }]);
+  assert.deepEqual([nextLeg(idx, 0, 1).li, nextLeg(idx, 0, 1).dir], [1, -1]);
+});
+
 test('one that knows where it is going keeps straight on, whatever the dice say', () => {
   // A crossing at x = 200: the road in from the west ends there, and one goes
   // on east, one north and one south.

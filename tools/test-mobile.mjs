@@ -176,6 +176,9 @@ async function run() {
     s.setCheat('godmode', true);
     s.soldiers.budget = 0; s.drones.budget = 0; s.jets.budget = 0;
     s.soldiers.reset(); s.drones.reset && s.drones.reset();
+    // And no warheads: the mode drops one on the city every three seconds, and
+    // a jeep that is to drive off stands in what is left of a house then.
+    s.machines.active = false;
   });
   await page.waitForTimeout(1500);
 
@@ -261,7 +264,9 @@ async function run() {
   shot.yaw0 = await page.evaluate(() => window.spreefall.camera.yaw);
   await thumbs.down(3, fireB.x, fireB.y);
   shot.held = await page.evaluate(() => window.spreefall.input.fire);
-  await page.waitForTimeout(600);
+  // Until it has, which on a machine that draws two pictures a second is not
+  // within any time one could name.
+  await page.waitForFunction((n) => window.spreefall.weapon.ammo < n, shot.before, { timeout: 30000 }).catch(() => {});
   for (let i = 1; i <= 6; i++) await thumbs.move(3, fireB.x - i * 12, fireB.y);
   await page.waitForTimeout(150);
   shot.yaw1 = await page.evaluate(() => window.spreefall.camera.yaw);
@@ -370,18 +375,21 @@ async function run() {
   await thumbs.tap(mapB.x, mapB.y);
   await page.waitForTimeout(700);
   const centre = () => page.evaluate(() => { const c = window.spreefall.minimap.centre; return c ? `${c.x.toFixed(1)},${c.z.toFixed(1)}` : 'whole'; });
-  const m0 = await page.evaluate(() => ({ big: window.spreefall.minimap.big, span: window.spreefall.minimap.spanAcross() }));
+  // How much of the city the map shows is known once it has been drawn, and on a
+  // slow machine the next picture can be a second away.
+  const spanDrawn = () => page.evaluate(async () => { await window.spreefall.frames(2); return { span: window.spreefall.minimap.spanAcross() }; });
+  const m0 = { big: await page.evaluate(() => window.spreefall.minimap.big), ...await spanDrawn() };
   m0.cx = await centre();
   const mm = await box(page, '#minimap');
   await thumbs.drag(6, { x: mm.x, y: mm.y }, { x: mm.x + 120, y: mm.y + 40 }, 6);
   await thumbs.up(6);
-  const m1 = await page.evaluate(() => ({ span: window.spreefall.minimap.spanAcross() }));
+  const m1 = await spanDrawn();
   m1.cx = await centre();
   await thumbs.down(6, mm.x - 40, mm.y);
   await thumbs.down(7, mm.x + 40, mm.y);
   for (let i = 1; i <= 6; i++) { await thumbs.move(6, mm.x - 40 - i * 15, mm.y); await thumbs.move(7, mm.x + 40 + i * 15, mm.y); }
   await thumbs.up(7); await thumbs.up(6);
-  const m2 = await page.evaluate(() => ({ span: window.spreefall.minimap.spanAcross() }));
+  const m2 = await spanDrawn();
   await thumbs.tap(mm.x + 60, mm.y - 30);
   await page.waitForTimeout(200);
   const marked = await page.evaluate(() => !!window.spreefall.state.waypoint);

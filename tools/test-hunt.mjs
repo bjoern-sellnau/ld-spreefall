@@ -53,7 +53,7 @@ async function run() {
     s.startOps();
     s.state.opsTravel = false;
     for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     return { lit, note, mode: s.campaign.mode, sites: s.campaign.allSites().length, camps: s.tactics.enabled,
       weapon: s.weapon.id, kit: s.weapon.kit && s.weapon.kit.join(' '), hud: document.getElementById('ops').textContent,
       suit: !document.getElementById('suit').classList.contains('hidden') };
@@ -97,7 +97,7 @@ async function run() {
     s.combat.hurt = () => false;
     for (let i = 0; i < 60 * 6; i++) s.fixedForTest(1 / 60);
     // The edge of the screen is drawn with the frame.
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await window.spreefall.frames(2);
     const out = { cloak: s.suit.cloak, hidden: s.suit.hidden, suspicion: +g.suspicion.toFixed(2), spotted: run.spotted,
       fx: document.getElementById('suitfx').className };
     // Walking straight into him, he knows.
@@ -370,7 +370,7 @@ async function run() {
     // The scan counts at most a tenth of a second a frame, so on a slow
     // renderer it is frames that have to pass, not a second and a half.
     for (let i = 0; i < 240 && !s.visor.tags.has(window.huntGuard.g); i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const out = { up: s.visor.up, fov: s.camera.fov, tags: s.visor.tags.size, tagged: s.visor.tags.has(window.huntGuard.g),
       drawn: s.visor.last ? s.visor.last.drawnTags : 0 };
@@ -383,7 +383,7 @@ async function run() {
     // Nothing in sight anywhere: the tag is still drawn over him.
     const los = s.world.lineOfSight;
     s.world.lineOfSight = () => false;
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const out = { up: s.visor.up, drawn: s.visor.last ? s.visor.last.drawnTags : 0 };
     s.world.lineOfSight = los;
     return out;
@@ -397,7 +397,7 @@ async function run() {
   const nano = await page.evaluate(async () => {
     const s = window.spreefall;
     // Frames rather than a wait on the clock, for the same reason as the scan.
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     const out = { on: s.suit.nano, filtered: document.getElementById('view').classList.contains('nano'),
       warm: s.visor.last ? s.visor.last.warm : 0, energy: Math.round(s.suit.energy) };
     return out;
@@ -428,7 +428,9 @@ async function run() {
   await page.screenshot({ path: path.join(SHOTS, 'hunt-07-tech-bow.png') });
   await page.evaluate(() => window.spreefall.cheatMenu(true));
   await page.click('[data-bow="tactic"]');
-  await page.evaluate(() => window.spreefall.cheatMenu(false));
+  // What is in your hands is whatever the last picture had there, and a machine
+  // that draws without a card may take longer over one than the menu to close.
+  await page.evaluate(() => { window.spreefall.cheatMenu(false); return window.spreefall.frames(3); });
   await page.waitForTimeout(1200);
   bows.chosen = await page.evaluate(() => ({ model: window.spreefall.renderer.viewmodel.weapon,
     label: document.getElementById('weaponname').textContent }));
@@ -446,13 +448,13 @@ async function run() {
   // is not how it is held.
   bows.pose = await page.evaluate(async () => {
     const s = window.spreefall;
-    const { hold, aimHold, flatHold, flatAim } = s.weapon.spec;
+    const { hip: hold, aim: aimHold } = s.heldAt('bowTactic', false), { hip: flatHold, aim: flatAim } = s.heldAt('bowTactic', true);
     const flatRoll = +s.renderer.viewmodel.roll.toFixed(2);
     const flatHeld = s.cheats.bowHold;
     s.cheatMenu(true);
     document.querySelector('[data-bowhold="upright"]').click();
     s.cheatMenu(false);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await window.spreefall.frames(3);
     const uprightX = +s.renderer.viewmodel.x.toFixed(3);
     s.cheatMenu(true);
     document.querySelector('[data-bowhold="flat"]').click();
@@ -670,7 +672,7 @@ async function run() {
     s.mechs.reset();
     for (const site of s.campaign.allSites()) if (site.state !== 1) s.campaign.free(site, { quiet: true });
     for (let i = 0; i < 60 * 4; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const card = document.getElementById('opsend');
     return { shown: !card.classList.contains('hidden'), title: document.getElementById('opsendtitle').textContent,
       stats: document.getElementById('opsendstats').textContent };
@@ -801,7 +803,10 @@ async function run() {
     JSON.stringify(mechSlam));
   check('and you are thrown clear of it', mechSlam.vy > 3 && !mechSlam.slam, JSON.stringify(mechSlam));
 
-  // The picture: cloaked, a guard in front of you who has no idea.
+  // The picture: cloaked, a guard in front of you who has no idea. Somewhere on
+  // the way here the mouse was let go of, which is a pause, and for a long time
+  // that menu was what the picture showed.
+  await page.evaluate(() => window.spreefall.closePause(false));
   await guard();
   await page.keyboard.press('KeyE');
   await page.evaluate(() => {
@@ -814,6 +819,45 @@ async function run() {
   });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(SHOTS, 'hunt-01-cloak.png') });
+
+  // The arms are the suit's, and what hides you hides them and what they
+  // hold: how much the picture has of them, against the same one without.
+  const arms = await page.evaluate(async () => {
+    const s = window.spreefall, R = s.renderer, c = document.createElement('canvas');
+    c.width = 160; c.height = 90;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    // Drawn again and again with the world standing still, and nothing but the
+    // arms can make a difference: a guard who walks through the picture
+    // between two of them makes more of one than a pair of cloaked hands.
+    const view = document.getElementById('view');
+    const look = async () => { for (let i = 0; i < 6; i++) R.render(s.camera, s.state.time, view.width, view.height); g.drawImage(view, 0, 0, 160, 90); return g.getImageData(0, 0, 160, 90).data; };
+    const seen = async () => {
+      const here = await look();
+      R.drawHand = () => {};
+      const none = await look();
+      delete R.drawHand;
+      return +(here.reduce((sum, q, i) => sum + Math.abs(q - none[i]), 0) / here.length).toFixed(2);
+    };
+    // Without the cloak the guard sees somebody right in front of him, and the
+    // dead have nothing in their hands.
+    const hurt = s.combat.hurt;
+    s.combat.hurt = () => false;
+    s.weapon.select('m16');
+    s.suit.cloak = true;
+    await s.frames(30);
+    const hidden = { suit: R.viewmodel.suit.join(), seen: await seen() };
+    s.suit.cloak = false;
+    await s.frames(30);
+    const plain = { suit: R.viewmodel.suit.join(), seen: await seen() };
+    s.suit.armor = true;
+    await s.frames(30);
+    s.combat.hurt = hurt;
+    return { hidden, plain, hard: R.viewmodel.suit.join() };
+  });
+  check('the arms are the suit\'s, and cloaked one sees through them and through what they hold',
+    arms.hidden.suit === '1,0,1' && arms.plain.suit === '1,0,0' && arms.hard === '1,1,0'
+      && arms.hidden.seen > 0.1 && arms.hidden.seen < arms.plain.seen * 0.5,
+    JSON.stringify(arms));
 
   // On the title a hunt under way says so: the play button carries on with
   // it and a second one starts a new one from nothing.

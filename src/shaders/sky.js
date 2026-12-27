@@ -15,18 +15,27 @@ void main() {
 }
 `;
 
-export const SKY_FS = `${VERSION}
-precision highp float;
-${CAMERA_BLOCK}
-${NOISE}
-${SKY}
-in vec3 vRay;
-layout(location = 0) out vec4 fragColour;
-
-void main() {
-  vec3 dir = normalize(vRay);
+// The whole sky in one direction: the gradient, the stars and the cloud. A
+// function of its own because the second renderer has no sky pass; it asks
+// this where the depth buffer says there is nothing.
+export const SKY_FULL = `
+vec3 fullSky(vec3 dir) {
   float overcast = uWeather.x;
-  vec3 col = skyColour(dir, uSunDir.xyz, uSkyZenith.rgb, uSkyHorizon.rgb, uSkyZenith.w, overcast);
+  vec3 col = skyColour(dir, uSkySun.xyz, uSkyZenith.rgb, uSkyHorizon.rgb, uSkyZenith.w, overcast);
+  // The moon, where the light comes from once the sun is gone: a disc half a
+  // degree across with a few darker plains on it, and the air lit round it.
+  float moon = uSkySun.w * (1.0 - overcast);
+  if (moon > 0.001) {
+    float c = dot(dir, uSunDir.xyz);
+    float rim = smoothstep(0.999966, 0.999978, c);
+    if (rim > 0.0) {
+      vec3 side = normalize(cross(uSunDir.xyz, vec3(0.0, 1.0, 0.0)));
+      vec2 on = vec2(dot(dir, side), dot(dir, cross(side, uSunDir.xyz))) * 230.0;
+      float plains = smoothstep(0.42, 0.62, fbm(on * 1.6 + 7.0));
+      col += vec3(1.0, 0.96, 0.88) * mix(2.6, 1.5, plains) * rim * moon;
+    }
+    col += vec3(0.42, 0.52, 0.72) * (0.055 * pow(max(c, 0.0), 1200.0) + 0.020 * pow(max(c, 0.0), 90.0)) * moon;
+  }
 
   // Stars, only once the sun is well down, and none through the cloud.
   float night = uSkyZenith.w;
@@ -51,6 +60,17 @@ void main() {
   // A lightning flash lights the cloud from inside.
   col += vec3(0.75, 0.8, 1.0) * uWeather.z * (0.15 + 0.35 * cover);
 
-  fragColour = vec4(col, 1.0);
+  return col;
 }
+`;
+
+export const SKY_FS = `${VERSION}
+precision highp float;
+${CAMERA_BLOCK}
+${NOISE}
+${SKY}
+${SKY_FULL}
+in vec3 vRay;
+layout(location = 0) out vec4 fragColour;
+void main() { fragColour = vec4(fullSky(normalize(vRay)), 1.0); }
 `;

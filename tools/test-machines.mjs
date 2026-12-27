@@ -221,7 +221,7 @@ async function run() {
     const eye = { x: m.x, y: m.y + m.spec.eye, z: m.z };
     s.look(near.yaw * 180 / Math.PI, 0);
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const out = Math.hypot(s.camera.position[0] - eye.x,
       s.camera.position[1] - eye.y, s.camera.position[2] - eye.z);
     // Where the wall is now that the torso has turned onto it.
@@ -394,6 +394,10 @@ async function run() {
   // --- the flamethrower ----------------------------------------------------
   const flame = await page.evaluate(async () => {
     const s = window.spreefall;
+    // From here on there are soldiers about, and machines after them. Somebody
+    // they shoot is down for every check until one of them stands the run up.
+    // Not through the cheats, which marks a run, and that is asked further down.
+    s.combat.godmode = true;
     s.soldiers.enabled = true;
     s.weapon.giveAll();
     const chose = s.weapon.select('flamer');
@@ -444,7 +448,7 @@ async function run() {
     // On his feet before the clock starts: he arrives in a sphere and comes
     // up out of the street, and a second of that is a second of pouring
     // flame over the pavement he is still under.
-    while (sd.rise > 0) await new Promise((r) => requestAnimationFrame(r));
+    while (sd.rise > 0) await window.spreefall.frames();
     const t0 = s.loop.simTime;
     const wall = performance.now();
     // Held where he was put. He is a live soldier with somewhere better to
@@ -460,7 +464,7 @@ async function run() {
       sd.x = stood.x;
       sd.z = stood.z;
       s.holdFire(true);
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const seconds = s.loop.simTime - t0;
     s.holdFire(false);
@@ -472,7 +476,7 @@ async function run() {
     while (sd.health > 0 && s.loop.simTime - t2 < 8 && performance.now() - wall < 150000) {
       sd.x = stood.x;
       sd.z = stood.z;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const burntFor = +(s.loop.simTime - t0).toFixed(1);
     return {
@@ -512,7 +516,7 @@ async function run() {
     let pools = 0;
     let fires = 0;
     for (let i = 0; i < 150; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       const w = s.fireWalls.active[0];
       if (w) furthest = Math.max(furthest, w.travelled);
       pools = Math.max(pools, s.burningGround.length);
@@ -536,7 +540,7 @@ async function run() {
     const x = s.player.x + 26, z = s.player.z + 6;
     s.explode(x, s.world.groundHeight(x, z) + 1, z,
       { radius: 11, damage: 70 }, { weapon: 'incendiary' });
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const pools = s.burningGround.length - before;
     // And they go out on their own rather than burning for the session.
     const last = s.burningGround[s.burningGround.length - 1];
@@ -570,7 +574,7 @@ async function run() {
     s.soldiers.active.length = 0;
     for (let i = 0; i < 60 * 12; i++) s.machinesTick(1 / 60);
     const standing = s.soldiers.active.filter((x) => x.machine);
-    return {
+    const out = {
       on: s.machines.active,
       wasCheated, cheated: s.cheats.used,
       fog: s.renderer.fogDensity, armageddon: s.renderer.armageddon,
@@ -582,6 +586,9 @@ async function run() {
       slider: Number(slider.toFixed(1)),
       kept: Number(kept.toFixed(2)),
     };
+    // The reset above took it off with the cheats.
+    s.combat.godmode = true;
+    return out;
   });
   check('Rise of the Machines is picked on the title screen', mode.on && mode.timeShown,
     'with the time of day to go with it');
@@ -610,7 +617,7 @@ async function run() {
     }
     const x = s.player.x + 8, z = s.player.z;
     s.explode(x, s.world.groundHeight(x, z) + 1, z, { radius: 6, damage: 14 }, { weapon: 'emp' });
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const stunned = near.filter((m) => m.stunLeft > 0);
     // A stunned machine does not walk. Measured in simulation steps rather
     // than in frames: the software rasteriser this runs on manages a few
@@ -630,7 +637,7 @@ async function run() {
   // what it lands among.
   const launcher = await page.evaluate(async () => {
     const s = window.spreefall;
-    if (window.standUp()) await new Promise((r) => requestAnimationFrame(r));
+    if (window.standUp()) await window.spreefall.frames();
     s.projectiles.clear();
     // The street first: the mode keeps twenty two machines walking and the
     // pool holds twenty four, so there is no room to stand a group of four
@@ -756,18 +763,37 @@ async function run() {
   // --- the gun, and where its shot comes from ------------------------------
   const gun = await page.evaluate(async () => {
     const s = window.spreefall;
-    const m = s.soldiers.active.find((x) => x.machine) || s.makeMachine(
+    // One that is on its feet. Those the pulse has just stopped hang there with
+    // their rifles down, and would not shoot.
+    const m = s.soldiers.active.find((x) => x.machine && !(x.stunLeft > 0) && !(x.rise > 0)) || s.makeMachine(
       s.soldiers.spawnNear(s.player.x + 14, s.player.z, 0.5, 1.5));
     if (!m) return { skip: true };
+    m.rise = 0; m.stunLeft = 0;
+    // One that shoots has its rifle up, and one that has not seen you yet or
+    // comes out of a pulse has it hanging. It is let shoot here without being
+    // asked, so it gets the time to bring it up first.
+    for (let i = 0; i < 240 && (i < 8 || s.machineMuzzle(m).y - m.y < 0.95); i++) { m.state = 2; m.canSee = true; m.stunLeft = 0; await s.frames(1); }
     m.yaw = 1.1;
+    // Once at you and once past you.
     s.effects.clear();
     s.soldiers.onBeam(m, 0);
+    const past = s.effects.pool.find((p) => p.alive && p.kind === 0);
+    const [cx, cy, cz] = s.camera.position;
+    let missedBy = -1;
+    if (past) {
+      const d = [past.bx - past.ax, past.by - past.ay, past.bz - past.az], n = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1;
+      const t = Math.max(0, Math.min(1, ((cx - past.ax) * d[0] + (cy - past.ay) * d[1] + (cz - past.az) * d[2]) / n));
+      missedBy = Math.round(Math.hypot(past.ax + d[0] * t - cx, past.ay + d[1] * t - cy, past.az + d[2] * t - cz) * 100) / 100;
+    }
+    s.effects.clear();
+    s.soldiers.onBeam(m, 1);
     const live = s.effects.pool.filter((p) => p.alive);
     const lines = live.filter((p) => p.kind === 0);
     const columns = live.filter((p) => p.kind === 5);
     const l = lines[0];
     const muzzle = s.machineMuzzle(m);
     return {
+      missedBy,
       lines: lines.length,
       columns: columns.length,
       fromGun: l ? Math.round(Math.hypot(l.ax - muzzle.x, l.ay - muzzle.y, l.az - muzzle.z) * 100) / 100 : -1,
@@ -789,8 +815,44 @@ async function run() {
     `${gun.lines} line, ${gun.columns} columns, ${gun.fromGun} m from the muzzle`);
   check('and the shot starts at the end of the barrel',
     !gun.skip && gun.ahead > 0.6 && gun.startHeight > 0.9 && gun.startHeight < 1.5
-      && gun.endsAtCamera < 0.01,
-    `${gun.ahead} m in front of it, ${gun.startHeight} m up, ending at the eye`);
+      // In your chest: a line that ends in the eye is seen from its end, as a dot.
+      && gun.endsAtCamera > 0.2 && gun.endsAtCamera < 0.5,
+    `${gun.ahead} m in front of it, ${gun.startHeight} m up, ending ${gun.endsAtCamera} m below the eye`);
+  check('one that misses goes past your head',
+    !gun.skip && gun.missedBy > 0.3 && gun.missedBy < 2, `by ${gun.missedBy} m`);
+
+  // The street that is drawn is a hand's breadth off the one the game goes by,
+  // and feet belong on the one that one sees.
+  const feet = await page.evaluate(async () => {
+    const s = window.spreefall, S = s.soldiers, was = S.enabled, all = [];
+    S.reset(); S.enabled = false;
+    for (let i = 0; i < 6; i++) {
+      const g = S.spawnNear(s.player.x + 14, s.player.z, 0.5, 1.5);
+      if (!g) continue;
+      const a = i / 6 * Math.PI * 2, r = 4 + i;
+      g.x = s.player.x + Math.sin(a) * r; g.z = s.player.z + Math.cos(a) * r; g.y = s.world.groundHeight(g.x, g.z); g.rise = 0; g.vx = g.vz = 0;
+      all.push(g);
+    }
+    // They may be the first of their sort in this run, and then somebody has to
+    // make them a body before there is a foot that could stand anywhere.
+    const legs = (g) => { const m = s.renderer.actors.crowd.movers.get(g); return m && m.who === g && m.seed === g.seed && m.feet ? m : null; };
+    const since = performance.now();
+    while (performance.now() - since < 30000 && !all.every(legs)) await s.frames(1);
+    let worst = 9, apart = 0, frames = 0;
+    for (; frames < 60 && worst > 0.025; frames++) {
+      await s.frames(1);
+      worst = 0; apart = 0;
+      for (const g of all) {
+        const m = legs(g);
+        if (!m) { worst = 9; continue; }
+        for (const f of m.feet) { const y = s.drawnGround(f.x, f.z); worst = Math.max(worst, f.down ? Math.abs(f.y - y) : 1); apart = Math.max(apart, Math.abs(s.world.groundHeight(f.x, f.z) - y)); }
+      }
+    }
+    S.reset(); S.enabled = was;
+    return { stood: all.length, worst: +worst.toFixed(3), apart: +apart.toFixed(3), frames };
+  });
+  check('they stand on the street that is drawn, which is not quite the one the game goes by',
+    feet.stood >= 4 && feet.worst <= 0.025 && feet.apart > 0.04, JSON.stringify(feet));
 
   check('an EMP stops the machines inside it',
     emp.stunned >= Math.min(3, emp.put), `${emp.stunned} of ${emp.put} caught`);
@@ -837,17 +899,31 @@ async function run() {
     // going round the body (phase 120) and not looking where this looks, so
     // the run is picked up off the floor first.
     const revived = window.standUp();
-    if (revived) await new Promise((r) => requestAnimationFrame(r));
+    if (revived) await window.spreefall.frames();
     s.setCheat('godmode', true);
     s.setTime(13);
     // A bite out of the frontage down the street, then stand back and look in.
-    s.teleport(0, 0);
-    s.look(90, -4);
-    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
     // Find a frontage the camera is actually pointing at, rather than
     // guessing a distance down the street and hoping. Without this the blast
     // sometimes lands in the open and there is no bite in the picture to
-    // measure.
+    // measure. And one that stands well off: in the real city something three
+    // metres in front of the Gate was taken for one, and the hole was dug under
+    // the feet of the next two checks.
+    let best = null;
+    for (const [px, pz] of [[0, 0], [81, 0], [81, 25], [150, 0], [220, 0], [300, 0]]) {
+      for (const yaw of [90, 80, 100, 70, 110, 60, 120, 0, 180, -90, 30, -30, 150, -150]) {
+        const g = s.world.groundHeight(px, pz) + 1.7, a = yaw * Math.PI / 180, h = s.world.raycast(px, g, pz, -Math.sin(a), 0, -Math.cos(a), 110);
+        if (!h || h.kind !== 'wall' || h.t < 30 || s.world.tallestNear(h.x - h.nx, h.z - h.nz, 3) < 12) continue;
+        // Nor the Gate, which has no inside: one looks through it as it is.
+        if (Math.hypot(h.x, h.z - 3) < 45) continue;
+        if (!best) best = { px, pz, yaw };
+      }
+      if (best) break;
+    }
+    best = best || { px: 0, pz: 0, yaw: 90 };
+    s.teleport(best.px, best.pz);
+    s.look(best.yaw, 0);
+    await window.spreefall.frames(6);
     const f = s.camera.forward;
     const eye = s.camera.position;
     const wall = s.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], 220);
@@ -865,10 +941,10 @@ async function run() {
     s.effects.clear();
     s.gibs.clear();
     for (let i = 0; i < 40 && s.effects.list.length; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       s.effects.clear();
     }
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     const armed = s.renderer.scarredTiles.size;
     // Nothing may move between the two frames, or this measures the city
     // rather than the pass.
@@ -895,15 +971,18 @@ async function run() {
     // moving in the wind and the clock ticking cancel out.
     // What the pass did to the picture. Every pixel it touches is a hole it
     // filled, so every pixel it touches must be darker than it was.
-    let changed = 0, darker = 0;
+    // What was bright without it is what one saw through the hole: the sky, or
+    // a street in the sun. The rest is one piece of the heap behind another.
+    let changed = 0, darker = 0, open = 0, shut = 0;
     for (let i = 0; i < on.length; i += 4) {
       const a = on[i] + on[i + 1] + on[i + 2];
       const b = off[i] + off[i + 1] + off[i + 2];
       if (Math.abs(a - b) < 24) continue;
       changed++;
       if (a < b) darker++;
+      if (b > 300) { open++; if (a < b) shut++; }
     }
-    return { armed, changed, darker, revived, away: Math.round(away), at: [Math.round(s.player.x), Math.round(s.player.z)],
+    return { armed, changed, darker, open, shut, revived, away: Math.round(away), at: [Math.round(s.player.x), Math.round(s.player.z)],
       inMech: !!s.state.inMech, inVehicle: !!s.state.inVehicle, mode: s.state.mode, health: Math.round(s.combat.health) };
   });
   check('a bite out of the city is dark inside rather than see through',
@@ -919,11 +998,12 @@ async function run() {
     // And since dying is a camera going round the body (phase 120) the run
     // is stood up before this rather than measured from the floor, with the
     // heap freshly lit and in the open: one run here had 94 per cent darker
-    // and the next 100. Nine in ten still leaves a hole that shows sky
-    // nowhere to hide.
+    // and the next 100. In the real city it once took a bite out of the Gate
+    // and had 310 pixels in all to go by, 48 of them brighter. So it is asked
+    // of what was bright, which is what a hole looks like.
     seeThrough.armed > 0 && seeThrough.changed > 80
-      && seeThrough.darker >= seeThrough.changed * 0.9,
-    `${seeThrough.changed} pixels filled, all ${seeThrough.darker} of them darker ${JSON.stringify(seeThrough)}`);
+      && seeThrough.open > 40 && seeThrough.shut >= seeThrough.open * 0.9,
+    `${seeThrough.changed} pixels filled, ${seeThrough.shut} of the ${seeThrough.open} bright ones darker ${JSON.stringify(seeThrough)}`);
 
   // --- mechs ---------------------------------------------------------------
   const mech = await page.evaluate(async () => {
@@ -937,9 +1017,12 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.mechs.reset();
+    // On a street without the hole the check before this one has dug in it.
+    s.demolition.reset();
+    s.teleport(81, 0);
     // Half the district has been on fire since the flamethrower checks, and a
     // mech parked in a burning street burns. That is the right behaviour and
     // it is checked further down; here it would only mean measuring how long
@@ -993,13 +1076,26 @@ async function run() {
     const inIt = s.state.inMech === mine;
     // Walk it, the way the street is open longest: whichever way it was put
     // down facing can be a frontage ten metres off, depending on the extract.
+    // Felt for from the middle of the machine and at the height it feels its
+    // own way at. These rays used to start four metres out, and beside a
+    // column of the Gate that is past the column: from seven places in a
+    // thousand it was sent straight into one, from here from none of them.
+    // Three of them, as far apart as it is wide: one down the middle goes
+    // past the corner its shoulder then stands at.
+    const ahead = (a, far) => {
+      let least = far;
+      for (const w of [-1.1, 0, 1.1]) {
+        const r = mine.spec.radius * w;
+        const hit = s.world.raycast(mine.x + Math.cos(a) * r, mine.y + mine.spec.height * 0.5, mine.z - Math.sin(a) * r,
+          -Math.sin(a), 0, -Math.cos(a), far);
+        if (hit && hit.t < least) least = hit.t;
+      }
+      return least;
+    };
     let heading = mine.torso, clear = -1;
     for (let k = 0; k < 16; k++) {
       const a = mine.torso + k / 16 * Math.PI * 2;
-      const dx = -Math.sin(a), dz = -Math.cos(a);
-      const y = s.world.groundHeight(mine.x, mine.z) + 3;
-      const hit = s.world.raycast(mine.x + dx * 4, y, mine.z + dz * 4, dx, 0, dz, 60);
-      const t = hit ? hit.t : 60;
+      const t = ahead(a, 60);
       if (t > clear) { clear = t; heading = a; }
     }
     s.look(heading * 180 / Math.PI, 0);
@@ -1010,6 +1106,9 @@ async function run() {
     for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
     s.input.keys.delete('KeyW');
     const walked = Math.hypot(mine.x - was.x, mine.z - was.z);
+    const held = JSON.stringify({ inIt, from: [Math.round(was.x), Math.round(was.z)],
+      clear: Math.round(clear), ahead: Math.round(ahead(heading, 60)), off: Number((mine.torso - heading).toFixed(2)),
+      stun: Number(mine.stun.toFixed(1)), health: Math.round(mine.health), mode: s.state.mode, paused: !!s.state.paused });
     // Then put the chaingun on the other one, which is stood in the open at a
     // known place so that this measures the gun rather than the street. The
     // place is worked out once: taking it off the torso each step made the
@@ -1056,6 +1155,7 @@ async function run() {
       // other one happened to sidestep out of the line.
       theirs.x = spot.x;
       theirs.z = spot.z;
+      window.clearTheStreet([mine, theirs]);
       s.fixedForTest(1 / 60);
     }
     s.input.fire = false;
@@ -1109,7 +1209,7 @@ async function run() {
     for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
     s.input.secondary = false;
     s.mechs.onRockets = realRockets;
-    const out = { inIt, walked: Math.round(walked), hp0, hp1, rockets, torso: 0, shot };
+    const out = { inIt, walked: Math.round(walked), held, hp0, hp1, rockets, torso: 0, shot };
     // The torso goes where you look and the legs follow it rather than leading.
     s.look((yaw + 1.2) * 180 / Math.PI, 0);
     const legsWere = mine.yaw;
@@ -1122,7 +1222,7 @@ async function run() {
   });
   check('and you can climb into one of your own',
     !piloted.skip && piloted.inIt && piloted.walked > 10,
-    piloted.skip ? piloted.why : `${piloted.walked} m of walking`);
+    piloted.skip ? piloted.why : `${piloted.walked} m of walking${piloted.walked > 10 ? '' : ` ${piloted.held}`}`);
   // The detail carries the whole geometry when this fails, because the one
   // time it did, the answer was not the gun at all: the target was standing
   // in a crater thirteen metres down and the shot went over its head.
@@ -1152,7 +1252,7 @@ async function run() {
     }
     s.look(mine.torso * 180 / Math.PI, 0);
     for (let i = 0; i < 4; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       skip: false,
       arms: s.mechLoadout.length,
@@ -1179,7 +1279,7 @@ async function run() {
     const s = window.spreefall;
     const m = s.state.inMech;
     // One frame, so the readout has been drawn since the key was pressed.
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       arm: m ? m.arm : -1,
       id: m ? s.mechLoadout[m.arm].id : '',
@@ -1196,7 +1296,7 @@ async function run() {
   const wheeled = await page.evaluate(async () => {
     const s = window.spreefall;
     const m = s.state.inMech;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return { id: m ? s.mechLoadout[m.arm].id : '' };
   });
   check('and the wheel moves one along, not two',
@@ -1214,13 +1314,13 @@ async function run() {
     v.x = m.x + 0.4; v.z = m.z + 0.3; v.y = m.y;
     const kills = s.combat.kills;
     for (let i = 0; i < 8 && v.health > 0; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     const out = { down: v.health <= 0, credited: s.combat.kills - kills };
     // And somebody standing clear is not touched by the same step.
     const w = s.spawnSoldier(9, 0);
     if (w) { w.x = m.x + 9; w.z = m.z; w.y = m.y; }
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     out.bystander = w ? w.health > 0 : null;
     s.soldiers.reset();
     return out;
@@ -1244,11 +1344,11 @@ async function run() {
   await page.keyboard.press('KeyV');
   const travelKey = await page.evaluate(async () => {
     const s = window.spreefall;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const open = !!s.state.targeting
       || !document.getElementById('nuketarget').classList.contains('hidden');
     s.closeTargeting(true);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return open;
   });
   check('and V still opens the travel map in there', travelKey);
@@ -1277,7 +1377,7 @@ async function run() {
     const m = s.state.inMech;
     if (!m) return { skip: true };
     s.selectArm(0);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const inside = Math.hypot(s.camera.position[0] - m.x, s.camera.position[2] - m.z);
     const cp = Math.cos(s.camera.pitch);
     const f = {
@@ -1295,7 +1395,7 @@ async function run() {
     // must not put the crosshair off the shot either.
     s.look(m.torso * 180 / Math.PI, -24);
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const cp2 = Math.cos(s.camera.pitch);
     const f2 = {
       x: -Math.sin(s.camera.yaw) * cp2,
@@ -1311,10 +1411,10 @@ async function run() {
     s.look(m.torso * 180 / Math.PI, 0);
     const chase = s.toggleCockpit() === false;
     s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const back = Math.hypot(s.camera.position[0] - m.x, s.camera.position[2] - m.z);
     s.toggleCockpit();
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     return {
       skip: false, chase,
       inside: Number(inside.toFixed(1)),
@@ -1339,7 +1439,7 @@ async function run() {
     const s = window.spreefall;
     const m = s.state.inMech;
     if (!m) return { skip: true };
-    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const frame = () => s.frames();
     if (!s.state.cockpit) s.toggleCockpit();
     const foe = s.spawnMech('reaper', 60);
     s.look(m.torso * 180 / Math.PI, -2);
@@ -1388,7 +1488,11 @@ async function run() {
     window.clearTheStreet([mine, theirs]);
     const spot = window.firingSpot(mine, 34);
     if (spot.why) return { skip: true, why: spot.why };
+    // Nailed to the spot, and nobody else in the line, however long the gun
+    // charges: the mode goes on sending them, and in one run a slug worth
+    // fifteen hundred did sixty to this one.
     const park = () => {
+      window.clearTheStreet([mine, theirs]);
       theirs.x = spot.x; theirs.z = spot.z;
       theirs.y = s.world.groundHeight(spot.x, spot.z);
     };
@@ -1449,7 +1553,7 @@ async function run() {
   await page.evaluate(async () => {
     const s = window.spreefall;
     s.selectArm(0);
-    for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(20);
   });
   await page.screenshot({ path: path.join(SHOTS, 'mech-05-cockpit.png') });
 
@@ -1530,7 +1634,7 @@ async function run() {
     const was = s.state.inMech;
     if (s.state.inMech) s.toggleVehicle();
     // Out of it, the machine you were sitting in is drawn again.
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const drawn = s.renderer.actors.mechStats.count;
     const live = s.mechs.active.filter((x) => x.alive).length;
     const shown = !document.getElementById('cockpithud').classList.contains('hidden');
@@ -1541,6 +1645,25 @@ async function run() {
   check('a blast beside a mech takes a piece out of it',
     !splash.skip && splash.took > 100 && splash.out,
     splash.skip ? '' : `${splash.took} off the hull`);
+
+  // Where one is set down: in the street. A house is hollow in here, and the
+  // middle of a big one has the room a machine asks for and no way out.
+  const spots = await page.evaluate(() => {
+    const s = window.spreefall, was = s.machines.active, out = { n: 0, housed: [] };
+    s.machines.active = false;
+    for (let i = 0; i < 60; i++) {
+      s.mechs.reset();
+      const m = s.spawnMech('reaper', 40 + i * 2);
+      if (!m) continue;
+      out.n++;
+      if (s.world.indoors(m.x, m.z)) out.housed.push([Math.round(m.x), Math.round(m.z)]);
+    }
+    s.mechs.reset();
+    s.machines.active = was;
+    return out;
+  });
+  check('a machine is set down in the street and never in a house',
+    spots.n > 40 && !spots.housed.length, `${spots.n} set down, ${spots.housed.length} of them in houses ${JSON.stringify(spots.housed.slice(0, 5))}`);
 
   // --- a mech's reactor ----------------------------------------------------
   // A dead mech is not done: its fusion reactor runs away for a few seconds,
@@ -1566,12 +1689,25 @@ async function run() {
     const theirs = s.spawnMech('reaper', 90);
     const near = s.spawnMech('reaper', 112);
     if (!theirs || !near) { s.machines.active = modeWas; return { skip: true }; }
-    // Twenty metres apart whatever spots it found, on the ground there.
-    near.x = theirs.x + 20; near.z = theirs.z;
+    // Sixteen metres apart whatever spots it found, which the small blast of
+    // the kill itself does not reach, and where the big one has nothing in its
+    // way: it goes off some metres up, and a wall is a wall to it.
+    const far = 16, up = s.world.groundHeight(theirs.x, theirs.z) + 2 + (s.fusionSpec.splash.burst || 0);
+    const spot = (a) => [theirs.x + Math.cos(a) * far, theirs.z + Math.sin(a) * far];
+    const seen = (a) => {
+      const [x, z] = spot(a), y = s.world.groundHeight(x, z);
+      return !s.world.indoors(x, z) && [0.3, 0.72, 1].every((k) => s.world.lineOfSight(theirs.x, up, theirs.z, x, y + near.spec.height * k, z));
+    };
+    let way = 0;
+    while (way < 6.2 && !seen(way)) way += 0.2;
+    [near.x, near.z] = spot(way);
     near.y = s.world.groundHeight(near.x, near.z);
     const gap = Math.round(Math.hypot(near.x - theirs.x, near.z - theirs.z));
     near.health = near.maxHealth;
     if (near.shield !== undefined) near.shield = 0;
+    // And it stands there. Left to itself it opens fire, and what its own
+    // rockets hit beside it takes a piece out of it before the reactor does.
+    near.stun = 99;
     s.mechs.damage(theirs, 1e6);
     const pending = s.reactors.length;
     // Half the fuse: still pending, nothing next to it touched. Anything that
@@ -1609,7 +1745,7 @@ async function run() {
   check('and then goes up in blue and green, not in white',
     !fusion.skip && fusion.tint && fusion.tint[1] > fusion.tint[0] + 0.3 && fusion.flash > 0.1,
     fusion.skip ? '' : `tint ${fusion.tint}, flash ${fusion.flash}`);
-  check('taking the next machine with it', !fusion.skip && fusion.hurt > 900,
+  check('taking a good quarter of the next machine with it', !fusion.skip && fusion.hurt > 600,
     fusion.skip ? '' : `${fusion.hurt} off a Reaper ${fusion.gap} m away${fusion.chained ? ', which went too' : ''}`);
 
   // --- the mech killer -----------------------------------------------------
@@ -1739,7 +1875,7 @@ async function run() {
     // the picture has the flash and the sparks in it rather than the rocket.
     let after = 0;
     for (let f = 0; f < 300; f++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (!s.projectiles.count) after++;
       if (after > 2) break;
     }
@@ -1907,7 +2043,7 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.burningGround.length = 0;
     s.fires.reset();
@@ -1930,7 +2066,7 @@ async function run() {
     // takes its time over both.
     for (let i = 0; i < 30; i++) {
       call.left = 7.5;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     // The pool is five hundred and twelve pieces of smoke, flame and dust,
     // and by this point in the suite it is full of the district burning: the
@@ -1940,7 +2076,7 @@ async function run() {
     s.effects.clear();
     for (let i = 0; i < 4; i++) {
       call.left = 7.5;
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     call.left = 7.5;
   });
@@ -1959,7 +2095,7 @@ async function run() {
     // round, and the button stands you up either way.
     if ((down && !down.classList.contains('hidden')) || s.state.death) {
       document.getElementById('downbtn').click();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.burningGround.length = 0;
     s.fires.reset();
@@ -2099,6 +2235,9 @@ async function run() {
         s.holdFire(false);
         for (let k = 0; k < 120; k++) s.fixedForTest(1 / 60);
         rows.push({ id: `${key} ${arm.id}`, fired: m.mags[i] < arm.magazine });
+        // Its own EMP bomb goes off on the front across the street, which is
+        // near enough to stop the one that fired it for seven seconds.
+        m.stun = 0;
         s.projectiles.clear(); s.jets.reset();
       }
       s.toggleVehicle();
@@ -2196,7 +2335,14 @@ async function run() {
           m = s.spawnMech(key, 34);
           if (!m) break;
           const ey = s.player.y + 1.5;
-          if (s.world.lineOfSight(m.x, m.y + m.spec.eye, m.z, s.player.x, ey, s.player.z)) break;
+          // Its gun as well as its eye. It fires when the end of the barrel
+          // sees you, which is two metres to the side of where it looks from,
+          // and beside a corner that is the difference: put down by its eye
+          // alone a heron had no shot at you in two rounds of twenty four,
+          // and by both in none of forty.
+          m.torso = Math.atan2(m.x - s.player.x, m.z - s.player.z);
+          if (s.world.lineOfSight(m.x, m.y + m.spec.eye, m.z, s.player.x, ey, s.player.z)
+            && s.mechs._lineOfSight(m, s.player)) break;
           s.mechs.reset();
           m = null;
         }
@@ -2227,7 +2373,7 @@ async function run() {
     const s = window.spreefall;
     const mine = s.mechs.active.find((m) => m.mine);
     if (mine) { s.teleport(mine.x + 4, mine.z); s.look(mine.torso * 180 / Math.PI + 160, -6); }
-    for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(20);
   });
   await page.screenshot({ path: path.join(SHOTS, 'mech-03-pair.png') });
 

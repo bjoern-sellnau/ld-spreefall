@@ -30,6 +30,45 @@ async function simulate(page, seconds) {
   );
 }
 
+/**
+ * Written down in the page from the first call on: for every program, when it
+ * draws for the first time, which of the maps it reads nobody has told it the
+ * place of. Such a map is on place nought, and shows whatever happens to lie
+ * there: once that was the shape of a puff where the sky should have been, and
+ * all smoke was green. No error comes of it.
+ */
+function watchMaps() {
+  const P = WebGL2RenderingContext.prototype, whose = new WeakMap(), told = new WeakMap(), drawn = new Set(), untold = [];
+  const MAPS = new Set(['SAMPLER_2D', 'SAMPLER_3D', 'SAMPLER_CUBE', 'SAMPLER_2D_SHADOW', 'SAMPLER_2D_ARRAY', 'SAMPLER_2D_ARRAY_SHADOW',
+    'INT_SAMPLER_2D', 'UNSIGNED_INT_SAMPLER_2D'].map((k) => P[k]));
+  let now = null;
+  const wrap = (name, f) => { const was = P[name]; P[name] = function (...a) { return f.call(this, was, a); }; };
+  const bare = (name) => name.replace(/\[0\]$/, '');
+  wrap('getUniformLocation', function (was, a) { const at = was.apply(this, a); if (at) whose.set(at, a); return at; });
+  for (const name of ['uniform1i', 'uniform1iv']) {
+    wrap(name, function (was, a) {
+      const [prog, uniform] = whose.get(a[0]) || [];
+      if (prog) told.set(prog, (told.get(prog) || new Set()).add(bare(uniform)));
+      return was.apply(this, a);
+    });
+  }
+  wrap('useProgram', function (was, a) { now = a[0]; return was.apply(this, a); });
+  for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+    wrap(name, function (was, a) {
+      if (now && !drawn.has(now)) {
+        drawn.add(now);
+        const heard = told.get(now) || new Set();
+        for (let i = 0, n = this.getProgramParameter(now, this.ACTIVE_UNIFORMS); i < n; i++) {
+          const u = this.getActiveUniform(now, i);
+          if (MAPS.has(u.type) && !heard.has(bare(u.name))) untold.push(u.name);
+        }
+      }
+      return was.apply(this, a);
+    });
+  }
+  window.maps = { untold, get programs() { return drawn.size; }, drew: (prog) => !!prog && drawn.has(prog.handle) };
+}
+
 async function run() {
   fs.mkdirSync(SHOTS, { recursive: true });
   const preinstalled = '/opt/pw-browsers/chromium';
@@ -44,6 +83,7 @@ async function run() {
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   const page = await context.newPage();
+  await page.addInitScript(watchMaps);
   // A software rasteriser needs longer than the thirty second default to hand
   // back a frame, on this machine and on a CI runner alike.
   context.setDefaultTimeout(180000);
@@ -69,6 +109,28 @@ async function run() {
   check('the title opens on the name, a line on what this is, Neues Spiel and the build',
     start.main && !start.modes && start.button === 'Neues Spiel' && start.word === 'SPREE|FALL.'
       && /^build \S+( \| \d{2}\.\d{2}\.\d{4} um \d{2}:\d{2})?$/.test(start.build), JSON.stringify(start));
+
+  // Grafik, from here: over the city and not over the title, and Enter is not
+  // the start of a game while it is open.
+  await page.click('#titlegfx');
+  const drawn = await page.evaluate(() => ({
+    page: !document.getElementById('gfx').classList.contains('hidden'),
+    title: getComputedStyle(document.getElementById('title')).visibility,
+    tiers: [...document.querySelectorAll('.gfxtier')].map((b) => b.textContent),
+    on: document.querySelector('.gfxtier.on').dataset.tier,
+    now: (document.querySelector('.gfxtier.now') || { dataset: {} }).dataset.tier,
+    tier: window.spreefall.renderer.quality,
+    boxes: document.querySelectorAll('#gfx [data-option]').length,
+  }));
+  await page.screenshot({ path: path.join(SHOTS, 'ui-01c-graphics.png') });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  const shut = await page.evaluate(() => ({ page: !document.getElementById('gfx').classList.contains('hidden'),
+    title: getComputedStyle(document.getElementById('title')).visibility, mode: window.spreefall.state.mode }));
+  check('Grafik opens over the city, with the tier measured and marked, and Esc goes back to the title',
+    drawn.page && drawn.title === 'hidden' && drawn.tiers.join() === 'Automatisch,Niedrig,Mittel,Hoch,Ultra' && drawn.on === 'auto'
+      && drawn.now === drawn.tier && drawn.boxes === 10 && !shut.page && shut.title === 'visible' && shut.mode === 'title',
+    JSON.stringify([drawn, shut]));
 
   // Neues Spiel: the games, one under another, and the way back.
   await page.click('#newgame');
@@ -297,7 +359,7 @@ async function run() {
     // nothing can arrive afterwards.
     for (let i = 0; i < 3; i++) {
       s.input.takeLook();
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     }
     s.input.takeLook();
     s.teleport(420, -40); s.look(-88, 3); s.setTime(12.25);
@@ -370,14 +432,60 @@ async function run() {
 
   // The number row carries the weapons now, so the tiers are on the function
   // keys, and the number row is checked for what it actually does.
+  // Smoke in front of you, so that what draws it is drawn on this tier too.
+  const smoke = () => page.evaluate(() => {
+    const s = window.spreefall, f = s.camera.forward, x = s.camera.position[0] + f[0] * 14, z = s.camera.position[2] + f[2] * 14;
+    for (let i = 0; i < 6; i++) s.effects.smoke(x, s.camera.position[1] + 1, z, i / 6, 3);
+  });
   await page.keyboard.press('F1');
+  await smoke();
   await page.waitForTimeout(1400);
+  // On a slow machine that is one picture, begun before there was any smoke.
+  await page.evaluate(() => window.spreefall.frames(3));
   check('F1 drops to the low quality tier',
     await page.evaluate(() => window.spreefall.renderer.quality) === 'low');
   await page.keyboard.press('F3');
   await page.waitForTimeout(1400);
   check('F3 returns to high',
     await page.evaluate(() => window.spreefall.renderer.quality) === 'high');
+  // High and ultra are the second renderer. It has to be there, and it has
+  // to have put a city on the screen rather than nothing.
+  await page.keyboard.press('F8');
+  await smoke();
+  await page.waitForTimeout(2600);
+  const upper = await page.evaluate(() => {
+    const { renderer: r } = window.spreefall;
+    const c = document.createElement('canvas');
+    c.width = 48; c.height = 27;
+    const g = c.getContext('2d');
+    g.drawImage(document.getElementById('view'), 0, 0, 48, 27);
+    const d = g.getImageData(0, 0, 48, 27).data;
+    let lo = 255, hi = 0;
+    for (let i = 0; i < d.length; i += 4) { lo = Math.min(lo, d[i + 1]); hi = Math.max(hi, d[i + 1]); }
+    return {
+      quality: r.quality, second: !!r.next && !r.nextFailed && !r.sceneFbo, passes: r.next && r.next.stats.passes,
+      error: r.gl.getError(), lo, hi,
+    };
+  });
+  check('F8 goes to ultra, which draws the city through the second renderer without an error',
+    upper.quality === 'ultra' && upper.second && upper.passes > 12 && upper.error === 0 && upper.hi - upper.lo > 60,
+    JSON.stringify(upper));
+  await smoke();
+  const maps = await page.evaluate(async () => {
+    await window.spreefall.frames(3);
+    const r = window.spreefall.renderer, S = r.smoke, m = window.maps;
+    return { programs: m.programs, untold: m.untold, smoke: [S.prog, S.next, S.over, S.veil.prog].map(m.drew), error: r.gl.getError() };
+  });
+  check('every program that has drawn anything was told where each of its maps lies, those of the smoke on low and on ultra among them',
+    maps.programs > 30 && maps.untold.length === 0 && maps.smoke.every(Boolean) && maps.error === 0, JSON.stringify(maps));
+  // Back down: the rest of this is about the page.
+  await page.keyboard.press('F1');
+  await page.waitForTimeout(600);
+  check('and back at the bottom the second renderer has let go of its targets',
+    await page.evaluate(() => {
+      const { renderer: r } = window.spreefall;
+      return r.quality === 'low' && r.next.width === 0 && !!r.sceneFbo;
+    }));
 
   await page.keyboard.press('Digit2');
   await page.waitForTimeout(500);
@@ -430,7 +538,7 @@ async function run() {
     const el = document.getElementById('streetname');
     const settle = async () => {
       for (let i = 0; i < 40; i++) s.fixedForTest(1 / 60);
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
     };
     // Unter den Linden, which this city has by name whether it was built from
     // the live map or from the fallback.
@@ -448,7 +556,7 @@ async function run() {
     const moved = { text: el.textContent, fresh: el.classList.contains('fresh') };
     // And the bright version goes out again, leaving the faint one up.
     for (let i = 0; i < 60 * 5; i++) s.fixedForTest(1 / 60);
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
     const settled = { text: el.textContent, up: !el.classList.contains('hidden'),
       fresh: el.classList.contains('fresh') };
     return { skip: false, linden, other: other.n, moved, settled };
@@ -507,6 +615,58 @@ async function run() {
   await page.waitForTimeout(300);
   check('and so does Weiter', await page.evaluate(() => !window.spreefall.state.paused
     && document.getElementById('pause').classList.contains('hidden')));
+
+  // The graphics page, from the pause. What it sets can be seen beside it at
+  // once, the game stands still all the while, and Esc is one step back.
+  const look = () => page.evaluate(async () => {
+    await window.spreefall.frames(3);
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 36;
+    const g = c.getContext('2d');
+    g.drawImage(document.getElementById('view'), 0, 0, 64, 36);
+    return [...g.getImageData(0, 0, 64, 36).data];
+  });
+  const apart = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  await page.evaluate(() => window.spreefall.openPause());
+  await page.click('#pausegfx');
+  const lit = await look();
+  await page.click('#gfx [data-option=shadows]');
+  const unlit = await look();
+  await page.evaluate(() => { const f = document.querySelector('#gfx input[type=range]'); f.value = 50; f.dispatchEvent(new Event('input')); });
+  const set = await page.evaluate(() => {
+    const { renderer: r } = window.spreefall, row = (id) => document.querySelector(`#gfx [data-option=${id}]`);
+    return { on: document.querySelector('.gfxtier.on').dataset.tier, tier: r.quality, shadows: r.options.shadows, smoke: r.options.smoke,
+      wide: r.width / document.getElementById('view').width, clouds: row('clouds').disabled, says: row('clouds').previousSibling.textContent,
+      line: document.querySelector('.gfxline').textContent, paused: window.spreefall.state.paused };
+  });
+  check('Grafik in the pause: a box taken out can be seen in the picture, the slider makes it smaller, and what this tier has none of says so',
+    set.on === 'low' && set.tier === 'low' && !set.shadows && set.smoke && apart(lit, unlit) > 0.5 && set.wide > 0.3 && set.wide < 0.4
+      && set.clouds && set.says === 'ab Hoch' && /^[\d,]+ Bilder pro Sekunde, gerechnet mit \d+ mal \d+ Punkten, gezeigt mit/.test(set.line) && set.paused,
+    `${apart(lit, unlit).toFixed(2)} of 255 apart; ${JSON.stringify(set)}`);
+  await page.click('.gfxtier[data-tier=medium]');
+  await page.screenshot({ path: path.join(SHOTS, 'ui-10-graphics.png') });
+  await page.keyboard.press('Escape');
+  const stepped = await page.evaluate(() => ({ tier: window.spreefall.renderer.quality, page: window.document.body.classList.contains('gfxup'),
+    paused: window.spreefall.state.paused, menu: getComputedStyle(document.getElementById('pause')).visibility }));
+  check('another tier is there as soon as it is picked, and Esc goes back to the pause and not into the game',
+    stepped.tier === 'medium' && !stepped.page && stepped.paused && stepped.menu === 'visible', JSON.stringify(stepped));
+  // And the next visit starts the way this one was left.
+  const again = await context.newPage();
+  await again.goto(URL_BASE, { waitUntil: 'load', timeout: 90000 });
+  await again.waitForFunction(() => !!window.spreefall, null, { timeout: 90000 });
+  const state = () => again.evaluate(() => { const { renderer: r, state: s } = window.spreefall;
+    return { tier: r.quality, off: Object.keys(r.options).filter((k) => !r.options[k]).join(), fineness: r.fineness, measured: !s.autoQualityDone }; });
+  const left = await state();
+  await again.click('#titlegfx');
+  await again.click('#gfxreset');
+  const fresh = await state();
+  await again.close();
+  check('the next visit starts with what was picked, and Zurücksetzen has it measured again with everything on',
+    left.tier === 'medium' && left.off === 'shadows' && left.fineness === 0.5 && !left.measured
+      && fresh.off === '' && fresh.fineness === 1 && fresh.measured, JSON.stringify([left, fresh]));
+  await page.evaluate(() => { const s = window.spreefall; s.renderer.options.shadows = true; s.renderer.fineness = 1; s.setQuality('low'); });
+  await page.click('#pauseresume');
+  await page.waitForTimeout(300);
 
   // Another game from the pause starts where you stand, with no title and no
   // flight in.

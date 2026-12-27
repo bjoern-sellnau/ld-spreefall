@@ -3,15 +3,21 @@
 //
 // Pages will not publish a site over a gigabyte (github/docs,
 // content/pages/getting-started-with-github-pages/github-pages-limits.md), and
-// the whole city at tier 0 is five times that. So this starts from a standard
+// the whole city at tier 0 was five times that. So this starts from a standard
 // build and moves districts up one at a time, from the middle outward: each is
 // rebuilt at tier 0 with a tier 2 overflight, the site is weighed, and one
 // that takes it over the ceiling is built back the way it was. What a
 // district costs at tier 0 is not guessed from a ratio, because the ratio runs
 // from four to twenty depending on the district; it is built and weighed.
 //
+// Since a district travels packed the site is not what runs out first. What a
+// player has to hold is as much as it ever was: three of the heaviest district
+// there is, on a phone as well. So none goes up that would take much more of
+// that than Mitte does.
+//
 //   node tools/fit-pages.mjs                  up to 950 MB
 //   node tools/fit-pages.mjs --ceiling=900    up to 900 MB
+//   node tools/fit-pages.mjs --heaviest=64    none that takes over 64 MB unpacked
 //   node tools/fit-pages.mjs --minutes=8      and stop after eight minutes
 //
 // A district fetched with the short list of tags is fetched again with the
@@ -26,6 +32,7 @@ import { metaFile } from './fetch-osm.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUB = path.join(ROOT, 'public');
 const INDEX = path.join(PUB, 'world.json');
+const OLD = path.join(ROOT, 'v1');
 
 function walk(dir, out = []) {
   for (const name of fs.readdirSync(dir)) {
@@ -43,8 +50,9 @@ const size = (rel) => {
 
 /**
  * What the published site weighs: the page, the code, the index and every
- * bundle the index lists, which is what tools/build-dist.mjs ships. The code
- * is counted before its comments are stripped, so this errs high.
+ * bundle the index lists, which is what tools/build-dist.mjs ships, and version
+ * 1 beside them if there is one. The code is counted before its comments are
+ * stripped, so this errs high.
  */
 export function siteBytes() {
   let bytes = fs.statSync(path.join(ROOT, 'index.html')).size + fs.statSync(INDEX).size;
@@ -55,7 +63,14 @@ export function siteBytes() {
     bytes += size(d.bin) + size(d.json);
     if (d.lo) bytes += size(d.lo.bin) + size(d.lo.json);
   }
+  if (fs.existsSync(OLD)) for (const f of walk(OLD)) bytes += fs.statSync(f).size;
   return bytes;
+}
+
+/** What a district takes in memory, once it has been unpacked. */
+function heldBy(id) {
+  const d = JSON.parse(fs.readFileSync(INDEX, 'utf8')).districts.find((x) => x.id === id);
+  return (d && (d.held || d.bytes)) || 0;
 }
 
 function run(args) {
@@ -79,7 +94,7 @@ function main() {
     const a = process.argv.find((s) => s.startsWith(`--${key}=`));
     return a ? Number(a.slice(key.length + 3)) : fallback;
   };
-  const ceiling = arg('ceiling', 950) * 1e6;
+  const ceiling = arg('ceiling', 950) * 1e6, heaviest = arg('heaviest', 64) * 1e6;
   const until = Date.now() + arg('minutes', Infinity) * 60000;
   const up = PROFILES.pages.promoted;
   if (!fs.existsSync(INDEX)) {
@@ -87,7 +102,8 @@ function main() {
     process.exit(1);
   }
   const start = siteBytes();
-  console.log(`site ${(start / 1e6).toFixed(2)} MB, ceiling ${(ceiling / 1e6).toFixed(0)} MB`);
+  console.log(`site ${(start / 1e6).toFixed(2)} MB, ceiling ${(ceiling / 1e6).toFixed(0)} MB, `
+    + `none over ${(heaviest / 1e6).toFixed(0)} MB in memory`);
 
   // Nearest the middle first, which is the order the district table is in.
   const built = new Map(JSON.parse(fs.readFileSync(INDEX, 'utf8')).districts
@@ -116,19 +132,20 @@ function main() {
     }
     const before = siteBytes();
     const r = run(['tools/build-world.mjs', `--district=${row.id}`, `--tier=${up.tier}`, `--over=${up.over}`]);
-    const after = siteBytes();
-    if (r.ok && after <= ceiling) {
+    const after = siteBytes(), held = heldBy(row.id);
+    if (r.ok && after <= ceiling && held <= heaviest) {
       moved.push(row.id);
       misses = 0;
       console.log(`${row.id.padEnd(6)} tier ${entry.tier} to ${up.tier}, `
-        + `+${((after - before) / 1e6).toFixed(2)} MB, site ${(after / 1e6).toFixed(2)} MB`);
+        + `+${((after - before) / 1e6).toFixed(2)} MB, site ${(after / 1e6).toFixed(2)} MB, `
+        + `${(held / 1e6).toFixed(1)} MB in memory`);
       continue;
     }
     // Back the way it was, which is the standard build of it.
     run(['tools/build-world.mjs', `--district=${row.id}`]);
     refused.push(row.id);
     misses++;
-    console.log(`${row.id.padEnd(6)} would be ${(after / 1e6).toFixed(2)} MB`
+    console.log(`${row.id.padEnd(6)} would be ${(after / 1e6).toFixed(2)} MB and ${(held / 1e6).toFixed(1)} in memory`
       + `${r.ok ? '' : ' (the build failed)'}, left at tier ${entry.tier}`);
   }
   const end = siteBytes();

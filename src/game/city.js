@@ -393,3 +393,33 @@ export function intoBollards(row, v) {
   const across = px * row.ax + pz * row.az;
   return Math.abs(along) < 0.9 && Math.abs(across) < row.w / 2 + 0.3;
 }
+
+/**
+ * The street is worked out again whenever a district comes in or goes, and what
+ * stands where one stood before is that one still: somebody may have the phone on
+ * it, and it may be about to go up.
+ * @param {object[]} old what there was, each with a place
+ * @param {object[]} now the same made anew
+ * @param {string[]} keys what one of them remembers of its own
+ * @param {Map<object, object>} [same] filled with which of the old ones a new one is
+ * @returns {object[]} the new list, with the old ones in it
+ */
+export function carryOver(old, now, keys, same) {
+  const place = (o) => `${Math.round(o.x * 2)},${Math.round(o.z * 2)}`, at = new Map();
+  for (const o of old) at.set(place(o), o);
+  return now.map((n) => {
+    const k = place(n), o = at.get(k);
+    if (!o) return n;
+    at.delete(k);
+    for (const key of Object.keys(n)) if (!keys.includes(key)) o[key] = n[key];
+    if (same) same.set(n, o);
+    return o;
+  });
+}
+
+/** The same for junctions, each of which knows the ones it is worked together with. */
+export function carryJunctions(old, now) {
+  const same = new Map(), list = carryOver(old, now, ['hack', 'dark'], same);
+  for (const j of list) if (j.group) j.group = j.group.map((o) => same.get(o) || o);
+  return list;
+}

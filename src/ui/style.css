@@ -224,6 +224,109 @@ html, body {
 #pause .pitem.quiet { margin-top: auto; background: transparent; }
 #pause .hint { margin-top: 10px; }
 
+/* How it is drawn: in the place of the menu it was opened from, and nothing
+   over the city beside it, because that is what is being set. */
+body.gfxup #title, body.gfxup #pause, body.gfxup #hud, body.gfxup #touchui { visibility: hidden; }
+#gfx { position: fixed; inset: 0; z-index: 46; }
+#gfx .gfxbar {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: min(392px, 92vw);
+  padding: 26px 24px 118px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: rgba(10, 12, 15, 0.9);
+  border-right: 1px solid var(--edge);
+  animation: pausein 0.16s ease-out;
+}
+/* What does not fit is scrolled to, not squeezed. */
+#gfx .gfxbar > * { flex-shrink: 0; }
+#gfx .gfxname {
+  margin: 0 0 14px;
+  font: 700 20px/1.2 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+#gfx .gfxtiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+#gfx .gfxtier {
+  font: 600 12px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  padding: 12px 4px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+#gfx .gfxtier:first-child { grid-column: 1 / -1; }
+#gfx .gfxtier:hover { background: rgba(226, 201, 141, 0.1); }
+/* The one that was picked, and the one the measuring came to. */
+#gfx .gfxtier.on { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+#gfx .gfxtier.now { border-color: var(--accent); color: var(--accent); }
+#gfx .gfxnote { margin: 10px 0 0; min-height: 4.6em; color: var(--dim); font: 400 12.5px/1.5 ui-sans-serif, system-ui, sans-serif; }
+#gfx .gfxhead {
+  margin: 14px 0 4px;
+  color: var(--dim);
+  font: 600 10px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+#gfx .gfxrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font: 500 13px/1.35 ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink);
+  cursor: pointer;
+}
+#gfx .gfxrow span { flex: 1; }
+#gfx .gfxrow small { display: block; margin: 1px 0 3px; color: var(--dim); font-size: 11px; }
+#gfx .gfxrow i { font: 500 11px/1 ui-sans-serif, system-ui, sans-serif; color: var(--dim); }
+#gfx .gfxrow b { min-width: 3.4em; text-align: right; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+#gfx .gfxrow input { accent-color: var(--accent); cursor: pointer; }
+#gfx .gfxrow input[type=range] { flex: 1; min-width: 0; }
+#gfx .gfxrow input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+/* What this tier has none of. */
+#gfx .gfxrow.without { cursor: default; }
+#gfx .gfxrow.without span { opacity: 0.45; }
+#gfx .gfxrow.without input { visibility: hidden; }
+#gfx .gfxfoot {
+  position: absolute;
+  left: 0; bottom: 0;
+  width: min(392px, 92vw);
+  padding: 12px 24px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(10, 12, 15, 0.97);
+  border-right: 1px solid var(--edge);
+  border-top: 1px solid var(--edge);
+}
+#gfx .gfxline { flex: 1 0 100%; margin: 0 0 4px; color: var(--dim); font: 500 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+#gfx .gfxbutton {
+  flex: 1;
+  font: 600 12px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  padding: 13px 10px;
+  cursor: pointer;
+}
+#gfx .gfxbutton:hover { background: rgba(255, 255, 255, 0.08); }
+#gfx .gfxbutton.main { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+#gfx .gfxbutton.main:hover { background: #f0dba8; }
+body.touch #gfx .gfxrow, body.touch #gfx .gfxtier { min-height: 42px; }
+body.touch #gfx .gfxrow input[type=checkbox] { width: 24px; height: 24px; }
+
 /* The time of day in the cheat menu: a slider and the hour it says. */
 #cheats .todrow { display: flex; align-items: center; gap: 12px; }
 #cheats .todrow input { flex: 1; }
@@ -2375,5 +2478,10 @@ body.touch #maptools { top: auto; bottom: 8px; right: max(12px, env(safe-area-in
   #pause .wordmark { font-size: 20px; }
   #pause .pausekicker { margin-bottom: 8px; }
   #pause .pitem { padding: 10px 12px; font-size: 12px; min-height: 40px; }
+  #gfx .gfxbar { padding: 14px 18px 108px; }
+  #gfx .gfxname { font-size: 16px; margin-bottom: 8px; }
+  #gfx .gfxnote { min-height: 0; font-size: 12px; }
+  #gfx .gfxfoot { padding: 6px 18px 8px; }
+  #gfx .gfxline { margin: 0; }
   #wxalert { top: 60px; font-size: 13px; padding: 8px 12px 10px; }
 }

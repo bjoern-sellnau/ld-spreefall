@@ -78,6 +78,8 @@ export function campSpot(world, entry, rand, clear, shielded = () => false) {
     const a = k / 8 * Math.PI * 2;
     if (world.raycast(x, g + 1.4, z, Math.cos(a), 0, Math.sin(a), clear)) return null;
   }
+  // A big hall has as much room in it as a square, and nobody finds a camp there.
+  if (world.indoors && world.indoors(x, z)) return null;
   return { x, z };
 }
 

@@ -1,4 +1,5 @@
 import { VERSION, CAMERA_BLOCK, FOG } from './common.js';
+import { GBUFFER_OUT } from './gbuffer.js';
 
 /**
  * The floor of last resort.
@@ -38,13 +39,17 @@ precision highp float;
 ${CAMERA_BLOCK}
 ${FOG}
 in vec3 vWorld;
-layout(location = 0) out vec4 fragColour;
+${GBUFFER_OUT}
 void main() {
   // Dark, and in the same light as everything else: a tenth of the horizon
   // plus a trace of sun. At night it is nearly black, by day it is the colour
   // of a cellar.
   vec3 col = uSkyHorizon.rgb * 0.10 + uSunColour.rgb * 0.02;
+#ifdef GBUFFER
+  writeSurface(vec3(0.0), 0.0, vec3(0.0, 1.0, 0.0), 1.0, 0.0, col);
+#else
   fragColour = vec4(applyFog(col, vWorld, uCamPos.xyz, uSunDir.xyz,
     uSkyHorizon.rgb, uSkyZenith.rgb, uFog, uSkyZenith.w), 1.0);
+#endif
 }
 `;

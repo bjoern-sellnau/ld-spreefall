@@ -55,6 +55,21 @@ export function sunDirection(date, lat, lon, out) {
   return { altitude, azimuth };
 }
 
+/**
+ * Where the moon stands when the sun is down. A moon, not the moon: a full
+ * one, across the sky from the sun as a full moon is, but as high as one
+ * stands in winter whatever the month, because a June one hardly clears the
+ * eaves and a street at night is worth seeing by it.
+ */
+export function moonDirection(sun, out) {
+  const az = Math.atan2(sun[0], -sun[2]) + Math.PI - 0.55;
+  const alt = 0.62 - 0.5 * sun[1];
+  out[0] = Math.sin(az) * Math.cos(alt);
+  out[1] = Math.sin(alt);
+  out[2] = -Math.cos(az) * Math.cos(alt);
+  return alt;
+}
+
 /** Build a Date for a given day of year and hour, in Berlin local time. */
 export function berlinDate(dayOfYear, hours) {
   const year = 2026;

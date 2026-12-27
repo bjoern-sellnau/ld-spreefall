@@ -89,9 +89,12 @@ export class HealthBars {
       }
       if (!b._hbSeen) continue;
       const f = Math.max(0, Math.min(1, p.e.health / p.e.max));
-      // The chip: what was there a moment ago, catching up with what is.
+      // The chip: what was there a moment ago, catching up with what is. It is
+      // whole in the frame of the hit, however long that frame took, or on a
+      // slow machine it would be gone before it was ever drawn.
       if (b._hbChip === undefined || b._hbChip < f) b._hbChip = f;
-      else b._hbChip = Math.max(f, b._hbChip - dt / HEALTHBAR.chipSeconds);
+      else if (!(f < b._hbWas)) b._hbChip = Math.max(f, b._hbChip - dt / HEALTHBAR.chipSeconds);
+      b._hbWas = f;
       const slot = this.pool[n++];
       const width = Math.round(Math.max(HEALTHBAR.minWidth,
         Math.min(HEALTHBAR.maxWidth[p.e.kind] || 74, (HEALTHBAR.size[p.e.kind] || 64) * 10 / Math.max(1, p.d))));

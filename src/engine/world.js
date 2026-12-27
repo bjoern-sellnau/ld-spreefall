@@ -3,6 +3,9 @@
 
 import { craterProfile, CRATER_RIM_OUT } from '../shared/crater.js';
 import { TILE_SIZE, COLLISION_GRID, GROUND_SCALE, SURFACE } from '../shared/constants.js';
+import { unpark } from './unpark.js';
+import { unwrap } from './unwrap.js';
+import { outlines, indoors } from './outlines.js';
 
 /**
  * Ray against the vertical quad standing on segment a to b between base and top.
@@ -82,6 +85,12 @@ export class World {
     // crater in the game was kept shallow enough to be a dent.
     this.craters = new Map();
     this.craterKeys = new Map();
+    // What lies on the ground where something has come down, if there is
+    // anything: see src/game/heap.js. The demolition puts it here.
+    this.heaps = null;
+    // And the big pieces on top of that, which are something to bump into:
+    // fn(tile index) hands out their walls, or nothing.
+    this.lying = null;
     // Trees that have burnt down, by tile index and ordinal within the tile.
     // Kept on the world rather than in the bundle bytes, because the bundle
     // is what a reload reads and a reload is meant to bring the city back.
@@ -285,7 +294,7 @@ export class World {
       buffer = await res.arrayBuffer();
     }
     if (onProgress) onProgress(1);
-    return this.adopt(entry, manifest, buffer);
+    return this.adopt(entry, manifest, await unwrap(buffer, manifest));
   }
 
   /**
@@ -326,6 +335,8 @@ export class World {
       district.indices.push(rec.t);
     }
     this.districts.set(entry.id, district);
+    // The parked cars come out of the tiles before anybody has read one.
+    district.parked = unpark(district, this);
     this._mergeManifest(district, 1);
     for (const fn of this.districtListeners) fn(district);
     return district;
@@ -534,14 +545,15 @@ export class World {
   }
 
   /**
-   * The biggest district this city has, in bytes. A city built at tier 0 has
+   * The biggest district this city has, in bytes of memory: files are packed,
+   * and come to four times and more what they are. A city built at tier 0 has
    * districts ten times the size of the standard one's, and a memory ceiling
    * set for the standard one would let go of the district next door the
    * moment it arrived.
    */
   get heaviest() {
     let most = 0;
-    for (const d of this.catalogue) if (d.built !== false && d.bytes > most) most = d.bytes;
+    for (const d of this.catalogue) if (d.built !== false) most = Math.max(most, d.held || d.bytes || 0);
     return most;
   }
 
@@ -615,7 +627,27 @@ export class World {
     const index = this.tileIndex(cx, cz);
     if (index < 0) return 0;
     if (!this.heightField(index)) return this._edgeHeight(index, cx, cz);
+    const earth = this._sampleGround(index, cx, cz) + this.craterOffset(index, cx, cz);
+    return this.heaps ? earth + this.heaps.at(cx, cz) : earth;
+  }
+
+  /** The same without the rubble that lies on it: the ground itself, holes and all. */
+  earthHeight(x, z) {
+    const cx = Math.min(this.maxX - 0.001, Math.max(this.minX, x));
+    const cz = Math.min(this.maxZ - 0.001, Math.max(this.minZ, z));
+    const index = this.tileIndex(cx, cz);
+    if (index < 0) return 0;
+    if (!this.heightField(index)) return this._edgeHeight(index, cx, cz);
     return this._sampleGround(index, cx, cz) + this.craterOffset(index, cx, cz);
+  }
+
+  /** And as it was built, before anything was dug in it. */
+  builtHeight(x, z) {
+    const cx = Math.min(this.maxX - 0.001, Math.max(this.minX, x));
+    const cz = Math.min(this.maxZ - 0.001, Math.max(this.minZ, z));
+    const index = this.tileIndex(cx, cz);
+    if (index < 0) return 0;
+    return this.heightField(index) ? this._sampleGround(index, cx, cz) : this._edgeHeight(index, cx, cz);
   }
 
   /** What the craters over a tile do to the ground at a point in it. */
@@ -794,6 +826,17 @@ export class World {
       segs[i * 6 + 5] = view.getInt16(p + 10, true) / 32;
       p += 12;
     }
+    return this.setWalls(index, segs);
+  }
+
+  /** The walls of a tile from now on, and whatever lies about in it with them. */
+  setWalls(index, segs) {
+    const more = this.lying ? this.lying(index) : null;
+    if (more && more.length) {
+      const all = new Float32Array(segs.length + more.length);
+      all.set(segs); all.set(more, segs.length);
+      segs = all;
+    }
     this.collisionCache.set(index, segs);
     return segs;
   }
@@ -823,43 +866,19 @@ export class World {
    * is in the collision as its outline at its own height, the attic over
    * the Gate's passages from fifteen metres up, a canopy, a bridge between
    * two buildings, so the question is whether the point is inside an outline
-   * like that: counted the usual way, by how many of its edges a line from
-   * the point going east crosses, odd being inside. Every segment of one
-   * outline shares its base and top, so that is what tells outlines apart;
-   * and a segment is in every tile it crosses, so it is counted once.
+   * like that.
    *
    * @param {number} reach how far above the height a roof still counts
-   * @param {number} far how far east the line is followed
+   * @param {number} far how far to either side the line is followed
    * @returns {number|null} the height of the underside, or null
    */
   roofOver(x, y, z, reach = 40, far = 300) {
-    const counts = new Map();
-    const seen = new Set();
-    this.forEachSegmentTile(x, z, x + far, z, (segs) => {
-      for (const i of this.overheadOf(segs)) {
-        const o = i * 6;
-        const base = segs[o + 4];
-        if (base <= y + 0.3 || base > y + reach) continue;
-        const z1 = segs[o + 1], z2 = segs[o + 3];
-        if ((z1 > z) === (z2 > z)) continue;
-        const x1 = segs[o], x2 = segs[o + 2];
-        const xc = x1 + ((z - z1) / (z2 - z1)) * (x2 - x1);
-        if (xc <= x || xc > x + far) continue;
-        const key = `${x1},${z1},${x2},${z2},${base}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const outline = `${base},${segs[o + 5]}`;
-        counts.set(outline, (counts.get(outline) || 0) + 1);
-      }
-    });
-    let best = null;
-    for (const [outline, n] of counts) {
-      if (n % 2 === 0) continue;
-      const base = parseFloat(outline);
-      if (best === null || base < best) best = base;
-    }
-    return best;
+    const bases = outlines(this, x, z, far, 0, y + 0.3, y + reach, -Infinity, (segs) => this.overheadOf(segs));
+    return bases.length ? Math.min(...bases) : null;
   }
+
+  /** Whether a point on the ground is in a house. */
+  indoors(x, z, far = 250) { return indoors(this, x, z, far); }
 
   /** The segments of a tile that start more than two metres off the ground. */
   overheadOf(segs) {
@@ -1113,6 +1132,17 @@ export class World {
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
+  }
+
+  /** Where the trees stood that have gone from a tile. */
+  deadTrunks(index) {
+    const dead = this.deadTrees.get(index), rec = this.tiles[index];
+    if (!dead || !rec) return [];
+    const [ox, oz] = this.tileOrigin(index);
+    return [...dead].map((i) => {
+      const o = rec.trOff + i * 8;
+      return [rec.view.getInt16(o, true) / 64 + ox, rec.view.getInt16(o + 4, true) / 64 + oz];
+    });
   }
 
   /**

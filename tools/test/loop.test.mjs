@@ -50,3 +50,12 @@ test('a very slow frame is clamped rather than run in full', () => {
   h.frame(11000);                      // ten seconds
   assert.equal(h.fixed, 15, 'a quarter of a second of simulation, and no more');
 });
+
+test('pictures a second are counted by the clock, however slow it gets', () => {
+  const h = harness();
+  h.loop.start();
+  for (let i = 0; i < 6; i++) h.frame(1000 + i * 2000);   // one every two seconds
+  assert.equal(h.loop.stats.fps, 0.5);
+  for (let i = 1; i <= 60; i++) h.frame(11000 + i * 1000 / 60);
+  assert.ok(Math.abs(h.loop.stats.fps - 60) < 0.5, `${h.loop.stats.fps} at sixty`);
+});

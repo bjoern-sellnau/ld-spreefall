@@ -1,4 +1,7 @@
-import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW } from './common.js';
+import { VERSION, CAMERA_BLOCK, NOISE, FOG, SHADOW, LAMPS } from './common.js';
+import { GBUFFER_OUT, SOFT_DEPTH } from './gbuffer.js';
+import { SHEETS } from '../game/coaches.js';
+import { SCRAP } from '../game/gibs.js';
 
 // Drones are one generated mesh drawn instanced, with a per instance transform
 // packed into two vec4s: position and yaw, then tilt, roll, hit flash and state.
@@ -198,12 +201,13 @@ ${CAMERA_BLOCK}
 ${NOISE}
 ${SHADOW}
 ${FOG}
+${LAMPS}
 in vec3 vWorld;
 in vec3 vNormal;
 flat in float vPart;
 flat in float vFlash;
 in float vViewDist;
-layout(location = 0) out vec4 fragColour;
+${GBUFFER_OUT}
 ${charred}
 
 void main() {
@@ -503,18 +507,14 @@ void main() {
     // Reeling: it glows from inside, which is the cue to finish it.
     emissive += vec3(1.4, 0.55, 0.08) * vStun * (0.6 + 0.4 * sin(uCamPos.w * 12.0));
   } else if (vPart > 89.5 && vPart < 99.5) {
-    // The city's traffic: six car paints (white, black, silver, blue, red
-    // and the ivory of a Berlin taxi), the bus's yellow, its dark skirt, its
-    // lit destination board, and red tail lights on both.
+    // The city's traffic: the bus's yellow, its dark skirt, its lit destination
+    // board, red tail lights, and two paints, white and the ivory of a taxi, for
+    // the box a car is until its body has been made (src/shaders/cars.js).
     int k = int(vPart + 0.5);
     rough = 0.32; metal = 0.45;
     albedo = vec3(0.5);
     if (k == 90) albedo = vec3(0.72, 0.73, 0.74);
-    else if (k == 91) albedo = vec3(0.025, 0.026, 0.03);
-    else if (k == 92) albedo = vec3(0.36, 0.37, 0.39);
     else if (k == 99) { albedo = vec3(0.2, 0.01, 0.01); emissive = vec3(0.9, 0.04, 0.02); rough = 0.3; }
-    else if (k == 93) albedo = vec3(0.05, 0.09, 0.2);
-    else if (k == 94) albedo = vec3(0.42, 0.05, 0.04);
     else if (k == 95) albedo = vec3(0.78, 0.72, 0.56);
     else if (k == 96) { albedo = vec3(0.86, 0.66, 0.05); rough = 0.4; metal = 0.25; }
     else if (k == 97) { albedo = vec3(0.04, 0.04, 0.045); rough = 0.7; metal = 0.2; }
@@ -611,6 +611,15 @@ void main() {
     else if (k == 104) { albedo = vec3(0.3, 0.02, 0.01); emissive = vec3(4.2, 0.1, 0.03); rough = 0.2; }
     else if (k == 105) { albedo = vec3(0.3, 0.16, 0.01); emissive = vec3(3.8, 1.25, 0.03); rough = 0.2; }
     else if (k == 106) { albedo = vec3(0.02, 0.3, 0.14); emissive = vec3(0.08, 3.4, 1.1); rough = 0.2; }
+  } else if (vPart > ${(SCRAP - 0.5).toFixed(1)} && vPart < ${(SCRAP + SHEETS.length - 0.5).toFixed(1)}) {
+    // Sheet metal off something that went up: what the fire has left of its
+    // paint, soot, and bare where it was bent.
+    const vec3 SHEETS[${SHEETS.length}] = vec3[${SHEETS.length}](${SHEETS.map((q) => `vec3(${q.rgb.map((v) => v.toFixed(4)).join(', ')})`).join(', ')});
+    float fleck = vnoise(vWorld.zx * 47.0 - vWorld.y * 31.0), soot = vnoise(vWorld.xz * 2.6 + vWorld.y * 2.0);
+    albedo = mix(vec3(0.40, 0.36, 0.31) * SHEETS[int(vPart + 0.5) - ${SCRAP}], vec3(0.15, 0.147, 0.142), smoothstep(0.60, 0.80, fleck) * 0.6);
+    albedo = mix(albedo, vec3(0.030, 0.027, 0.024), smoothstep(0.10, 0.80, soot + (fleck - 0.5) * 0.3) * 0.86);
+    rough = 0.55;
+    metal = 0.20;
   } else if (vPart > 84.5 && vPart < 87.5) {
     // A camp's alarm box: yellow and black, a red lamp, the lamp lit and
     // flashing while the alarm sounds.
@@ -771,6 +780,37 @@ void main() {
     emissive *= 1.0 - hole;
   }
 
+#ifdef GBUFFER
+  // The same changes the lit build makes to the finished colour, made here to
+  // what the surface is instead, so that the light is still to come.
+  if (vCharred > 0.001) {
+    float crack = hash11(floor(vWorld.y * 14.0) + floor(vWorld.x * 9.0) * 7.0);
+    albedo = mix(albedo, vec3(0.030, 0.026, 0.023), vCharred);
+    emissive = mix(emissive, vec3(1.0, 0.22, 0.03) * step(0.88, crack) * 1.4, vCharred);
+    rough = mix(rough, 0.95, vCharred);
+    metal *= 1.0 - vCharred;
+  }
+  if (vMachine > 0.5 && vMachine < 1.5) {
+    albedo = vec3(0.34, 0.36, 0.39);
+    rough = 0.32;
+    metal = 1.0;
+    emissive = vec3(0.0);
+    if (vPart > 24.5 && vPart < 25.5) {
+      float facing = clamp(-normalize(vNormal).z, 0.0, 1.0);
+      albedo *= 0.55;
+      emissive = vec3(3.4, 0.04, 0.03) * (0.35 + 0.65 * facing) * (1.0 - vStun);
+    }
+    if (vPart > 25.5 && vPart < 26.5) albedo *= 0.45;
+    if (vPart > 26.5) emissive = vec3(3.0, 0.07, 0.04) * (1.0 - vStun);
+    albedo = mix(albedo, albedo * vec3(0.5, 0.7, 1.4), vStun * 0.8);
+  }
+  float hitNow = max(vFlash, 0.0) * 0.75;
+  float burntNow = max(-vFlash, 0.0) * 0.92;
+  albedo = mix(albedo, vec3(0.034, 0.030, 0.026) + albedo * 0.06, burntNow);
+  rough = mix(rough, 0.95, burntNow);
+  emissive = emissive * (1.0 - burntNow) * (1.0 - hitNow) + vec3(3.0, 2.4, 1.6) * hitNow;
+  writeSurface(albedo, 1.0, n, rough, metal > 0.6 ? 5.0 : 4.0, emissive);
+#else
   vec3 L = uSunDir.xyz;
   float ndl = max(dot(n, L), 0.0);
   float shadow = shadowFactor(vWorld, ndl, vViewDist);
@@ -785,7 +825,7 @@ void main() {
   float gloss = pow(max(1.0 - rough, 0.001), 2.0) * 512.0 + 2.0;
   float spec = pow(max(dot(n, H), 0.0), gloss) * (1.0 - rough) * shadow;
 
-  vec3 colour = albedo * (uSunColour.rgb * ndl * shadow + ambient)
+  vec3 colour = albedo * (uSunColour.rgb * ndl * shadow + ambient + lampLight(vWorld - uCamPos.xyz, n))
               + uSunColour.rgb * spec * mix(0.08, 1.2, metal)
               + emissive;
   // Burnt. Everything goes to charcoal and what little light is left in it
@@ -826,6 +866,7 @@ void main() {
   colour = applyFog(colour, vWorld, uCamPos.xyz, uSunDir.xyz,
                     uSkyHorizon.rgb, uSkyZenith.rgb, uFog, uSkyZenith.w);
   fragColour = vec4(colour, 1.0);
+#endif
 }
 `;
 
@@ -867,7 +908,8 @@ void main() {
   vNormal = normalize(r * aNormal);
   // Each chunk declares what it is made of, so one mesh covers flesh, cloth,
   // a helmet and a piece of rifle without four meshes and four draw calls.
-  vPart = iState.w;
+  // Only a wheel, and the back of a piece of bodywork, know it themselves.
+  vPart = aInfo.x > 1.5 ? aInfo.x : iState.w;
   vFlash = 0.0;
   vViewDist = length(world - uCamPos.xyz);
   gl_Position = uViewProj * vec4(world, 1.0);
@@ -1182,6 +1224,36 @@ void main() {
 }
 `;
 
+// The same for anything that also leans: a car on a kerb, an aircraft in a
+// bank, a piece of a wall tumbling. A piece carries its size where the rest
+// carry a flash, and turns the other way.
+export const BODY_SHADOW_VS = `${VERSION}
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 2) in vec2 aInfo;
+layout(location = 5) in vec4 iPosYaw;
+layout(location = 6) in vec4 iState;
+uniform mat4 uLightViewProj;
+uniform float uGib;
+mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
+mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
+mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
+void main() {
+  vec3 p = aPos;
+  if (uGib < 0.5) {
+    if (aInfo.x > 44.5 && aInfo.x < 47.5) {
+      vec3 ring = vec3(0.0, 0.0, 0.3);
+      p = ring + rotY(iState.w) * (p - ring);
+    }
+    if (aInfo.x > 36.5 && aInfo.x < 37.5) p = rotY(iState.w) * p;
+  } else {
+    p *= iState.z;
+  }
+  mat3 body = rotY(uGib < 0.5 ? -iPosYaw.w : iPosYaw.w) * rotZ(iState.y) * rotX(iState.x);
+  gl_Position = uLightViewProj * vec4(body * p + iPosYaw.xyz, 1.0);
+}
+`;
+
 export const DRONE_SHADOW_FS = `${VERSION}
 precision highp float;
 void main() {}
@@ -1220,9 +1292,9 @@ layout(location = 5) in vec4 iA;    // xyz start, w kind
 layout(location = 6) in vec4 iB;    // xyz end or spread, w life 0..1
 layout(location = 7) in vec4 iC;    // rgb colour, w width
 // Kinds: 0 tracer, 1 spark, 2 muzzle or blast flash, 3 blood, 4 a pool of it
-// on the ground, 5 a column of light standing on the street, 6 smoke. Three,
-// four and six are drawn in a second pass with an ordinary alpha blend; the
-// rest are additive.
+// on the ground, 5 a column of light standing on the street. Three and four
+// are drawn in a second pass with an ordinary alpha blend; the rest are
+// additive. Smoke is not one of these: src/shaders/smoke.js.
 
 out vec2 vUv;
 flat out float vKind;
@@ -1248,8 +1320,12 @@ void main() {
     vec3 mid = (a + b) * 0.5;
     vec3 toEye = normalize(uCamPos.xyz - mid);
     vec3 side = normalize(cross(normalize(axis), toEye)) * iC.w;
-    pos = a + axis * c.x + side * (c.y - 0.5) * 2.0;
-  } else if (iA.w > 4.5 && iA.w < 5.5) {
+    pos = a + axis * c.x;
+    // One that comes at you ends in your face, where a ribbon as wide as it is
+    // elsewhere is a wedge across half the picture. Nearer than four metres it
+    // is no wider to the eye than it is there.
+    pos += side * (c.y - 0.5) * 2.0 * min(1.0, distance(uCamPos.xyz, pos) / 4.0);
+  } else if (iA.w > 4.5) {
     // A column standing on the ground, turned to face the eye. iB.x is how
     // tall it is and iC.w how wide.
     vec3 base = iA.xyz;
@@ -1282,8 +1358,6 @@ void main() {
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
     vec3 up = cross(fwd, right);
     float s = iC.w;
-    // Smoke spreads as it rises: three times the size by the time it goes.
-    if (iA.w > 5.5) s *= mix(3.0, 1.0, iB.w);
     pos = centre + right * (c.x - 0.5) * 2.0 * s + up * (c.y - 0.5) * 2.0 * s;
   }
   gl_Position = uViewProj * vec4(pos, 1.0);
@@ -1299,20 +1373,10 @@ flat in float vLife;
 flat in float vSeed;
 flat in vec3 vColour;
 layout(location = 0) out vec4 fragColour;
+${SOFT_DEPTH}
 
-void main() {
+void shade() {
   float a;
-  if (vKind > 5.5) {
-    // Smoke: a soft round puff, coming in quickly and thinning out slowly,
-    // with a little grain so a column of them is not a stack of discs.
-    vec2 d = vUv - 0.5;
-    float r = length(d) * 2.0;
-    float grain = 0.8 + 0.2 * sin(vSeed * 37.0 + d.x * 9.0) * sin(d.y * 11.0 - vSeed * 13.0);
-    a = pow(max(0.0, 1.0 - r), 1.6) * grain * smoothstep(1.0, 0.85, vLife) * vLife * 0.75;
-    if (a < 0.01) discard;
-    fragColour = vec4(vColour, a);
-    return;
-  }
   if (vKind < 0.5) {
     // Tracer: bright core with a soft edge, fading towards the tail.
     float across = 1.0 - abs(vUv.y - 0.5) * 2.0;
@@ -1354,247 +1418,18 @@ void main() {
   if (vKind > 2.5) { fragColour = vec4(vColour, a); return; }
   fragColour = vec4(vColour * a, a);
 }
-`;
-
-// ---------------------------------------------------------------------------
-// The weapon in your hands. Drawn after the scene with its own projection and a
-// cleared depth buffer, which is how a viewmodel avoids clipping into walls.
-
-export const VIEWMODEL_VS = `${VERSION}
-precision highp float;
-${CAMERA_BLOCK}
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec2 aInfo;   // x part id
-
-uniform mat4 uViewModelProj;
-uniform mat4 uViewModelMat;
-
-out vec3 vLocal;
-out vec3 vModel;
-out vec3 vNormal;
-out vec3 vRaw;
-flat out float vPart;
 
 void main() {
-  vec4 p = uViewModelMat * vec4(aPos, 1.0);
-  vLocal = p.xyz;
-  vModel = aPos;
-  // The flash carries where on it a vertex is in the normal slot.
-  vRaw = aNormal;
-  vNormal = mat3(uViewModelMat) * aNormal;
-  vPart = aInfo.x;
-  gl_Position = uViewModelProj * p;
-}
-`;
-
-export const VIEWMODEL_FS = `${VERSION}
-precision highp float;
-${CAMERA_BLOCK}
-${NOISE}
-in vec3 vLocal;
-in vec3 vModel;
-in vec3 vNormal;
-in vec3 vRaw;
-flat in float vPart;
-
-uniform float uMuzzle;     // 0..1, decays after each shot
-uniform float uMuzzleSeed; // a new one each shot, so no two flashes match
-layout(location = 0) out vec4 fragColour;
-
-void main() {
-  vec3 n = normalize(vNormal);
-  if (!gl_FrontFacing) n = -n;
-  vec3 albedo;
-  vec3 emissive = vec3(0.0);
-  float rough = 0.42;
-  float metal = 0.7;
-
-  if (vPart < 0.5) {
-    albedo = vec3(0.052, 0.055, 0.062);            // receiver
-  } else if (vPart < 1.5) {
-    albedo = vec3(0.075, 0.078, 0.086);            // barrel and handguard
-    rough = 0.3;
-  } else if (vPart < 2.5) {
-    albedo = vec3(0.045, 0.040, 0.036);            // grip and stock, polymer
-    rough = 0.72;
-    metal = 0.05;
-  } else if (vPart < 3.5) {
-    albedo = vec3(0.10, 0.10, 0.11);               // sight
-    rough = 0.25;
-  } else if (vPart < 5.5) {
-    // Plastic explosive in your hands, with the detonator light on it.
-    albedo = vec3(0.70, 0.68, 0.62);
-    rough = 0.85;
-    metal = 0.02;
-    float blink = step(0.5, fract(uCamPos.w * 1.6));
-    emissive = vec3(1.0, 0.1, 0.06) * 2.0 * blink;
-  } else if (vPart < 6.5) {
-    // A banana. It has to read as one at a glance, so it is the one thing in
-    // the hand that is not a shade of gunmetal.
-    albedo = vec3(0.88, 0.74, 0.14);
-    rough = 0.55;
-    metal = 0.04;
-  } else if (vPart > 30.5 && vPart < 31.5) {
-    // The tech bow's carbon: black with a little blue in it, a weave you
-    // can just see, and a soft sheen rather than the shine of steel.
-    float weave = step(0.5, fract((vModel.x + vModel.y) * 140.0)) * 0.012;
-    albedo = vec3(0.028, 0.031, 0.040) + weave;
-    rough = 0.48;
-    metal = 0.15;
-  } else if (vPart > 31.5 && vPart < 32.5) {
-    // Its light: cyan, breathing slowly, and bright for a moment after it
-    // has loosed one.
-    albedo = vec3(0.02);
-    float breathe = 0.8 + 0.2 * sin(uCamPos.w * 2.2);
-    emissive = vec3(0.18, 0.85, 1.0) * (1.2 + uMuzzle * 4.0) * breathe;
-    rough = 0.2;
-    metal = 0.0;
-  } else if (vPart > 32.5 && vPart < 33.5) {
-    // The tactic bow's riser: machined aluminium anodised olive drab.
-    albedo = vec3(0.115, 0.118, 0.072);
-    rough = 0.38;
-    metal = 0.55;
-  } else if (vPart > 33.5 && vPart < 34.5) {
-    // A fibre sight pin: a bright point of green that gathers the light.
-    albedo = vec3(0.02);
-    emissive = vec3(0.35, 1.6, 0.25);
-    rough = 0.3;
-    metal = 0.0;
-  } else if (vPart > 29.5 && vPart < 30.5) {
-    // The void cannon's rings and cell: the same green the ball is, pulsing
-    // slowly, and brighter for a moment after it fires.
-    albedo = vec3(0.02);
-    float pulse = 0.75 + 0.25 * sin(uCamPos.w * 5.0 + vModel.z * 30.0);
-    emissive = vec3(0.30, 1.0, 0.25) * (1.6 + uMuzzle * 3.0) * pulse;
-    rough = 0.2;
-    metal = 0.0;
-  } else if (vPart > 34.5 && vPart < 35.5) {
-    // A hot orange: the flare in its chamber, the bolt's head, the hammer's
-    // face, glowing harder for a moment after each one.
-    albedo = vec3(0.02);
-    emissive = vec3(2.6, 0.55, 0.06) * (0.9 + uMuzzle * 2.5);
-    rough = 0.3;
-    metal = 0.0;
-  } else if (vPart > 35.5 && vPart < 36.5) {
-    // Electricity: blue white, never still, and a crack of it on each shot.
-    albedo = vec3(0.02);
-    float crackle = step(0.45, fract(sin(uCamPos.w * 61.0 + vModel.z * 40.0) * 43758.5));
-    emissive = vec3(0.55, 0.75, 1.6) * (0.8 + crackle * 0.9 + uMuzzle * 3.0);
-    rough = 0.2;
-    metal = 0.0;
-  } else if (vPart > 36.5 && vPart < 37.5) {
-    // The flare pistol's moulded orange red, so it is not mistaken for a gun.
-    albedo = vec3(0.48, 0.10, 0.035);
-    rough = 0.6;
-    metal = 0.02;
-  } else if (vPart > 37.5 && vPart < 38.5) {
-    // Skin: the back of a hand and the knuckles, warm, with a little sheen.
-    albedo = vec3(0.50, 0.33, 0.25);
-    rough = 0.6;
-    metal = 0.0;
-  } else if (vPart > 38.5 && vPart < 39.5) {
-    // Ash, the bat's wood: pale, the grain running along it.
-    float grain = 0.035 * sin(vModel.z * 220.0 + sin(vModel.x * 90.0 + vModel.y * 70.0) * 2.0);
-    albedo = vec3(0.60, 0.46, 0.29) + grain;
-    rough = 0.45;
-    metal = 0.0;
-  } else if (vPart > 39.5 && vPart < 40.5) {
-    // A ground steel edge, brighter than any gunmetal.
-    albedo = vec3(0.55, 0.57, 0.60);
-    rough = 0.18;
-    metal = 0.95;
-  } else if (vPart > 40.5 && vPart < 41.5) {
-    // Leather and rubber: a boot, a grip, the tape on a handle, a cuff.
-    albedo = vec3(0.035, 0.030, 0.028);
-    rough = 0.8;
-    metal = 0.0;
-  } else if (vPart > 41.5 && vPart < 42.5) {
-    // Trouser cloth, dark olive.
-    albedo = vec3(0.07, 0.075, 0.055);
-    rough = 0.9;
-    metal = 0.0;
-  } else if (vPart > 42.5 && vPart < 43.5) {
-    // A boot's brown leather, worn.
-    albedo = vec3(0.17, 0.10, 0.055);
-    rough = 0.65;
-    metal = 0.0;
-  } else if (vPart > 44.5 && vPart < 45.5) {
-    // The combo rifle's violet, brighter for a moment after each shot.
-    albedo = vec3(0.02);
-    emissive = vec3(0.75, 0.3, 1.6) * (1.0 + uMuzzle * 3.0) * (0.85 + 0.15 * sin(uCamPos.w * 6.0));
-    rough = 0.2;
-    metal = 0.0;
-  } else if (vPart > 45.5 && vPart < 46.5) {
-    // A pale shell, enamel over metal.
-    albedo = vec3(0.34, 0.36, 0.40);
-    rough = 0.3;
-    metal = 0.35;
-  } else {
-    // The muzzle flash. It is geometry that exists all the time, so it takes
-    // itself out of the picture between shots rather than drawing as a black
-    // spike off the barrel. A real one is over in a frame or two and is never
-    // the same shape twice: a white hot core, a ragged star of petals where
-    // the flash hider splits the gas, and a short plume forward that is
-    // orange at its edges. Every shot draws a new seed for the shape.
-    if (uMuzzle < 0.02) discard;
-    float mz = min(uMuzzle, 1.0);
-    float seed = uMuzzleSeed * 61.7;
-    float I;
-    if (vPart < 7.5) {
-      // The plume, seen from the side on the two crossed planes: narrow
-      // where it leaves the muzzle, widest a third of the way out, and
-      // shorter as it goes out.
-      float u = vRaw.z;
-      float v = abs(vRaw.x);
-      float reach = 0.45 + 0.55 * mz;
-      float uu = u / reach;
-      if (uu > 1.0) discard;
-      float w = 0.16 + 0.84 * pow(sin(3.14159 * pow(uu, 0.6)), 1.3);
-      w *= 0.6 + 0.8 * vnoise(vec2(u * 7.0 + seed, seed * 0.37));
-      I = smoothstep(w, w * 0.3, v) * (1.0 - uu * 0.6);
-    } else {
-      // The star across the end of the barrel, which is most of what you see
-      // of a flash from behind the gun: the flash hider's four slots give it
-      // a cross, but the gas tears it into rays of every length, so the cross
-      // is only half of it and the noise round the circle is the other half,
-      // turned and drawn again each shot. A small white core sits in it.
-      vec2 q = vRaw.xy;
-      float r = length(q);
-      float a = atan(q.y, q.x);
-      float slots = pow(abs(cos(a * 2.0 + seed)), 6.0);
-      float tear = vnoise(vec2(a * 3.2 + seed, seed * 1.3));
-      tear *= 0.55 + 0.45 * vnoise(vec2(a * 7.0 - seed, seed * 0.7));
-      float reach = (0.26 + 0.42 * slots + 0.7 * tear) * (0.5 + 0.5 * mz);
-      I = max(smoothstep(reach, reach * 0.15, r) * 0.9, smoothstep(0.36, 0.0, r) * 1.1);
-    }
-    I *= pow(mz, 0.5);
-    if (I < 0.12) discard;
-    // White in the middle, orange through the body of it and a deep red at
-    // the very edge, with the green and blue kept low out there so the
-    // tonemapper leaves it orange rather than white.
-    vec3 hot = vec3(6.0, 5.0, 3.2);
-    vec3 mid = vec3(3.4, 1.05, 0.14);
-    vec3 edge = vec3(1.5, 0.28, 0.02);
-    vec3 c = I > 0.6 ? mix(mid, hot, (I - 0.6) / 0.4) : mix(edge, mid, (I - 0.12) / 0.48);
-    fragColour = vec4(c, 1.0);
-    return;
-  }
-
-  // Lit from the sky and from the scene generally, not from the world sun
-  // direction, because a viewmodel that goes black when you face away from the
-  // sun reads as a bug.
-  vec3 keyDir = normalize(vec3(-0.35, 0.72, 0.6));
-  float ndl = max(dot(n, keyDir), 0.0);
-  float rim = pow(1.0 - max(dot(n, normalize(-vLocal)), 0.0), 3.0);
-  vec3 dome = mix(uSkyHorizon.rgb, uSkyZenith.rgb, n.y * 0.5 + 0.5);
-  float domeLum = dot(dome, vec3(0.2126, 0.7152, 0.0722));
-  dome = mix(dome, vec3(domeLum), 0.55) * 1.15;
-
-  vec3 key = max(uSunColour.rgb, vec3(0.30)) * ndl * 0.75;
-  // The flash lights the front of the gun for as long as it lasts.
-  vec3 flashLit = vec3(1.0, 0.62, 0.3) * 2.2 * uMuzzle * smoothstep(-0.45, -0.85, vModel.z);
-  vec3 colour = albedo * (key + dome + flashLit) + dome * rim * 0.5 * (1.0 - rough) + emissive;
-  fragColour = vec4(colour, 1.0);
+  shade();
+#ifdef NEXT
+  // What lies on the ground lies on it; the rest fades as it nears it.
+  bool flat_ = vKind > 3.5 && vKind < 4.5;
+  float show = flat_ ? step(-0.06, eyeDepth(textureLod(uSceneDepth, gl_FragCoord.xy * uSoftLens.zw + uSoftShake, 0.0).r) - eyeDepth(gl_FragCoord.z))
+    : inFront(vKind > 4.5 ? 0.6 : vKind > 2.5 ? 0.05 : vKind > 1.5 ? 0.7 : 0.10);
+  if (show <= 0.0) discard;
+  // The second pass is laid over, the first is added on.
+  if (vKind > 2.5) fragColour.a *= show;
+  else fragColour *= show;
+#endif
 }
 `;

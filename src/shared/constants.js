@@ -4,7 +4,7 @@
 export const TILE_SIZE = 100;          // metres
 export const VERTEX_STRIDE = 20;       // bytes, see docs/PLAN.md 2.1
 export const POS_SCALE = 64;           // int16 units per metre
-export const UV_SCALE = 32;            // uint16 units per metre
+export const UV_SCALE = 32;            // int16 units per metre: a chart goes from -1024 m to 1024 and starts over
 export const HEIGHT_SCALE = 16;        // uint16 units per metre
 export const COLLISION_GRID = 33;      // height field samples per tile edge
 export const GROUND_SCALE = 256;       // int16 units per metre in the height field
@@ -33,9 +33,34 @@ export const MAT = {
   MARKING: 14,
   STELE: 15,      // the memorial concrete, deliberately darker than the rest
   GOLD: 16,       // gilded bronze: the Victoria, and the rings on her column
+  WOODLAND: 17,   // the floor of a wood, and the dark of its crowns past where trees are drawn
+  // What a house is on the inside, once it is torn open. Never in a bundle:
+  // src/game/cut.js puts it where a gap lets you see it. The wall behind a
+  // front has a number for each kind of front, because its windows are where
+  // that one has them.
+  INSIDE: 18,
+  LINING: 19,     // to 22: plaster, stone, brick, concrete
 };
 
 export const MATERIAL_NAMES = Object.keys(MAT);
+
+// How the stone of a landmark was dressed. It travels in the top two bits of
+// the seed, which on anything without windows say nothing else.
+export const DRESS = {
+  ASHLAR: 0,      // laid in courses, with joints
+  DRUM: 1,        // a column: one drum on another, and no upright joints
+  CARVED: 2,      // out of one piece: a moulding, a relief, a figure
+  POLISHED: 3,    // red granite, cut and polished
+};
+
+// What is painted on a street: how many lanes, and what else (tools/lines.mjs).
+// It travels in the seed of a piece of ground that is PAINTED.
+export const LINES = {
+  LANES: 15,
+  ONE_WAY: 16,    // all of them go the same way
+  STOP_RIGHT: 32, // a bar across the lanes of whoever goes along it
+  STOP_LEFT: 64,  // and of whoever comes the other way
+};
 
 // Surface ids carried by the collision layer, used to pick a footstep sound.
 export const SURFACE = {
@@ -52,6 +77,9 @@ export const FACADE_FLAG = {
   GROUND_FLOOR: 1,
   LANDMARK: 2,
   ROOF_SLOPE: 4,
+  // The same bit on the ground, which has no roof: a street whose seed says what
+  // is painted on it, or a pavement that has a chart of its own, from its kerb.
+  PAINTED: 4,
   NO_WINDOWS: 8,
   // This vertex is the ground: a street, a pavement, a park, a square, the
   // water, a railway bed. The collapse code moves these into craters and
@@ -73,6 +101,9 @@ export const FACADE_FLAG = {
   // the further away it is, by about what the depth buffer loses, and a plane
   // nobody can see is a plane that can go as deep as it likes.
   BASE: 64,
+  // Come off its house: the front of it still shows, but the glass has gone
+  // out of it and there is dust all over. Only ever set by the game.
+  WRECK: 128,
 };
 
 export const SPAWN = {

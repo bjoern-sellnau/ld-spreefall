@@ -1,10 +1,9 @@
 // The shape of a crater, in one place.
 //
 // A bowl that is deepest in the middle and flat at its radius, and a lip of
-// thrown up ground round it out to 1.75 radii. The world shader and the bake
-// in src/game/bake.js carry their own copies of the same arithmetic, because
-// one is GLSL and the other has to match it number for number; this is the
-// copy the collision uses.
+// thrown up ground round it out to 1.75 radii. The world shader carries a copy
+// of the same arithmetic for as long as a hole is being dug; this is the one
+// the collision uses, and the one a finished hole is cut into the street with.
 
 export const CRATER_RIM = 0.18;
 export const CRATER_RIM_OUT = 1.75;

@@ -39,7 +39,7 @@ Stages, each one a separate module so it can be tested on its own:
 3. `osm-xml.mjs` is our own parser. A single pass tokeniser over the XML text
    producing `{nodes, ways, relations}` with tag maps. No XML library.
 4. `annotate.mjs` attaches the surveyed facts in `berlin-facts.mjs` to the
-   parsed document: the eleven landmark cards, the size and count of the stelae,
+   parsed document: the landmark cards, the size and count of the stelae,
    and the bespoke shape of each landmark. Real OSM has never heard of our
    `spreefall:*` tags, so without this pass a build from the live extract has no
    memorial, no landmark cards and no weapons free zone, while a build from the
@@ -57,7 +57,9 @@ Stages, each one a separate module so it can be tested on its own:
 7. Tiling: the world is cut into 100 m by 100 m tiles. Every triangle is assigned
    to the tile containing its centroid. Per tile we write an interleaved vertex
    buffer, an index buffer, and a collision blob.
-8. `bundle.mjs` writes `public/world.bin` plus `public/world.json`.
+8. `bundle.mjs` writes `public/world.bin` plus `public/world.json`. Since phase
+   164 the first of them is packed and zipped, and what follows is what it is once
+   the game has taken it apart.
 
 ### 2.1 Vertex format, 20 bytes, interleaved
 
@@ -66,7 +68,7 @@ Stages, each one a separate module so it can be tested on its own:
     6       int8  x3    normal, signed normalised
     9       int8        material id low byte is also carried in the byte at 14,
                         this slot holds the vertex ambient occlusion term
-    10      uint16 x2   uv in units of 1/32 m, so up to 2048 m of run
+    10      int16 x2    uv in units of 1/32 m, so 1024 m of run either side of nought
     14      uint8       material id
     15      uint8       per building random seed
     16      uint8       building levels, 0 when not a building
@@ -130,7 +132,8 @@ rendered as a full screen triangle at maximum depth. Two cascade shadow maps at
 shader from the per building seed: window grid derived from the level count,
 shopfront band on the ground floor, plaster colour from `building:colour` or from
 a Berlin palette, emissive windows at night with a per window random on state.
-Roads draw lane markings and kerbs from the uv run, cobblestone uses a Worley like
+Roads draw lane markings and kerbs from the uv run (which was written here and
+was not to be seen until phase 165, see there), cobblestone uses a Worley like
 cell noise, water uses two scrolling normal waves and a sky reflection
 approximation. Trees are instanced billboards with a real trunk quad cross.
 Post: tone map (ACES fit), threshold plus blur bloom, FXAA, vignette. A quality
@@ -1880,6 +1883,9 @@ missing, and none of them is expensive:
 
 The flanking pavilions, Haus Liebermann and Haus Sommer, are not there at all,
 and they are what makes the square read as the square.
+
+Settled in phase 163: the Gate is built stone by stone since then, and so are the
+Reichstag, the Fernsehturm, the Dom and fifteen others.
 
 ### 38.3 Craters you can shoot
 
@@ -6248,6 +6254,2397 @@ So there are two cities now, and a profile picks which:
   [The Hunt](screenshots/mobile-09-hunt.png),
   [.BACKDOOR](screenshots/mobile-10-backdoor.png),
   [upright](screenshots/mobile-11-upright.png).
+
+## 148. The fighter and the helicopter are armed
+
+Asked for: "ich habe keine waffen im kampfjet".
+
+- What was there. Both aircraft carry a gun and rockets in their rows of
+  `VEHICLE` (src/game/vehicles.js), and the panel says "ready" for both. The
+  rockets never fired: the controls main.js hands a vehicle have carried
+  `secondary: false` since vehicles were added (af0ff19), and `_shoot` fires
+  a rocket only on `secondary`. The right mouse was the helicopter's way
+  down instead, and a fighter ignores lift altogether, so in a fighter it did
+  nothing. Measured in the game: 15 rounds of cannon in a second, 0 rockets.
+- And the cannon could not be seen. It is a ray from the nose to 420 m with
+  a tracer 2.8 cm wide that lasts 75 ms, drawn brightest at its far end. From
+  the chase camera 26 m back that is under a pixel, and from 150 m up looking
+  twelve degrees down the ground is 700 m off, so nothing landed either.
+- Now: the right mouse fires rockets in both aircraft, as it empties the pod
+  in a mech. The helicopter climbs on Space and comes down on Shift (Shift
+  was a second way up). A rocket leaves with the speed of the aircraft as
+  well as its own, 267 m/s from a fighter at 83, and is 96 to 119 m ahead of
+  it half a second later; before, a fighter at full throttle (180 m/s) flew
+  beside its own 190 m/s rockets. An aircraft's gun reaches 1.5 km and is
+  drawn as short bright streaks, one leaving the nose and one further out,
+  with a flash at the nose and one where it lands (`AIR_GUN` in main.js).
+- On a phone the fighter's buttons are fire, rockets and out; the
+  helicopter's fire, rockets, down and up, and out. Down holds Shift and
+  rockets the second trigger, the same as the keys (`padFor` in
+  src/game/touch.js, which now tells a helicopter from a fighter).
+- The key hint in the panel, the help and the README say so; the README
+  claimed the right mouse "holds the rockets" in a helicopter, which it never
+  did.
+- Checks: tools/test-city.mjs, "a fighter fires its cannon on the left mouse
+  and rockets on the right, and they leave it behind" (15 rounds, 1 rocket,
+  119 m ahead) and "a helicopter comes down on Shift and fires rockets on the
+  right mouse" (9 m down in 1.5 s, 3 rockets in 70 frames); unit checks for
+  the pads. Locally: the city 95 of 95, the phone 31 of 31, units 214 of 214.
+  Screenshots: [the cannon](screenshots/jet-01-cannon.png) (the world held
+  still for the picture, because a software renderer is slower than the
+  streaks last) and [rockets](screenshots/jet-02-rockets.png) going in.
+
+## Plan: destruction that follows the structure (built in phase 157, stages A to D)
+
+Asked for: "plane eine noch dynamischere Zerstörungsfunktion es soll
+realistischer sein".
+
+### Where it stands
+
+- The city is baked into per tile vertex buffers. A collapse is the vertex
+  shader bending the city around up to 16 sites (`maxSites` in
+  src/game/demolition.js); the collision follows partway through the fall.
+- Damage adds up on a 22 m grid in quarters. A building is cut back from
+  the top by the share that is gone.
+- Before a site moves, its walls are cut into storey sized pieces along 4 m
+  column lines (`fineWalls`, `columnCut` in src/game/remesh.js). Each column
+  falls or stands by a hash (`columnHash`, `columnShare` in
+  src/game/bake.js). What falls lands as a stack of slabs under gravity.
+- Rubble lumps, a dust cloud, craters, soot and holes in walls
+  (`holeInWall`, a `discard`) are there already.
+
+### What reads as unreal
+
+- **Load paths.** Whether a column comes down is a hash and a distance from
+  the middle of the blast, not whether anything still holds it up. A hole
+  at the foot of a building leaves the storeys above it standing on
+  nothing. A blast at the top can bring down columns whose base is whole.
+- **Steps.** Damage is quarters of a 22 m block, so a building loses its
+  top in steps. A corner does not break away, a floor does not sag, and
+  nothing hangs and then lets go.
+- **What falls is not a body.** What falls is the wall itself pulled down
+  in the shader. Nothing tips over, nothing lands on something else, and
+  nothing that falls does any damage where it lands.
+- **Materials.** An Altbau of brick, a Plattenbau of panels and a glass
+  office come down the same way.
+
+### How others do it (sources: search excerpts, as in phases 147 and 149)
+
+- **Red Faction Guerrilla, Geo-Mod 2.0.** Pre-broken meshes linked into a
+  stress based collapse model, with weak points, so the same charge ends
+  differently each time and structures answer torsion, stress and strain.
+  Sources: the Red Faction wiki (GeoMod 2.0); polycount. Volition's GDC
+  talk on it was not found.
+- **The Finals (Embark).** Destruction is simulated on the server. A part of
+  a building is either standing and whole or loose and falling; a "Strain"
+  measure of integrity decides which. Once strain breaks a part, a weak
+  link is left between the pieces, so they bend, sway and turn before they
+  go. Sources: ixbt.games, quoting Roman Smirnov, October 2026; PC Gamer.
+  Embark's GDC talk "Engineering Mayhem" exists but was not read.
+- **Teardown (Tuxedo Labs).** Voxels throughout. The released game had no
+  structural check, so a house could stand on one voxel (PC Gamer). A
+  prototype structural integrity solver, after Erin Catto's Box3D, has been
+  shown (80.lv).
+- **Battlefield.** Destruction 2.0 (Bad Company 2) brought whole buildings
+  down. Destruction 3.0 (Battlefield 3) added "micro destruction": rifles
+  chip walls, furniture and posts (Battlefield wiki, Giant Bomb).
+- **Pre-fractured versus runtime fracture.** Pre-fractured swaps the whole
+  asset for its pieces and lets rigid bodies move them (NVIDIA, APEX in
+  HAWKEN). Pieces can also be glued into one body that breaks past a
+  threshold, with union find naming the parts that come loose (Game
+  Developer).
+- **Fracture at runtime.** Müller, Chentanez and Kim (SIGGRAPH 2013) fit a
+  convex decomposition once and lay any fracture pattern over it at
+  runtime, at over 30 fps with the rigid bodies.
+- **How real buildings come down.** Starossek's taxonomy (Structural
+  Engineering International, 2006; TUHH): pancake, zipper, domino, section,
+  instability and mixed. Pancake is storey on storey, the floors gathering
+  into a stack. Domino is one element overturning onto the next. Pancake
+  and domino turn height into impact; zipper and section are loads moving
+  onto neighbours until those fail. The full text was not read; the
+  definitions here are from secondaries.
+
+### The plan, in stages, each one playable and measured on its own
+
+**A. A building that knows what holds it up.** This is the change that
+does the most for "realistic".
+
+- **The lattice.** When a site first touches a building, give it a cell per
+  column (the existing 4 m lines) and storey (from `building:levels`, or the
+  height over 3.2 m). That is about 40 to 400 cells per building, on the
+  CPU, for the buildings in reach only.
+- **Damage.** A blast takes strength out of every cell in reach, by
+  distance and by what is between the cell and the blast. The quarter
+  steps go.
+- **Load path.** After every hit, a cell stands only if a path of standing
+  cells reaches the ground: down, or sideways for no more than a span that
+  depends on the material (stage D), the cantilever a slab can carry. One
+  flood fill from the ground cells, a few hundred cells, well under a
+  millisecond.
+- **Falling.** A cell with no path falls (pancake). A cell on a short path
+  sags for a moment first and then goes: the weak link of The Finals.
+- **Drawing.** The shader reads a bit per cell from a small data texture,
+  a row per active site, instead of `columnHash`. The pieces the remesh
+  already makes are a storey by a column, so a vertex knows its cell. The
+  collision reads the same bits.
+- **Acceptance.**
+  - A rocket into the ground floor of a corner house takes the corner from
+    there up, and leaves the rest of the frontage standing.
+  - A hole in the third storey of a long block leaves the storeys above it
+    hanging over the gap up to the span, and past it they come down.
+  - Nothing ever floats; the check for hanging slabs (phase 96) stays green.
+  - Unit tests on the lattice: the foot taken out, the middle taken out, a
+    corner, a span just short and just past.
+
+**B. Holes you can see into.**
+
+- A cell that is broken but still held up is a hole in the wall, not a gap
+  in a shell. Behind it, the floor and ceiling of that storey, as a dark
+  box at the cell's depth: two quads and a floor colour.
+- Small arms chip the wall where they hit (micro destruction): a decal
+  that deepens, and after enough hits the cell breaks.
+- **Acceptance.** Shooting a cell out shows a room's floor, ceiling and
+  darkness, not the sky through the building.
+
+**C. What falls is a body.**
+
+- A section that loses its path (a corner, a top, a tower cut on one side)
+  breaks into pieces along a Voronoi pattern laid over its cells at that
+  moment (2D on the facade, then given depth), after Müller et al. The
+  pieces are rigid bodies on the debris physics there is: weight, rolling,
+  rest.
+- A tall narrow thing cut at its foot on one side goes over towards the
+  cut (domino). What it lands on takes the hit: a car is crushed, a man is
+  killed, and the building next door takes damage in its lattice, which
+  can start its own collapse.
+- **Budget.** At most 64 bodies awake at once; asleep, they are baked into
+  the heap the shader already draws. Half that on a phone.
+- **Acceptance.**
+  - A tower cut on its west side falls west, and the house it lands on
+    loses cells where it lands.
+  - 64 pieces cost under 2 ms of a frame on the desktop software renderer
+    the checks run on.
+
+**D. Brick, panels and glass.**
+
+- From OpenStreetMap: `building:material`, `building:levels`, `start_date`
+  and `building` where given, with height and roof shape where they are
+  not.
+- **Altbau (brick, before 1918).** Walls carry, so no cantilever. It
+  crumbles into a low brick pile.
+- **Plattenbau (precast concrete, about 1960 to 1990).** It goes panel by
+  panel, in large flat pieces, and a panel can hang on its joint.
+- **Steel and glass.** The glass bursts across the street, the frame stands
+  longest, and the floors pancake inside it.
+- The tags and the eras need sources before this stage starts: the OSM wiki
+  on `building:material` and how many Berlin buildings carry it, and the
+  building eras in Berlin.
+
+**E. Afterwards.**
+
+- The dust is sized by the mass that fell, and the ground shakes by mass
+  and distance. The rumble lasts as long as the fall.
+- A ruin smoulders for a while and smokes out of its windows.
+- What came down stays down across districts, as the devastation already
+  does.
+
+**Order and cost.** A first, because without load paths every other stage
+is decoration on the wrong collapse. Then C, which is the most visible: a
+corner breaking off and tipping. Then B, D and E. Each stage gets its own
+phase entry, its own checks in tools/test-city.mjs and tools/test-arsenal.mjs,
+and before and after screenshots of the same three standard blasts:
+
+- a 30 m blast against a frontage on Unter den Linden;
+- a rocket into a corner house;
+- a tank shell into a ground floor.
+
+## 149. The Tiergarten is a wood
+
+Asked for: "der tiergarten sieht etwas kahl aus".
+
+What was there:
+
+- Trees came from `natural=tree` nodes and from nowhere else
+  (tools/build-world.mjs). `natural=wood` was not read at all;
+  `landuse=forest` was read as a lawn, and only as a plain way, never as the
+  multipolygon a wood usually is.
+- In Berlin the tree nodes are mostly street trees. A thread on the OSM
+  forum counts about 111,320 tree nodes in Berlin against the Senate's
+  roughly 438,000 street trees alone. The Senate's register holds the street
+  trees and only part of the park trees, and the OSM wiki's page on city
+  tree registers lists a Berlin import as "tba". A Senate answer to the
+  House (Drucksache 19/11445) says the trees in public green spaces are not
+  yet recorded one by one.
+- So the live Tiergarten was a lawn with whatever trees had been mapped one
+  by one. The live build of 7 November shows 6,499 tree nodes in the c2r1
+  extract and 4,725 in its share, over 3.2 km2 that are mostly not the park.
+- And trees are drawn whole only out to 240, 420 or 700 m by the quality
+  tier (`treeDist` in src/render/renderer.js), and not at all past that. The
+  automatic tier drops to low under software rendering within seconds. Past
+  that distance any wood was lawn, across a park and from the air.
+
+What the sources say the Tiergarten is:
+
+- Rohner (2008), Verh. Bot. Ver. Berlin Brandenburg 141, pp. 5 to 29: about
+  200 ha, of which about 70 ha, some 35 per cent, is open land, mostly mown
+  lawn. About 390 woody stands and 550 lawns and meadows were mapped.
+  Berlin and the district give 207 to 210 ha.
+- The OSM wiki (Tag:natural=wood) says nearly every data consumer reads
+  `natural=wood` and `landuse=forest` as the same thing, a wooded area.
+- A thread on the German OSM forum ("Berliner Tiergarten: Wald oder Park?")
+  says parts of the Tiergarten are mapped `natural=wood` inside the park.
+- None of these pages could be opened from the build machine (the hosts are
+  not reachable from it). What is quoted here is from search excerpts, as in
+  phase 147.
+
+What the build does now (tools/woods.mjs, planted in
+tools/build-world.mjs before the district is cut out of its extract):
+
+- **Mapped woods.** Every `natural=wood` and `landuse=forest`, way or
+  multipolygon with its holes, is planted on a grid laid over the whole
+  city. The grid is 13 m, 59 trees a hectare, the density
+  tools/synth-osm.mjs measured as a wood at a third of a frame more than a
+  lawn. Each tree is moved off the middle of its cell by a hash of the
+  cell, so the rows do not show.
+- **Where trees go.** The grid and the hash are the city's, so two districts
+  that share a wood plant the same trees each side of the cut and none
+  twice. Trees stay clear of every path and road (`roadIndex` and a metre),
+  of water, buildings and pedestrian areas. A tree within 7 m of one
+  somebody mapped is left out in favour of the mapped one.
+- **Size.** Planted trees are 13 to 22 m tall. The crown is 0.34 to 0.44 of
+  the height across its radius (src/shaders/trees.js), so at 13 m spacing
+  the canopy closes.
+- **Mapped woods get a floor.** They are laid in a material of their own,
+  `WOODLAND`: leaf litter and moss underfoot, turning with distance into the
+  mottled dark green of the crowns. It sits 14 cm over the park it stands in,
+  which the 24 bit depth buffer still separates at 400 m.
+- **The Grosser Tiergarten.** In `WOODED_PARKS` with a share of 0.65, it
+  gets groves on the ground the map leaves unsaid: not a mapped wood, lawn,
+  water or building. There are as many as make the park 65 per cent woody
+  together with its mapped woods. They are placed by a noise 110 m across,
+  so they come as groves with clearings, not as a sprinkle. A park mapped
+  wooded past its share gets none. Other parks get nothing, because a park
+  can be an open field: the Tempelhofer Feld is one.
+- **Trees past the whole tree distance** are drawn as the crown's middle
+  billboard alone, out to 700, 1,100 or 1,600 m by tier. That is two
+  triangles a tree instead of ten. Starting the instanced draw at vertex 18
+  hands the existing vertex shader exactly that quad, so the shader is
+  unchanged.
+- **Log line.** The build prints a line per district: how many woods,
+  which wooded parks, how much of each is mapped wood and mapped open, and
+  how many trees were planted. That says, on the live build, what the map
+  actually holds in the Tiergarten.
+
+Live, on the build of 7 November (Pages run 319, after the fix in the CI
+note on the gigabyte):
+
+- **The map has the woods.** c2r1 holds 103 wood areas. The Grosser
+  Tiergarten is mapped as several `leisure=park` polygons of that name, and
+  their parts in c2r1 are 61, 66 and 82 per cent mapped wood. Two smaller
+  parts are 21 and 0 per cent wood and 62 and 88 per cent open. The east
+  edge, in core, is 53 to 65 per cent wood.
+- **So it was the reading.** The Tiergarten was bare because the build
+  ignored the woods the map has, not because the map lacks them.
+- **Planted.** c2r1 got 2,798 trees in woods and 61 in groves; core got
+  1,633 and 40; c1r1, the Zoo end, 356 in woods. The city as a whole got
+  19,550 in 24 districts, the most in Charlottenburg-Nord (4,943). The groves
+  barely come into it here: where the map has the woods, they only fill what
+  it leaves unsaid.
+- **Size.** The site was 936.16 MB before promotion and 946.88 MB after,
+  with core and c2r1 at tier 0, under the 950 MB ceiling.
+- **Checks.** The browser checks (run 261) passed every step, the phone 31
+  of 31 among them.
+
+Measured locally, on the synthetic Tiergarten:
+
+- The synthetic data scatters its own trees through the park, 8,069 of the
+  8,373 tree nodes in the c2r1 extract. To see the live case they were
+  taken out of a copy of the extract. The old code then shows
+  [a lawn](screenshots/tiergarten-01-before-ground.png) and
+  [from the air a lawn](screenshots/tiergarten-03-before-air.png). The new
+  one planted 4,254 trees in groves:
+  [a wood](screenshots/tiergarten-02-after-ground.png), and from the air
+  [groves to the far side](screenshots/tiergarten-04-after-air.png).
+- Planting c2r1 takes well under a second of the build. The trees add 8
+  bytes each to the download.
+- With its own scatter left in, the synthetic park gets 1,812 more trees,
+  in the gaps more than 7 m from any of them.
+- A floor under the groves was tried as a hexagon per tree and cost 1.8 MB
+  of vertices in c2r1. It was dropped for the far crowns, which cost no
+  download at all.
+- Checks: tools/test/woods.test.mjs covers:
+  - a wood at 59 a hectare, in its outline and out of its holes, the same
+    trees every time;
+  - paths kept clear, and mapped trees in place of planted ones;
+  - a wood cut by a district edge planted once, the same trees either side;
+  - a wooded park at 65 per cent with no grove on its lawn or in its
+    mapped wood;
+  - groves that are groves.
+
+## 150. The warhead can be seen in flight
+
+Asked for: "WARHEAD wenn ich schiesse sehe ich die rakete/projektil nicht".
+
+- The renderer keeps one instanced mesh per kind of projectile (`this.props`
+  in src/render/actors.js), and `updateProjectiles` counted them into a list
+  of kinds written out by hand. A kind not on the list was skipped and its
+  instance count left undefined, which draws nothing. Nine kinds had a mesh
+  built and were never on the list: the warhead, the dart, the throwing
+  knife, the duck, the translocator's beacon, both kinds of sludge, the core
+  and the shell. And the incendiary grenade (B) had no mesh at all. So a
+  warhead flew the whole way as a trail of smoke with nothing at its head,
+  and so did eight other things.
+- Now the counts are made from the meshes themselves, each kind stops at
+  what its buffer was made for (`maxInstances`, which the per kind caps
+  repeated by hand), the incendiary is drawn as a grenade, and the warhead
+  and the dart point where they are going.
+- A unit check (tools/test/drawn.test.mjs) reads every `projectile:` in the
+  arsenal and every `projectiles.launch('...')` in the game and fails if the
+  renderer has no mesh for one, and fails if the counts go back to a list of
+  their own. Against the old renderer it fails on both.
+- Screenshots: [before](screenshots/warhead-00-before.png), a quarter of a
+  second after firing with nothing in the air, and
+  [after](screenshots/warhead-01-in-flight.png), the warhead seven metres
+  out. Locally: the arsenal 92 of 92, units 216 of 216.
+
+## 151. v2: a second renderer
+
+Asked for: "erstelle ein nextgen update und das in einem neuen branch v2".
+
+No scope was given, so this is the one chosen: the picture first, because
+that is what a next generation is recognised by, then destruction that
+follows the structure (stage A and C of the plan above). It lives on the
+branch `v2`, made from the head of the first one. Nothing on it is deployed:
+`pages.yml` does not know the branch, so the live site stays as it is.
+
+What stays: raw WebGL2, no library, static files, the same bundles. A card
+or a phone that cannot run it keeps the first renderer, which is not touched
+in what it draws.
+
+- **Four tiers.** `low` and `medium` go on drawing as before, lit as they
+  draw. `high` and the new `ultra` (F8) go through src/render/next/pipeline.js:
+  every surface is written down first, in 16 bytes a pixel (src/shaders/gbuffer.js:
+  colour and how much sky it sees, normal and roughness and kind, what glows
+  of itself), and lit afterwards, once a pixel, in passes over the screen
+  (src/shaders/next.js).
+- **More detail than is drawn.** The inside picture is 0.7 of the screen at
+  `high` and 1.0 at `ultra`. Each frame is moved by a part of a pixel (Halton
+  2, 3) and the last pass puts the frames together at the size of the screen,
+  looking each point up where it was a frame ago. That is also what makes a
+  smooth picture out of passes that ask one noisy question a pixel.
+- **An eye.** The brightness of the picture is measured and followed over a
+  second or so, so noon and midnight each get the exposure they need, and the
+  sun could be made as bright against the shade as it is: five or six times.
+- **The film.** AgX in place of the old curve, a bloom of six sizes, a
+  sharpening that leaves edges alone, a little grain.
+- **Night is night.** The first renderer leaves a little sun on all night. In
+  the new one it sets, and a full moon stands across the sky from it and
+  throws the shadows instead.
+- **Picked by the card.** src/render/tiers.js reads the name the browser gives
+  the card, starts a strong one in `ultra`, an unknown one in `high`, a phone
+  in `low` or `medium`, and steps down once if the frames of the first
+  seconds are too slow.
+
+Where the formulas are from, each read before it was used:
+
+- AgX in few instructions:
+  [iolite](https://iolite-engine.com/blog_posts/minimal_agx_implementation).
+- Occlusion from horizons, and the fit for light that goes on bouncing off a
+  pale wall: Jimenez et al. 2016,
+  [Practical Real Time Strategies for Accurate Indirect Occlusion](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf);
+  the depth bias as in [XeGTAO](https://github.com/GameTechDev/XeGTAO).
+- Bloom down and up, and interleaved gradient noise: Jimenez 2014,
+  [Next Generation Post Processing](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/),
+  and [Wolfe on the noise](https://blog.demofox.org/2022/01/01/interleaved-gradient-noise-a-different-kind-of-low-discrepancy-sequence/).
+- The sky's share of a reflection: Karis,
+  [Physically Based Shading on Mobile](https://www.unrealengine.com/blog/physically-based-shading-on-mobile);
+  occlusion of it: Lagarde and de Rousiers,
+  [Moving Frostbite to PBR](https://seblagarde.files.wordpress.com/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf).
+- Reading the frame before in five taps:
+  [Pettineo](https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1)
+  after Jimenez, [Filmic SMAA](https://research.activision.com/publications/archives/filmic-smaasharp-morphological-and-temporal-antialiasing);
+  putting a larger picture together:
+  [Dynamic Temporal Antialiasing and Upsampling](https://www.activision.com/cdn/research/Dynamic_Temporal_Antialiasing_and_Upsampling_in_Call_of_Duty_v4.pdf).
+- Sharpening: [CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS), a
+  weight of one over eight to one over five by the least and the most of the
+  neighbourhood.
+- Sun and shade: [100,000 lux and more in the sun, about 20,000 in open
+  shade](https://en.wikipedia.org/wiki/Daylight). The sun is half a degree
+  across, so an edge blurs by about a hundredth of the way it is thrown
+  (0.00925, [worked through here](https://www.sidefx.com/forum/topic/54927/)).
+
+No measurement on a real card: this machine has none and draws in software,
+where a frame of 960 by 540 takes 0.4 to 0.6 s at `ultra`. The budget was
+kept by what each pass reads, and the automatic step down is the safety net.
+
+Checks: tools/test/tiers.test.mjs; the interface suite presses F8, asks that
+the second renderer drew the frame without an error, and that it lets go of
+its targets again at the bottom tier. `tools/shoot.mjs` draws named views at
+any tier, hour and weather, for comparing two states of a shader.
+
+## 152. v2: what glows lights the city
+
+- Until now an explosion was a picture of light: the wall beside it stayed as
+  it was. Now src/render/lights.js makes one list a frame out of what the game
+  keeps anyway: flashes, fires, sparks, everything in flight, the muzzle in
+  your hands, headlamps, tail lights, pads, and at night the lanterns. The
+  renderer takes the ones that matter most from where you stand: up to 64 at
+  `ultra`, 32 at `high`, 6 at `medium` and 3 at `low`, where the shaders that
+  draw the walls add them.
+- The lanterns are not in any list. They are glass boxes in the tile's mesh,
+  told apart by their height, so districts built before this need no new
+  download, and the live city has them as well.
+- In the upper tiers every lamp is a box drawn round what it reaches, with a
+  halo in the air worked out in closed form (light falling off with the
+  square of the distance, summed along the line of sight, is an arc tangent;
+  the full treatment is [Sun et al. 2005](https://www.cs.columbia.edu/%7ebosun/sig05.htm)),
+  and at `ultra` a short walk through the depth buffer for its shadow: a blast
+  behind a tree throws the trunk across the pavement.
+- A fire is up to three hundred sparks. They are gathered into boxes of four
+  metres, and each box is one lamp in the colour of its fire.
+- Smoke, dust and blood glowed at night, because they are drawn in their own
+  colour. They are now given the light there is where they are: dark over a
+  dark street, orange over a fire.
+- A wall was given more of the sky than the ground in front of it. By day the
+  sun covers that up; by night the houses glowed over a black road. The sky's
+  light is now weighed by how much of it a surface faces.
+- Screenshots, all at 23:12:
+  [a street corner](screenshots/v2-01-street-night.png),
+  [a blast behind a lime tree](screenshots/v2-02-blast-night.png),
+  [two cars](screenshots/v2-03-cars-night.png), and
+  [the corner at `low`](screenshots/v2-04-street-night-low.png).
+- Checks: tools/test/lights.test.mjs: lanterns found in a mesh and nothing
+  else, the nearest and brightest first, a fire of 300 sparks as at most four
+  lamps, no light from smoke, all off by day.
+
+## Fixed on the way: a collapse that ran across the city
+
+- The phone suite stopped answering on this machine, on `v2` and on the state
+  before it. A watchdog that pauses the page showed it cutting walls.
+- Measured with driven frames in Rise of the Machines: after 23 seconds a
+  collapse of 146 m, a warhead's, became one of 839 m, and seven seconds later
+  one of 1,523 m, 266 and 845 tiles to cut into columns, up to 220 ms a frame
+  and 900 MB of memory. With all sixteen slots falling at once, which a row of
+  burning cars is enough for, the nearest site grew until it covered the new
+  blast, wherever that was, and took every house between them.
+- Now the site with the least left to fall is finished on the spot and gives
+  up its slot, and a site grows by overlapping blasts to at most 1.6 times
+  the widest of them. The same run stays at 146 m for its two minutes.
+- Checks: tools/test/sites.test.mjs. The phone suite passes 31 of 31 again
+  and the interface suite 48 of 48.
+
+## 153. v2: shade, and light that goes on bouncing
+
+- How much of the sky a point sees was already worked out at half the size
+  from the depth buffer ([Jimenez et al. 2016](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf)).
+  What was in the way only made things dark. Now it gives back the light it
+  has itself: a lit shop window falls on the pavement in front of it, a fire
+  on the walls of a yard.
+- It is the same walk through the depth buffer. Each time a sample raises the
+  horizon, the piece of the integral it covers is the share of the hemisphere
+  it takes up, and that share of its light is added
+  ([horizon based indirect lighting, Mayaux 2018](https://80.lv/articles/source-code-for-hbil-technique);
+  [Therrien, Levesque and Gilet 2023](https://arxiv.org/abs/2301.11376)
+  describe the same family and what it cannot do: it knows one layer of
+  depth, and nothing outside the picture). The light is the last frame's
+  picture, carried over to where the camera is now. The last frame had it from
+  the one before, so it goes on bouncing.
+- It looks 10 m far at `ultra` and 7 m at `high`, where occlusion looks 2.2 m
+  and 1.7 m, and is smoothed twice, because light from far off is the noisier
+  of the two.
+- The half size result is now taken from those of the four pixels round it
+  that lie as far off, so a dark corner no longer has a pale rim.
+- Shade was too blue. Open shade is about 7,500 to 8,000 K and more
+  ([Datacolor](https://www.datacolor.com/spyder/blog/how-to-simulate-natural-daylight-with-video-lights-indoors/)
+  gives 7,000 to 10,000 K) against about 5,600 K for the midday sun. On the
+  CIE daylight locus that is 1.6 to 1.74 times as much blue over red as in the
+  sun. The game had 1.85 and now has 1.73.
+- Contact shadows, the third shadow map for the 22 m round you and the sun's
+  width in the edge of a shadow came with the second renderer (151) and were
+  looked at again by day: under cars, at the stelae, behind lime trees.
+- On the way: traffic lights light the road in front of them at night, poison
+  gas no longer counts as fire, and the eye starts afresh after a teleport.
+- Screenshot: [light from a shop window at night](screenshots/v2-05-shop-light.png).
+- Checks: lights.test.mjs has one more, for the traffic lights and the gas.
+
+## 154. v2: what a wet street shows
+
+- The two upper tiers now find reflections in the picture itself: a puddle
+  shows the house behind it, the Spree shows its far bank, and at night a wet
+  road pulls the shop windows out into streaks.
+- One ray a pixel at half the size. Which way it goes is drawn at random from
+  the ways the tiny facets of a surface that rough really lie, which is what
+  makes the streaks long towards you and narrow across. Then every pixel asks
+  its neighbours for what their rays found, and the last frames for what
+  theirs did ([Stachowiak 2015](https://www.ea.com/news/stochastic-screen-space-reflections),
+  with [slides](https://www.slideshare.net/slideshow/stochastic-screenspace-reflections/51840375)).
+- What a mirror shows does not stand where the mirror is but behind it, as far
+  as it stands in front of it. The last frame is looked up at that place, or
+  every reflection would smear as you walk
+  ([Stingray's write up](https://bitsquid.blogspot.com/2017/06)).
+- Wet things are darker and shine more, because water fills the pores: the
+  city's shaders did that already ([Jensen, Legakis and Dorsey 1999](https://graphics.cs.yale.edu/publications/rendering-wet-materials),
+  [Lagarde on wet surfaces](https://www.fxguide.com/?p=42356)). New is that
+  something can be seen in them.
+- Three things that went wrong with the river, for the next time:
+  - Waves threw rays down into the water. Off a flat surface such a ray now
+    comes back up, as light between waves does.
+  - At a flat angle one pixel is six metres of river, and a ray found the very
+    pixel it had started from. A hit on the ray's own plane no longer counts.
+  - The baked shade of the embankment lay over the water as well and halved
+    what it mirrored. Water now sees the whole sky.
+- Rain is thin again: 7 mm wide and never under a pixel, fainter instead, gone
+  within arm's reach of the eye, and lit by the eight lamps nearest to you, so
+  it glitters under a lantern and not in the dark between two.
+- Screenshots: [a wet street at night](screenshots/v2-06-wet-night.png),
+  [the Spree](screenshots/v2-07-spree.png).
+
+### Fixed on the way: 443 frames in front of the card
+
+- The city and the machines suites had been getting slower with every phase
+  and now stood still for minutes. It was not the new renderer: on the state
+  before it, run side by side, the same check failed.
+- After twenty buildings had come down, Chromium with a card made of software
+  had **443 finished frames waiting, the oldest for 62 seconds**, and the
+  graphics process grew by 8 MB a second, because every waiting frame keeps
+  its own copy of the buffers written for it. Nothing in the page noticed. The
+  dynamic resolution, which goes by the time between frames, saw nothing
+  either.
+- `src/engine/gate.js` puts a fence behind every frame. With three of them
+  still standing the game lets the browser's callback go by, and the next
+  frame is as long as the wait was. Measured again the same way: at most 5
+  waiting, the oldest for 0.3 seconds, and 322 MB instead of 1,127 and rising.
+  With a slow real card the same gate is what keeps the picture from lagging
+  behind the mouse.
+- The checks used to count the browser's callbacks. They now count the game's
+  own frames, `await spreefall.frames(4)`, 140 places in eleven suites. A
+  suite takes between 23 seconds and three and a half minutes now, with two of
+  them side by side; some had taken ten minutes and more alone.
+- Two checks had only passed because the game's clock ran behind the wall's.
+  One waited for a burning wreck in real time. The other found a real fault:
+  putting the parked cars back left the ones on fire in their queue, and they
+  went up afterwards out of a car with nothing wrong with it.
+- A second one: the white piece of a health bar, the part a shot just took,
+  began to drain in the very frame of the hit. On a slow machine it was gone
+  before it had been drawn once. It is whole in that frame now.
+- And a check that had never been able to pass with the whole city built: it
+  looked at the district with the most streets, which lies off the map. It
+  takes the busiest one that is on it.
+- **The gate had a fault of its own**, found on 26 December when the folder for
+  the deploy was opened at `high` and now and then gave no answer for minutes. A
+  driver that never answers must not stop the game, so after a second without an
+  answer the gate threw its fences away and let three more frames in. But the
+  first picture of the new renderer takes a card made of software ten seconds,
+  most of them for translating programs. Every fence was gone before the card got
+  to it, so nothing was ever heard and the card stayed that far behind for good.
+  - No fence is forgotten now. While nothing has come back one frame a second goes
+    past the gate, after twenty seconds of that there is no gate, and with the
+    first answer there is one again. A card that has answered before is waited for
+    ten seconds, as it was.
+  - Worked out for a card that needs ten seconds for the first picture and 0.8
+    for every other: 187 frames in front of it after a hundred seconds before,
+    twelve at the worst now and three from then on. At four seconds a picture 548
+    before and six now.
+  - In the browser, one and the same start by turns: the page gave an answer after
+    87, 89 and 89 seconds with the old gate and after 22 and 22 with this one. A
+    random game at `ultra` that had stood still after three steps got to 37 in a
+    quarter of an hour, without an error.
+  - It takes a card that needs more than a second for its first picture and about
+    a third of a second for the next ones: one made of software, as in the checks,
+    or a very weak device. On a card that keeps up nothing changes.
+- Checks: gate.test.mjs, eight of them now, one with a card that has a clock.
+  Nineteen faults built in one at a time are all found.
+
+## 155. v2: a sky with weather in it
+
+- The upper tiers had a gradient for a sky. Now they have the air itself, and
+  clouds in it that are a layer of water a kilometre up: they have silver
+  edges against the sun and grey undersides away from it, they drift with the
+  wind, they throw shadows over the city, and they are in the puddles and in
+  the glass of the house next door.
+- **The air** (`src/render/next/atmosphere.js`). How much light air, haze and
+  ozone take and throw about at every height, added up along every line of
+  sight. The numbers are those of Hillaire's sky for games
+  ([the paper's page](https://diglib.eg.org/handle/10.1111/cgf14050); I could
+  read only its summary there and took the numbers from the source of
+  [three-atmosphere](https://www.npmjs.com/package/@takram/three-atmosphere),
+  whose light thrown about more than once goes back to
+  [Epic's own code](https://github.com/sebh/UnrealEngineSkyAtmosphere)).
+  Nothing of either is in the game, only the numbers.
+  - A sky changes with the sun and with nothing else, and the sun crawls. So
+    it is worked out on the processor, three rows of the table a frame, 48
+    rows in all, and the shaders look it up.
+  - Haze: 0.12 straight up, the mean of the world
+    ([the MACv2 climatology](https://pure.mpg.de/pubman/item/item_2642364_9/component/file_3148608/The%20MACv2%20aerosol%20climatology.pdf)).
+    I found no figure for Berlin.
+  - Checked against measured skies: the ground gets between a tenth and a
+    third as much from a clear sky as from the sun
+    ([the range](https://core.ac.uk/download/357192384.pdf)). That is a test
+    now.
+- **What it gives a wall.** Nine numbers a colour hold all of the light of a
+  sky that a matt surface can tell apart
+  ([Ramamoorthi and Hanrahan 2001](https://cseweb.ucsd.edu/~ravir/papers/envmap/index.html)).
+  A wall to the west is warmer in the evening than one to the east, without a
+  line of code that says so.
+- **The clouds** (`src/shaders/clouds.js`). Noise with heads like a
+  cauliflower, cut off flat underneath and frayed at the edges, as in Horizon
+  Zero Dawn ([Schneider and Vos 2015](https://www.advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf),
+  [Nubis 2017](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf)).
+  The noise repeats without a seam
+  ([how](https://github.com/sebh/TileableVolumeNoise)). A ray adds up what it
+  passes so that no light is lost or made whatever the step
+  ([Hillaire 2016, 5.6.3](https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/s2016_pbs_frostbite_sky_clouds.pdf)),
+  and light that has been thrown about in there four times over counts a half
+  as much each time and gets twice as far
+  ([Wrenninge and others, Oz](https://fpsunflower.github.io/ckulla/data/oz_volumes.pdf)).
+- **Why that is not slow.** Clouds are a kilometre up, so from anywhere in a
+  street they look the same, and they take minutes to change. They are drawn
+  into a map of the whole sky, a ninety sixth of it a frame. Two finished maps
+  are looked at while the third is drawn, and the sky fades from the older to
+  the newer meanwhile. On this machine's software card a frame took 440 ms
+  with all of it and 431 without: two in a hundred. 24 MB at high.
+- The weather is what decides: a few heaps on a clear day with streaks of ice
+  far above them, a closed ceiling in the rain, a lower, thicker and uneven
+  one in a storm, which a flash lights from inside. Under it a sixth of the
+  sun and half of the sky still arrive, from everywhere, which comes to what a
+  dull day has ([daylight in numbers](https://en.wikipedia.org/wiki/Daylight)).
+- By night there is a moon with its plains, the stars, and over the roofs the
+  glow of a city of four million, brighter on a closed ceiling.
+- Four things that went wrong, for the next time:
+  - The clouds were smooth blobs. The noise lay between 0.68 and 0.94, so a
+    line drawn at a half never cut through it. It is spread over the whole
+    byte now. Look at how the values lie before guessing at a line.
+  - Combs at the edges came from too few steps, and turning the noise a little
+    for every map hid what was left of them.
+  - The ground under the horizon was a fixed grey and shone at night. It takes
+    what light there is now.
+  - The clouds happened to stand between the sun and Pariser Platz at the
+    start of the game, and the first look was the dullest. A search over 441
+    places of the wind found one with nine hundred metres of sun round the
+    start, the gate and a street behind it.
+- The old tiers, low and medium, keep the old sky.
+- Checks: sky.test.mjs, seven of them.
+- Screenshots: [the first look of a new game](screenshots/v2-08-start.png),
+  [a clear afternoon](screenshots/v2-09-sky.png),
+  [lightning behind the television tower](screenshots/v2-10-lightning.png).
+
+## 156. v2: rooms behind the windows, trees you can stand under, grass
+
+- Three things in this city were pictures of themselves. A window was a dark
+  square, a tree was three discs that turned to you, and a lawn was a green
+  floor. On the upper tiers they are not any more.
+- **Rooms** (`src/shaders/rooms.js`). The builder sends a wall as four corners
+  and a number of storeys, and that is still all there is. A ray that hits a
+  pane goes on through a box as big as the bay and the storey and ends on a
+  wall, a floor, a cupboard or the lamp, so that no room is stored anywhere
+  and none costs anything unless somebody looks at it. The idea is Joost van
+  Dongen's ([interior mapping](https://joostdevblog.blogspot.com/2018/09/interior-mapping-real-rooms-without.html),
+  2008; [Epic's notes on it](https://docs.unrealengine.com/udk/Three/DevelopmentKitGemsInteriorMapping.html)).
+  Round it a reveal as deep as the wall, a frame, curtains, and in front of it
+  a pane that shows the street and the clouds. Two windows in five are lit at
+  night.
+  - The ground floor has shops with goods and dressmaker's dummies in them
+    and a word over the window, 32 words from one small picture
+    (`src/render/next/signs.js`), or a flat and the door of the house. Which of
+    the two a house has the second renderer works out for itself. The first one
+    has a band of shop windows under every front, as it always had, so a ground
+    floor can change with the tier.
+  - Clear float glass sends back eight in a hundred
+    ([Pilkington](https://de.slideshare.net/CarlLee7/pilkington-opti-viewandoptiviewowbrochure),
+    [Guardian](https://www.guardianglass.com/gb/en/our-glass/guardian-ultraclear/ultraclear)),
+    glass against the sun twenty to thirty six
+    ([SNE 50](https://www.guardianglass.com/us/en/our-glass/sunguard-sne-50/sne-50-on-clear),
+    [SNR 35](https://www.guardianglass.com/us/en/our-glass/sunguard-snr-35/snr-35-on-clear)).
+    Windows here have thirteen to fifteen, two panes with a little of the
+    street's dirt, which is a choice and not a figure I found. Walls of glass
+    have twenty two.
+  - Rooms in the old houses are taller. Old Berlin ceilings are given as 3.20
+    to 3.80 metres ([a page of an agent's](https://www.jacasa.de/ratgeber/lexikon/deckenhoehe)),
+    and double windows with a gap between them are what
+    [the tenants' association](https://www.berliner-mieterverein.de/magazin/online/mm1016/101624.htm)
+    describes.
+- **Trees** (`src/render/next/grow.js`, `woods.js`, `src/shaders/woods.js`).
+  Five kinds grow when the page starts, each from its own dice: fourteen limbs
+  and 640 tufts, a tuft being a painted patch of a few hundred leaves. Under
+  one the light comes in spots and the leaves over you glow. Across the street
+  a tree has a few hundred triangles, and past that it is one square with a
+  picture of itself on it, taken from eighteen sides at the start: Ryan
+  Brucks' octahedral impostors (I could not reach his own page and read
+  others on it:
+  [one](https://discourse.threejs.org/t/a-forest-of-octahedral-impostors/85735),
+  [two](https://github.com/SIsilicon/Godot-Octahedral-Impostors),
+  [three](https://docs.unity3d.com/Packages/com.unity.industry.toolkit@3.1/manual/Actions/Autogenerated/BakeImpostor.html)).
+  From one to the other it goes dot by dot over seven metres.
+  - Leaves are cut out of their pictures. Further off the holes in them grow
+    until nothing is left of a crown, so what is there is made stronger with
+    every step down in size
+    ([Golus](https://bgolus.medium.com/anti-aliased-alpha-test-the-esoteric-alpha-to-coverage-8b177335ae4f),
+    [compared](https://lisyarus.github.io/blog/posts/exploring-ways-to-mipmap-alpha-tested-textures.html),
+    [Wyman and McGuire](https://research.nvidia.com/sites/default/files/pubs/2017-02_Hashed-Alpha-Testing/Wyman2017Hashed.pdf)).
+  - Light goes through a leaf and comes out greener on the other side
+    ([Habel and others 2007](https://www.cg.tuwien.ac.at/research/publications/2007/Habel_2007_RTT/Habel_2007_RTT-Preprint.pdf),
+    [Wang and others 2005](https://graphics.cs.yale.edu/publications/real-time-rendering-plant-leaves)).
+    How green is chosen by eye: that leaves swallow most of what we see and
+    throw back what we do not is easy to find
+    ([here](https://arxiv.org/pdf/physics/0512170)), a figure for a lime in
+    July was not.
+- **Grass** (`src/render/next/lawn.js`, `src/shaders/lawn.js`). A small map of
+  the ground round you says where it grows, how high the ground is there and
+  what lies on it, and 600 blades a square metre stand on that, thinning out
+  with distance by the same share as the ground takes over their colour.
+  There are daisies in it, it bends in the wind and lies down in a crater.
+  Seen edge on a blade is turned to you a little, as in
+  [GodotGrass](https://github.com/2Retr0/GodotGrass), which goes back to
+  [a talk on Ghost of Tsushima](https://gdcvault.com/play/1027214/) of which I
+  could see only the page. 172,000 blades at ultra in nine draws.
+- **Nights** got their light back. Under trees it was black. There is the
+  glow of the town now, a weaker and bluer moon, and what is dark enough loses
+  its colour, as it does to the eye
+  ([Kirk and O'Brien 2011](https://history.siggraph.org/?p=114629),
+  [Jensen and others](https://collections.lib.utah.edu/dl_files/57/7c/577ca88e4f76a8606acad05a07842f5a6b43460d.pdf),
+  [on the shift to blue](https://research.nvidia.com/sites/default/files/pubs/2015-03_Simulating-the-Visual/GazeAwareDisplays.pdf)).
+- **Programs are ordered first and asked later** (`src/engine/gl.js`). A
+  browser may work out several at once, but only if nobody asks how the first
+  one turned out ([MDN](https://developer.mozilla.org/docs/Web/API/KHR_parallel_shader_compile),
+  [the extension](https://registry.khronos.org/webgl/extensions/KHR_parallel_shader_compile),
+  which the game does not need for it).
+- What went wrong, for the next time:
+  - The first lawn had far too few blades and was thin and pale. Six hundred
+    a square metre with a dark ground under them is where it starts to look
+    like one.
+  - Flowers were white shards, one triangle with a point. A triangle round a
+    circle, cut to the circle, is a flower.
+  - Shade under a tree was solid black: every tuft was a full patch in the
+    shadow map. A quarter of them is right.
+  - Smoke behind a crown had stairs for an edge. What is drawn over the
+    picture is finer than the depths it asks, so it asks the four nearest now
+    and mixes the answers (`inFront` in `src/shaders/gbuffer.js`).
+  - Trunks ended like sawn off poles in the crown. They run out now.
+  - The kerb was red where a brick house stood behind it. A pavement is a
+    plate a hand above the road with nothing under its edge, and through the
+    crack you saw the wall going on down. Down there it is grey stones now.
+- Cost at 960 by 540 on this machine's software card: starting the new
+  renderer takes 2.6 seconds at high and 3.2 at ultra instead of 0.2, of which
+  the pictures of the trees are 0.9 and 1.4, and a frame in a street 385 ms at
+  high where phase 155 had 270 to 280, and 830 to 880 at ultra after 585 to
+  629. A real card has not been measured. The low and medium tiers draw what
+  they drew before v2, pixel for pixel.
+- Checks: growth.test.mjs, eleven of them; programs.test.mjs, three with a
+  card made of paper. All twelve browser suites on this state. One of them
+  read the bar over an enemy a frame after the hit, by which time the white
+  part of it had drained on a slow machine; it reads it in the frame now.
+- Screenshots: [a shop](screenshots/v2-11-shops.png),
+  [the Tiergarten](screenshots/v2-12-park.png),
+  [under the limes](screenshots/v2-13-linden.png),
+  [a street at ten](screenshots/v2-14-night.png),
+  [the main station](screenshots/v2-15-station.png).
+
+## 157. v2: a house comes down because nothing holds it up
+
+- This is the plan from after phase 148, stages A to D, built. Until now a
+  collapse was a circle on the ground: sixteen places at once bent the city
+  round them in the vertex shader, and which column came down was the throw
+  of a hash. All of that is gone (`bake.js`, `remesh.js`, the sites in the
+  shader), and there is an order of things in its place.
+- **What holds** (`src/game/lattice.js`). The city is ruled in columns four
+  metres square, each with the storeys of the house on it, so that a cell is
+  about a room. Nothing about storeys and walls is in the bundles, so the
+  cells are read back out of the triangles, a tile at a time, two
+  milliseconds each, while nobody is shooting: first where you stand, then
+  where you look. A room stands if its weight has a way to the ground,
+  straight down or across.
+  - Across is two rooms in brick and stone, four in concrete and glass, which
+    also stick out one and two past the last thing that holds them. Brick over
+    a gap carries itself as an arch, and only a triangle half as high as the
+    gap is wide hangs on the lintel
+    ([Masonry Design and Detailing](https://www.uop.edu.jo/PDF%20File/uop%20%5BArchitecture_Ebook%5D_Masonry_Design_and_Detailing_For_Architects_and_Contractors-20615_Part185.pdf),
+    [when that is so](https://www.cmha.org/resource/tek-17-01d/),
+    [brick arches](https://www.gobrick.com/media/file/31a-structural-design-of-brick-masonry-arches.pdf)),
+    as long as there is wall enough on either side. How many rooms that comes
+    to is my reckoning, not theirs.
+  - What hangs weighs on what it hangs on. Past two to three times what it was
+    built to carry a room creaks for a second or two, and then what hangs tears
+    off. It does not take the room with it. Buildings can be designed so that
+    a collapse ends where a joint gives way before what it joins
+    ([Starossek](https://www.tuhh.de/bs/prof-uwe-starossek/publications/progressive-collapse),
+    [a project after him](https://cordis.europa.eu/project/id/101000396/results));
+    here all of them are, because the other way round one hole ran through a
+    glass block from end to end.
+  - A tower is stiff. If a whole side of its foot goes, the rooms along the cut
+    carry more than the ones across from them, by the rule for a post that is
+    loaded off its middle
+    ([P/A and M/S](https://skyciv.com/docs/skyciv-foundation/isolated-footings/footing-subject-in-eccentricity/)).
+    When that is too much they are crushed, and the tower goes over that side
+    in one piece, breaks up on the way and lands on whatever is there.
+    Demolition crews do that on purpose: weaken the foot on one side and it
+    turns that way
+    ([the hinge method](https://www.forconstructionpros.com/equipment/article/21133055/national-demolition-association-what-is-the-hinge-method-for-controlled-demolition)).
+    From which height it applies, twenty four metres and one and a half times
+    the width, is my choice: I found no figure for it.
+- **What a hit does.** It is measured to each room, not to a point on the map,
+  and falls with the square of the distance inside a fixed radius, so that
+  what lies on a room counts and what lies two rooms off hardly does. Real
+  pressure falls off quickly too
+  ([FEMA 426](https://www.scribd.com/doc/238029336/fema426-ch4)), by a law of
+  the distance and the size of the charge
+  ([NASA](https://ntrs.nasa.gov/api/citations/19670030622/downloads/19670030622.pdf),
+  [DTIC](https://apps.dtic.mil/sti/tr/pdf/AD0481144.pdf)); the square is a
+  game's way of saying it. A rocket opens two or three rooms of brick and one
+  of concrete, a grenade one now and then, a rifle leaves a dent, and all of it
+  adds up in the room it was done to.
+- **What is left** (`src/game/cut.js`). The bytes a tile came with are not
+  written to any more. What has gone is kept as a list, and the tile is put
+  together from the two whenever the list changes. Where a room beside a gap
+  still stands you see into it: the floor broken off, the ceiling, how thick
+  the wall is, and the wallpaper of whoever lived there, or their tiles
+  (`src/shaders/inside.js`). A break shows courses of brick, blocks of stone,
+  or concrete with the steel sticking out. A shell hole is a hole, for the eye,
+  for a bullet and for you.
+- **What comes down** (`src/game/falling.js`, `src/render/wreck.js`). Rooms
+  with the windows still in them, crushed from below as they land, and slabs
+  off their fronts that fly, turn over, knock a corner and come to lie on the
+  slope. What they land on takes damage: the next house, a car, a lamp,
+  whoever stands there. Then they lie about. You can stand behind a big one
+  until somebody shoots that away too, and what lay on a floor goes when the
+  floor does. Up to 640 pieces are drawn at ultra and 128 at low, in one call.
+- **What it leaves** (`src/game/heap.js`). A third of the volume of the house.
+  FEMA reckons debris that way, length by width by height by 0.33
+  ([FEMA 329](https://portal.ct.gov/-/media/demhs/_docs/leop/fema329debrisestimatingfieldguidepdf.pdf)),
+  the third being for the air in the rooms
+  ([Berks County](https://berkspa.gov/getmedia/dd901a9a-4514-4d93-be92-95ca9fed4f06/Debris-Management-Operations.pdf)).
+  It slides until it lies at 36 degrees, between the
+  [figures](https://www.engineeringtoolbox.com/dumping-angles-d_1531.html) for
+  concrete, 30, brick, 40, and rubble, 45, and is ground from then on: you
+  climb it, a tank climbs it, a shell goes off on it.
+- **Craters** are cut out of the street itself (`src/game/ground.js`), in edges
+  short enough for the size of the hole, and one that is deep enough beside a
+  house takes its footing. What was laid there is gone, a slab, a sett or a
+  plate of asphalt at a time, what is left round the edge has cracked and lies
+  askew, and under it is sand.
+- Both switches in the menu work as they did. A district that is let go comes
+  back as it was left, and the memorial comes back whole.
+- What went wrong, for the next time:
+  - The first law for a hit was a straight line to the nearest corner of a
+    room, and one rocket took three columns with every storey on them.
+  - Rooms that carried too much used to be crushed, so the next ones had more
+    to carry, and so on through the house for fifteen seconds. A unit test
+    counts the rooms now.
+  - The tower at Potsdamer Platz went over and left a strip of itself standing,
+    a hundred metres high and four wide. It was in the next tile, and nobody
+    had read that yet.
+  - Half a road lay over a crater like a lid. A road is kept in one piece by
+    the tile its middle is in, and only the tiles under the hole were dug.
+    The old destruction had that too.
+  - A check said that a hole eighteen metres across took 195 rooms. It took 21.
+    The rest was a tank from the check before it, which nobody was in any more
+    and which was still going.
+  - A Titan would not fire its last gun. Its EMP bomb used to fly through the
+    hole its cannon had made in the street front across from it. Now the front
+    is still there, thirty metres off, and the pulse stops the one who fired it.
+  - Cornices have an underside now, or you saw the sky through them from
+    below. That is in the builder, so the live city gets it with its next
+    build.
+- Cost on this machine, which has four cores and draws in software. While the
+  game loads it knocks a corner off a house nobody is looking at and puts it
+  back, so that the code has run once: a third of a second. After that a
+  rocket is 1 to 16 ms to work out, 60 at worst. What falls takes less than a
+  millisecond a step for a corner of a house and 1 to 7 for the tower, 2817
+  rooms and up to 369 pieces, but the step in which it lets go takes 140, and
+  the one in which a warhead does 205. Those are hitches one can see.
+- Checks: lattice.test.mjs twelve, cut.test.mjs ten, heap.test.mjs eight,
+  ground.test.mjs five and demolition.test.mjs twenty four, on a town of its
+  own put through the real builder. All twelve browser suites on this state.
+- Screenshots: [a rocket into a corner](screenshots/v2-16-corner.png),
+  [a front in the air](screenshots/v2-17-blast.png),
+  [the rooms behind it](screenshots/v2-18-rooms.png),
+  [a tower going over](screenshots/v2-19-tower.png),
+  [what it left](screenshots/v2-20-heap.png),
+  [a crater](screenshots/v2-21-crater.png).
+
+## 158. v2: smoke is a body, and what burns lights it
+
+- A cloud used to be a heap of round white blurs, all from the same picture,
+  each lit as if it were alone, that flew apart and faded in step. In its
+  place, on all four tiers: `src/game/puffs.js` says where smoke goes,
+  `src/engine/puffmaps.js` what it looks like, `src/shaders/smoke.js` and
+  `src/render/smoke.js` how it is lit and drawn.
+- **Where it goes** follows from one number. A blob of warm air that rises from
+  rest grows by about 15 percent of the way it has come
+  ([ARM](https://www.arm.gov/research/highlights/1216),
+  [ASR](https://asr.science.energy.gov/science/highlights/1216), after
+  [Lecoanet and Jeevanjee](https://arxiv.org/abs/1804.09326)). The air it has
+  taken in has to be pushed along, so its speed goes down as its volume goes
+  up, and what there is of dust in it is spread over more room, so that it
+  gets thinner and nothing has to be faded. Then a small puff stops where it is
+  and a large one rolls down the street, the wind bends smoke over because
+  smoke mixes with it, and what is hot rises and slows down, without a line of
+  code for any of it. That the same number holds for a puff that is thrown and
+  for one of many in a cloud is my simplification.
+  - Dust goes round a house and up its front: half of what it can no longer do
+    forwards it does sideways and a third upwards. Those two are my choice, as
+    are the lift of each sort, the share of the wind near the ground and how
+    long things last. After a demolition in Baltimore the dust was back to
+    normal in most places within fifteen minutes
+    ([the measurement](https://informahealthcare.com/doi/abs/10.1080/10473289.2003.10466275));
+    here it is half a minute, because somebody wants to go on playing.
+- **What it looks like.** When the game loads it makes sixteen puffs out of
+  little cubes, sixty four to a side, balls on balls on balls, threads for old
+  smoke, tongues for flames. For every cube it works out how much light gets to
+  it from the right, the left, above, below, the front and the back, and what
+  it writes down is a picture of those six answers. That is six way lighting
+  ([Unity on it](https://unity.com/blog/engine-platform/realistic-smoke-with-6-way-lighting-in-vfx-graph),
+  [their manual](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.6/manual/six-way-lighting.html)).
+  So a puff can be lit by the sun, the sky, the street and a fire beside it at
+  the same time, each from its own side. There is still no texture file in this
+  project: it takes 32 goes of a hundredth of a second or two, one a frame,
+  while the title is up.
+- **How it is lit.** A line is drawn from every puff to the sun and one
+  straight up, and what it runs through is added up, an eighth of the puffs a
+  frame. That makes one cloud of them, dark at the bottom and on the side away
+  from the sun. On the two upper tiers the puffs are drawn once more as the sun
+  sees them, into a small map, and the street under a cloud lies in its shadow.
+- **Fire is soot that glows**, by how hot it is: the colour and the brightness
+  are Planck's law weighed with what the eye makes of each wavelength, so a
+  fire that cools does not fade, it goes out. The three curves of the eye are
+  the fits by Wyman, Sloan and Shirley
+  ([the paper](https://research.nvidia.com/labs/rtr/publication/wyman2013simple/)).
+  I could not open it and wrote their numbers from memory, so they are checked by
+  what comes out: a lamp at 2856 K has to have the colour of
+  [standard illuminant A](https://www.wikipedia.org/wiki/Illuminant_A), 0.4476,
+  0.4074, and has 0.4462, 0.4087. That is a unit test. The scale runs from 1500
+  to 2750 K. Real soot is around 1,400 degrees Celsius
+  ([American Scientist](https://www.americanscientist.org/node/3267)), and in a
+  picture whose white is the noon sun that is a dull red. What is left of a
+  fire is black and dust is pale because soot takes about 9.5 square metres of
+  light a gram and mineral dust 0.03
+  ([measured near Beijing](https://acp.copernicus.org/preprints/8/10913/2008/acpd-8-10913-2008.pdf);
+  [others](https://informahealthcare.com/doi/full/10.1080/02786820500421521)
+  have 7.5 for soot).
+- And every fire is a light. What burns in the air is gathered in boxes of four
+  metres, and each is a lamp for the street, the fronts, the smoke over it and
+  the wet road.
+- **What it costs is layers**, not puffs: a cloud round you is a hundred screens
+  one over the other. So on the two upper tiers smoke is drawn beside the
+  picture, half its size and less
+  ([GPU Gems 3](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-23-high-speed-screen-particles)),
+  and of the four small dots round a point those count that saw the same thing
+  behind them, by their depth
+  ([NVIDIA's sample](https://docs.nvidia.com/gameworks/content/gameworkslibrary/graphicssamples/opengl_samples/particleupsamplingsample.htm)).
+  A puff is taken for the ball it is a picture of, and what counts is how much
+  of that ball lies in front of the wall behind it, so nothing is cut off in a
+  straight line. And it is counted from the front to the back in screens: 90 at
+  ultra, 42 at high, 11 and 6 below, and what lies behind that many others is
+  left out.
+- **What makes it.** An explosion is a ball of fire that is soot a moment
+  later, a skirt of dust over the street, a sheaf of earth and burning stones
+  with a line behind them. A warhead is a ring that rolls itself up, inside up
+  and outside down, a stem it draws up after it and a wall of dust along the
+  streets. A falling house pushes the air under it out to the sides, in gusts
+  of three. A flamethrower throws a liquid that keeps its speed until it meets
+  something. A tornado hangs out of the cloud. Rockets and warheads leave a
+  line of smoke: the table of what flies had a column for that since phase 8,
+  and nobody had ever read it.
+- What went wrong, for the next time:
+  - All smoke was green. The map of the sky had been left out when the new
+    program was told where its maps are, and a map nobody gives lies on place
+    nought, where the pictures of the puffs were. It is no error for a browser.
+    The ui suite now writes down for every program that draws anything which of
+    its maps it was told about.
+  - Dust of a street coming down pushed the head of the mushroom out of the
+    pool, a puff at a time. A ring puff is worth sixty others now, and its stem
+    cannot be forgotten.
+  - Balls of dust rolled off across the square one by one. Hence the gusts.
+  - Pieces flying in front of a cloud had a bright line round them, from the
+    small picture. At an edge the smoke in front of what is farther off is taken.
+  - On the two lower tiers one burning car at night left nothing but white:
+    their noon is dimmer and their eye does not close. A fire gives two fifths
+    there, and there is a limit to what one can give.
+  - In rain every drop was red on one side and blue on the other. That was the
+    lens, and it is let be while it rains.
+  - A check compared two rows of a quarter of a million numbers with
+    `deepEqual`. When it failed it wrote every difference down until the
+    machine had no memory left.
+- Cost on this machine, which draws in software, at 1280 by 720, in the cloud
+  of a thirty metre blast 0.4, 2.5 and 5 seconds after it: at `low` 22 to 80 ms
+  on top of 125 to 156, at `medium` 136 to 207 on top of 188 to 229, at `high`
+  119 to 389 on top of 1239 to 1443. At `ultra`, on top of two to three
+  seconds, it is less than the measurement wavers. The processor has 0.05 to
+  0.4 ms of it a step and under a millisecond a frame.
+- Checks: puffs.test.mjs nineteen, puffmaps.test.mjs eight and one more in
+  lights.test.mjs, each of them tried against code with the thing it tests
+  taken out. All twelve browser suites on this state.
+- Screenshots: [a car on fire at dusk](screenshots/v2-22-car.png),
+  [a thirty metre blast 2.2 seconds after it](screenshots/v2-23-blast.png),
+  [the same from inside, a second in](screenshots/v2-24-inside.png),
+  [a flamethrower](screenshots/v2-25-flames.png),
+  [a warhead after eight seconds](screenshots/v2-26-warhead.png),
+  [a tornado](screenshots/v2-27-tornado.png), and at `low`, a car that went up
+  six seconds ago, [before](screenshots/v2-28-car-before.png) and
+  [after](screenshots/v2-29-car-low.png).
+
+## 159. v2: a page for all of it, and version 2.0
+
+- There were four tiers and a key to go through them, F3, and nobody who had
+  not read the README knew. Now there is a button "Grafik" on the title and in
+  the pause, and behind it a bar at the left edge with the game going on
+  beside it, so that one sees at once what a switch does.
+  `src/render/graphics.js` says what can be set and keeps it,
+  `src/ui/graphicspage.js` is the page, and the renderer has a field of the
+  same name for each of the ten switches.
+- **Automatic stays the default.** The game still measures its first three
+  seconds and takes the tier that runs smoothly. New is that it remembers what
+  that came to, for this card and for two weeks, so the next visit does not
+  stutter through it again. A tier picked by hand is not measured and not
+  changed. F3 picks by hand too.
+- **A switch is only there where it does something.** Below `high` the page
+  says "ab Hoch" beside what only the second renderer has, and it asks the
+  quality table and not the name, because a card that cannot run the second
+  renderer draws the upper tiers with the first.
+- What came up while building it:
+  - "Shadows off" had only ever switched off the shadows of lamps; the sun's
+    maps were still drawn, and at `high` they are a third of the frame, which
+    makes them the one switch that is worth something on every machine.
+  - "Smoke off" hid the flames of a flamethrower, poison gas, steam and
+    tornadoes, which is to say everything one has to run from. Those stay, and
+    what burns stays for as long as it burns.
+  - A page over a running game has to keep the keys to itself. Escape closes
+    it and only the F keys go through, and Enter on the button on the title
+    does not also start the game.
+  - `npm run verify` waited two seconds a picture, which is one frame of the
+    second renderer on a processor, and that one puts a picture together out of
+    a dozen. It counts frames now, and `SPREEFALL_VIEWS=01,09` takes only some
+    of the thirteen.
+  - The number of pictures a second never went below four. It was counted by
+    what the simulation is given of a frame, and that is a quarter of a second
+    at most. It goes by the clock now, with a test.
+- What each switch is worth at `high`, at 640 by 360 on the processor, on a
+  street at a quarter past five, where a frame takes 470 ms. The second number
+  is how far the picture moves, in steps of 255 a point on average, and 0.92 of
+  it is what two frames of the same thing differ by:
+
+  | off | ms | moves |
+  |---|---|---|
+  | shadows | 151 | 8.7 |
+  | smoke and dust | 39 | 1.9 |
+  | clouds | 31 | 2.0 |
+  | light shafts | 29 | 2.8 |
+  | dark corners | 20 | 4.0 |
+  | grass | 18 | 1.5 |
+  | film grain and lens | 18 | 1.9 |
+  | glow | 5 | 1.7 |
+  | reflections | 2 | 1.5 |
+  | light off walls | none | 2.4 |
+
+  A graphics card shares its time out differently, so the page gives no such
+  numbers and shows the pictures a second instead.
+- The version is 2.0.0, and `v2` is checked like `master` but not deployed:
+  the live site stays as it is until somebody decides otherwise.
+- Tried on the second renderer because nobody had: the scope by day and at
+  night, slow motion, the white of a flash, photo mode, the smallest picture
+  the automatic sizing goes down to, and rain without clouds. All as they
+  should be, and no error from WebGL.
+- Checks: tools/test/graphics.test.mjs, seven of them; one more in
+  puffs.test.mjs, that whatever can hurt is still to be seen with smoke off;
+  four more in the ui suite, which open the page from the title and from the
+  pause, move everything on it and come back in a new tab to see whether it was
+  kept.
+  `npm test`: 356 of 356. The twelve browser suites, on one frozen copy: arsenal
+  92, backdoor 54, cheats 141, city 98, combat 18, districts 34, hunt 38,
+  machines 68, mobile 31, ops 95, ui 53, weather 35, all of them passed.
+- Screenshots: [the page over a street](screenshots/v2-30-graphics.png), whose
+  number of pictures a second is that of a processor, and
+  [its lower end on a phone](screenshots/v2-31-graphics-phone.png). The
+  thirteen fixed viewpoints have been taken again at `ultra`,
+  [Pariser Platz](screenshots/01-pariser-platz.png) for one.
+
+## 160. v2: what one holds, and the hands that hold it
+
+- What one holds is in every picture there is, half a metre from the eye, and
+  it was the plainest thing in the game: a rifle out of 184 triangles that
+  floated there with no hand on it, and to load it it went down out of the
+  picture and came up again. Now each of the 51 weapons has a shape, materials
+  and one or two hands of its own, 7,700 to 34,700 triangles each and 25,000
+  for the one in the middle, on all four tiers, and it is worked: what comes
+  out of a weapon comes out of it. The files are
+  `src/render/forge.js` (a workshop), `src/render/held.js` (what is made in
+  it), `src/shaders/held.js` (what it is made of), `src/render/handling.js`
+  (how it is worked), `src/render/inhands.js` (what of that is in this
+  picture) and `src/render/rack.js` (where it hangs). There is still no model
+  and no picture file in the project: all of it is made when it is wanted.
+- **Shapes.** The workshop has the four tools a workshop has: something is
+  milled, turned, cut out of a plate or moulded from one cross section to the
+  next. Each of them takes the edges off, with a strip a millimetre or two
+  wide that has the normal of the one side here and of the other there,
+  because it is the broken edge that catches the light and a sharp one that
+  looks like a box. The rifle is 785 mm long, between the 756 and 838 mm of an
+  [M4](https://en.wikipedia.com/wiki/M4A1) with its stock in and out, and its
+  barrel is that one's 368 mm
+  ([FN](https://fnamerica.com/?p=2687)); a hand in its glove is 84 mm across
+  where the median man's is 86 mm without one
+  ([a survey of 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC9225906/table/tab3)).
+  The rest is by eye, and what does not exist cannot be measured.
+- **The shade between the parts** is worked out once, corner by corner, from
+  the solids the thing is put together from: out along the normal, how much
+  nearer something is than it would be with nothing there
+  ([how](https://www.csh.rit.edu/~gman/PersonalWebpage/ao.html),
+  [the same in a shader](https://gamedev.net/shaderlab/32-soft-shadows-and-ambient-occlusion/)).
+  It costs nothing after that, on a telephone either. What comes out of a
+  weapon does not bring the dark in there with it.
+- **What it is made of**, some fifty things from phosphated steel to a banana,
+  is in one shader and by formula. Metal shows where it bends sharply, which
+  the card can say about its own neighbouring points, and only from near by,
+  because from further off that flickers. Dirt is where the shade is. The
+  relief of a glove or a sleeve comes from its height and how that changes
+  from point to point, after
+  [Mikkelsen](https://docs.unrealengine.com/4.27/Attachments/RenderingAndGraphics/Materials/BumpMappingWithoutTangentSpace/mm_sfgrad_bump.pdf),
+  which needs no texture coordinates. The sleeves are in five colours in
+  about the shares of
+  [Flecktarn](https://en.wikipedia.org/wiki/Flecktarn), washed out a little.
+  The dot in a sight lies in the direction the barrel points in, from wherever
+  one looks at it, as
+  [a collimated one](https://en.wikipedia.org/wiki/Red_dot_sight) does.
+- **Hands.** A finger is a tube along a line that goes round whatever is
+  there, so the same hand holds a grip, a fore end, a string and a duck. The
+  elbow does not go where the hand goes: the sleeve is sewn to the one and
+  hangs from the other, each corner of it moved by both in shares
+  ([what that is called and where it goes wrong](https://bura.brunel.ac.uk/bitstream/2438/21210/1/FullText.pdf)).
+  Bent too far the end of the cuff showed, so no wrist bends by more than 46
+  degrees and the elbow comes after it from there on. People get along with
+  [40 either way for most of what they do](https://mayoclinic.elsevierpure.com/en/publications/functional-ranges-of-motion-of-the-wrist-joint/)
+  and can do about 60 to 80.
+- **How it is worked** is sums over what the weapon is doing at the moment,
+  twelve ways of it, and none of them knows the page or the card, so a check
+  can ask for any moment of any weapon:
+  - A magazine is taken by the left hand and pulled down the way it went in,
+    as it is
+    [taught](https://www.trngcmd.marines.mil/Portals/207/Docs/FMTBE/Student%20Materials/FMST/108.pdf),
+    another comes up, and what had stayed open after the last round goes shut.
+    A tube takes shells one after the other and only as many as are missing.
+    Two barrels break in the middle and what is spent flies out behind. A
+    cylinder goes on by sixty degrees a shot, swings out, is tipped empty with
+    the muzzle up and shut with a flick. Rockets go in from the front, and a
+    drum, a belt or a tank is changed below the picture, where one hears it.
+  - Two pistols go down to the belt together, because nobody has a hand free.
+    What is thrown is gone from the hand and the next one comes up. The string
+    of a bow goes to the hand from both tips and those give. It is drawn by
+    15 cm and not by the
+    [25 to 30 inches](https://www.fieldandstream.com/compound-bows/new-compound-bows)
+    of a real one, because the rest of that way is behind one's eye.
+  - What is swung has its own way there and back, a knife and the lunge blade
+    two that take turns, the ball of a flail hangs down whichever way one
+    looks, and any weapon can still be turned round for a blow with the end of
+    it.
+  - How long all of this takes is what it took before: the times are the
+    game's and not a real weapon's, and the movements are set by eye.
+- **In the suit** of The Hunt the arms are the suit's: scales that lie close
+  with a glimmer in what is between them, amber while it takes the blows. And
+  its cover covers now. Above `medium` so many points of the arms are left
+  out, other ones in every picture, and what puts a picture together out of a
+  dozen makes something of it that one can see through
+  ([the idea](https://research.nvidia.com/publication/stochastic-transparency));
+  below that they are laid over what is behind them.
+- **One at a time and by somebody else.** One of these is 20 to 260 ms of
+  work, which is a frame nobody may lose. So a worker makes them, the one in
+  the hand first and the others one after the other with a rest between, and a
+  browser without such a worker makes each when it is wanted. All of them
+  together are 1.2 million triangles, of which three shapes at most are drawn
+  at a time, and 20 MB on the card.
+- What came up while building it:
+  - The flash of a shot is a lamp half a metre from the hand, and at night it
+    burnt the weapon white. A lamp that comes out of what one holds goes past
+    it more than onto it, so that one gives it a twelfth of its light.
+  - The hand hangs on the eye and not on the city. What puts a picture
+    together out of a dozen looked for it where the city had been and drew a
+    ghost at every turn of the head. Its points are marked, and it has a way
+    back of its own, for the lens it is drawn with and for how it has moved.
+  - After a tube had been filled the left hand stayed where it was, 33 cm from
+    the weapon, until the next shot. The check that asks for the end of every
+    reload found it, and no look at the pictures had.
+  - And two shells for the double barrel flew ahead of the hand that was
+    bringing them. That one the pictures for this page showed. There is a
+    check for it now, for every weapon that is loaded by hand: whatever is on
+    its way in has the hand within 10 cm of its middle.
+  - A light that is a glimmer by day is a lamp at night, because the eye
+    opens. The suit's goes down with the dark.
+- What it costs on this machine, which draws in software and has no graphics
+  card to ask: at `low`, 1280 by 720, a frame takes 86 ms with the rifle in it
+  and 75 without, where the old rifle was not to be measured, and 84 and 75
+  with the rotary cannon, the largest of them (77 and 75). At `high`, 960 by
+  540, it is 583 and 573. A processor that draws pays for every triangle it
+  touches; a graphics card gets a few ten thousand of them on top of the few
+  hundred thousand of the city.
+- What it does not do. Spent cases do not fly out of a rifle, only out of the
+  double barrel. Whoever else carries a weapon in this city, soldiers and
+  machines, still has the plain ones, which one sees from ten metres and not
+  from half a one.
+- Checks: tools/test/held.test.mjs, 26 of them, over every shape, every
+  moment of every reload, shot and blow, and tried against 26 versions of the
+  code with one thing taken out, each of which it noticed; one more in the hunt
+  suite, that one sees less of a hidden arm than of one that is not.
+  `npm test`: 380 of 380. The twelve browser suites, on one frozen copy: arsenal
+  92, backdoor 54, cheats 141, city 98, combat 18, districts 34, hunt 39,
+  machines 68, mobile 31, ops 94 of 95 and with the check mended as below 95,
+  ui 53, weather 35, all of them passed.
+- Checks that go wrong once in a while, and not because of anything built
+  here. One gets used to those, and then to the ones that mean it, so each was
+  taken apart instead of being asked again:
+  - The combat suite's shot at a drone behind the Gate, red on the first run of
+    this branch and never here. It clears the square first now and says what it
+    hit instead.
+  - The car that drives at the road blockers of .BACKDOOR ran over somebody
+    twenty metres short of them, which is a crash as well. The check had only
+    ever kept other cars away.
+  - A mech was sent the way that is open longest, felt for with rays that began
+    four metres out, and beside a column of the Gate that is past the column.
+    From seven places in a thousand it walked into one, and from none since the
+    rays begin where the machine's own do.
+  - A machine of theirs was put down where its eye sees you, and it fires when
+    the end of its barrel does, two metres to the side. In two rounds of twenty
+    four it had no shot at all; put down by both, in none of forty.
+  - A full charge of the railgun, worth 1,500, did 63 to what it was aimed at.
+    The mode goes on sending machines while the gun charges, and one of those
+    in the line is the likely reason, though no run has said so. Nobody comes
+    into it now.
+  - A brute of Slayer's roars when it charges, and in one run had done so in the
+    few pictures between two checks, before anybody was counting. Its charge
+    begins with the counting now.
+  - The hunt suite's picture of the cloak had been one of the pause menu since
+    long before this. The new check found that, because behind a menu nothing
+    one takes out of the picture makes a difference.
+- Screenshots: [the rifle on Pariser Platz](screenshots/v2-32-rifle.png),
+  [nine weapons](screenshots/v2-33-weapons.png),
+  [six of them being loaded](screenshots/v2-34-loading.png),
+  [what the rifle, the double barrel and the revolver were
+  before](screenshots/v2-35-before.png) and
+  [the suit, with its armour up and hidden](screenshots/v2-36-suit.png).
+
+## 161. v2: everybody has a body
+
+- Whoever walks through this city, shoots in it or comes up out of its ground
+  was a handful of boxes on two legs that swung like a pair of scissors, and
+  since the last phase the weapon in one's own hand had a hundred times as many
+  sides as the man it was pointed at. Now the eleven sorts there are have a body
+  each: the soldier, the machine, four passers by, the ghoul, the brute, the
+  tyrant and the two kinds of The Hunt, and eight of them the skeleton that is
+  left when they have burnt. They have 23 bones, a walk that is worked out and
+  not played back, and when they fall, their joints do. The files are
+  `src/render/sculpt.js` (the clay), `src/render/rigs.js` (who has which
+  bones), `src/render/tailor.js` (what one wears), `src/render/bodies.js`,
+  `passers.js`, `steel.js` and `monsters.js` (who they are),
+  `src/render/motion.js` (how they move), `src/render/crowd.js` (who of them is
+  in this picture) and `src/shaders/people.js` (what they are made of). There is
+  still no model, no picture and no recorded movement in the project.
+- **Shapes.** A body has no edges to mill, so the workshop of the last phase
+  does not do. It is put together out of balls, eggs, links and slabs, each of
+  which only knows how far a point is from it
+  ([distance functions](https://iquilezles.org/articles/distfunctions)), and
+  where two of them touch they run into each other
+  ([a smooth minimum](https://iquilezles.org/articles/smin)). Over the place
+  where the distance is nought a net is laid
+  ([surface nets](https://www.merl.com/publications/docs/TR99-24.pdf),
+  [in more words](https://0fps.net/2012/07/12/smooth-voxel-terrain-part-2/)),
+  every mesh of it cut along
+  [the shorter diagonal](https://www2.imm.dtu.dk/~jab/gallery/polygonization.html).
+  Every piece brings its bones, so the skin over an elbow belongs to two of
+  them in shares. What is hard, a rifle, a helmet's rail, a machine, comes from
+  the workshop as before.
+- **Measures.** A man is 1.76 m tall and stands in boots. The shares his limbs
+  have of that are the ones usually given after Drillis and Contini
+  ([where they are from](https://us.humankinetics.com/blogs/excerpt/anthropometry-measurements-lab-activity);
+  [how far they can be off](https://pure.psu.edu/en/publications/predicting-5th-and-95th-percentile-anthropometric-segment-lengths/)).
+  I had them from memory and found no page that prints them, so they were held
+  against [a table of measured people](https://www.ergocenter.ncsu.edu/wp-content/uploads/sites/18/2017/09/Anthropometric-Summary-Data-Tables.pdf):
+  there an elbow is at 0.617 and a hip at 0.512 of the height, here at 0.614 and
+  0.509. The demons are by eye.
+- **Three nets** for each, with meshes of 24, 38 and 76 mm and a third of that
+  where a face or a finger is: 32,500, 12,100 and 4,300 triangles for the
+  soldier, 78,400 at the most for the tyrant, who is six metres tall. Which one
+  is drawn goes by how far off he is for his size and by the tier: the finest up
+  to 13 m at `ultra`, 8 at `high` and 4 at `medium`, never at `low`, and the
+  coarsest from 34, 22, 14 and 8 m on. Side by side in a picture of 1600 x 900
+  one has to look for the difference at these distances: what goes is the strap
+  of a bag. A shadow is thrown by the next coarser one, by the coarsest in the map
+  that has eight centimetres to a texel, and only into a map one stands in.
+- **What they are made of** is one shader and formulas again: cloth with folds
+  and a zip, denim that is worn where one sits, coats in nine colours, skin in
+  five and hair in six, hide with veins under it, brushed steel. The relief
+  comes from heights, as it did for the gloves, and those are left out where a
+  pixel is wider than they are.
+- **How they move** knows neither the page nor the card, only what the game
+  says of somebody: where he is, which way he looks, what he is at.
+  - A foot comes down where the hips will be over it half way through its time
+    on the ground and stays there until it leaves, so nobody skates, at any pace
+    and in any direction. Both legs then reach for their feet
+    ([two joints](https://www.gamedeveloper.com/programming/inverse-kinematics-two-joints-for-foot-placement),
+    [the hips come down to the lower one](https://guillaumeblanc.github.io/ozz-animation/samples/foot_ik)),
+    over kerbs and up stairs.
+  - Steps are as long and as many as have been measured. Walking, the length of
+    a step over how many there are in a minute
+    [is the same at every pace](https://www.bisp-surf.de/Record/PU199608109578),
+    [0.58 to 0.63 cm](https://www.frontiersin.org/articles/10.3389/fphys.2022.857963/full);
+    here it is 0.62, and a foot is down for
+    [three fifths](https://www.wikipedia.com/wiki/Lower-limb_walking_pattern)
+    of the time. Running it touches the ground for
+    [220 ms at 3.5 m/s and for 183 at 5](https://pmc.ncbi.nlm.nih.gov/articles/PMC3761913/table/table004);
+    here for 218 and 183.
+  - The hips turn towards where he goes and the chest towards what he looks at.
+    He leans into a start and a turn, breathes, shifts his weight while he
+    waits, flinches when he is hit. A rifle is at the hip, at the ready or at the
+    shoulder, points at you when it is pointed at you, and both hands stay on it.
+    Passers by swing their arms or hold a phone to the ear, demons go stooped
+    with their claws open, and whoever comes up out of the ground climbs out of
+    it.
+  - Whoever is killed or knocked off his feet is let go of: fifteen points with
+    weight on sticks of a fixed length
+    ([Jakobsen's way](https://gamedeveloper.com/programming/advanced-character-physics)),
+    knees and elbows that bend one way only, and the push of what hit him. The
+    legs hold for a moment yet, some longer than others, so no two fall alike.
+    What he held falls beside him.
+- **What the game got out of it.** A shot of theirs leaves the end of the
+  weapon one sees and lights it up. A head is hit where the head is drawn: it is
+  up to 30 cm from where the game used to have it when somebody runs, times his
+  size. What misses you goes past your head.
+- **In the picture** all of one shape are one draw, and their bones are a small
+  picture of numbers that the card looks them up in. The
+  renderer that puts a picture together out of several has to know where every
+  point of a body was the last time, or a leg in its stride is gone from one
+  frame to the next. So the bones of the last picture are kept
+  ([as others do](https://docs.unity3d.com/ScriptReference/SkinnedMeshRenderer-skinnedMotionVectors.html),
+  [and have for long](https://docs.unrealengine.com/udk/Three/MotionBlurSkinning.html)),
+  and where somebody was and is no longer, what is remembered of it counts for
+  next to nothing. That is four bytes more for a point of the picture, twenty in
+  all, and nothing at `low` and `medium`.
+- **One at a time and by somebody else**, as with the weapons: a worker makes
+  the coarse one of whoever is there first, then the one that is wanted, then
+  those of everybody who may still turn up in this mode. Until then the men of
+  boxes are there, and they stay in a browser without such a worker.
+- What came up while building it:
+  - Every figure had been drawn with its heading mirrored since there have been
+    any. Whoever looked north or south was right and whoever came at you from
+    the east or west had his back to you while he shot. On boxes nobody had
+    noticed.
+  - Their tracers ended exactly in the eye, where a line is seen from its end
+    and is a white wedge over the whole picture. What hits you ends in your
+    chest now, and a line that is nearer than four metres is no wider than one
+    at four.
+  - Whoever stepped off a kerb fell 14 cm in one frame, because the hips waited
+    for the foot to be down before they followed it. They go down with it now.
+  - A machine held its rifle with one hand and the other one lay in the air 24
+    cm beside it. No picture had shown it, the test that asks for both hands did.
+  - Everybody stood nine centimetres over the pavement, or in it up to the
+    ankle, since there have been any, and their shadows began beside their
+    shoes. The game goes by a field of heights with a point every three metres;
+    what is drawn there lies a little over that or under it, a pavement 12 cm
+    over, a square 5, and 9 under it what fills the gaps between them. For
+    wheels and bullets that will do. A foot is now put where the triangles are:
+    they are read out of the tile a hundred metres at a time, a millisecond a
+    picture, and the hips go along (`src/engine/pavement.js`).
+  - Skeletons stuck out of thin people by a finger here and a rib there. They
+    are only drawn once there is a hole to see them through.
+  - One to four in a hundred who fell came to rest on their knees with the seat
+    in the air, or propped up on their arms. They are pushed over now. One to
+    six of 400 still lie there with a knee up, as people do.
+- **What it costs**, with twelve of them 6 to 21 m away, on a machine whose
+  processor has to draw everything (medians):
+
+  | tier | picture | nobody there | twelve, before | twelve, now | triangles of theirs |
+  | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | 90 ms | 93 ms | 117 ms | 85,000 |
+  | `medium` | 1280 x 720 | 159 ms | not measured | 198 ms | 114,000 |
+  | `high` | 960 x 540 | 627 ms | 628 ms | 684 ms | 226,000 |
+
+  Of the 27 ms at `low` 18 are drawing, 8 their shadows and less than one is
+  working out how they stand: moving 24 people takes 0.2 to 0.3 ms a picture.
+  What that is on a graphics card could not be measured here. The tier still
+  comes down by itself when the pictures take too long.
+- What it does not do. Faces do not move and neither do fingers. A foot does not
+  look for the tread of a stair, so a toe goes into the next one. Cars, mechs,
+  drones and the floating eye are as plain as before.
+- Checked with 33 more unit tests, 413 in all: `bodies.test.mjs` and
+  `coarse.test.mjs` (nobody has a hole from any side or a corner inside out, and
+  everybody stands on the street with his head where one aims), `motion.test.mjs`
+  (feet that stay, steps as measured, kerbs, the street one sees, coming up,
+  falling, looking, aiming, heads that are hit, and no number that is none),
+  `crowd.test.mjs` (who is in which row, where he was a picture ago, who is in
+  which shadow map) and `pavement.test.mjs`. Then 43 faults went into copies of
+  the code, one at a time, a foot that slides along or a shadow map with
+  everybody in it. 39 were noticed at once and the other four after a check had
+  been added or drawn tighter.
+- The twelve browser suites pass here: combat 18, arsenal 92, cheats 141, city 98,
+  districts 34, machines 70, ops 95, hunt 39, backdoor 54, weather 35, ui 53 and
+  mobile 31, which is 760. One of them did not at first: a machine an EMP has just
+  stopped lets its rifle hang, and the check had taken just that one to see where
+  its shot begins.
+- Four of them had been red once more in the city as it is, on a machine without a
+  graphics card (run 51793593109), and each time it was the check:
+  - The void cannon was aimed at the wall of a yard, seen through a gateway.
+    Four rays in 315 ever got to that wall, so no hole in it could have let
+    through more. It takes a wall now that one sees all of.
+  - The rocket of the fighter was looked for half a second after it had been
+    fired, when it had already met a roof. How far ahead it got until then is
+    what counts.
+  - Two waited for so many milliseconds for something that comes with a
+    picture: the other bow in one's hands, and the last stroke of a flash of
+    lightning. They wait for the picture now.
+  - And in the hunt suite's look at the cloak a guard shot whoever had just
+    taken it off, and the dead have no hands.
+- Screenshots: [six of them as they were](screenshots/v2-37-boxes.png) and
+  [as they are](screenshots/v2-38-everybody.png),
+  [the four passers by](screenshots/v2-39-passers-by.png),
+  [demons in the evening](screenshots/v2-40-demons.png),
+  [a walk, a run and a fall](screenshots/v2-41-walk-run-fall.png), drawn without
+  the game, a picture every 0.09, 0.055 and 0.15 seconds, and
+  [a fight at night](screenshots/v2-42-night-fight.png).
+
+## 162. v2: cars
+
+- A car was four boxes with a windscreen, the same one in six paints. Those that
+  drive could be dented and shot through. Those that stand at the kerb, 1,017 of
+  them in the middle of the made up city alone, were baked into the ground with
+  the lamp posts: they could go up, and never had a scratch before that. Now
+  there are six sorts and a taxi, parked and driving alike, with paint, glass
+  one looks through, a room behind it and somebody at the wheel. The files are
+  `src/game/coaches.js` (what each sort measures and which one a car is),
+  `src/render/coach.js` and `coachworker.js` (the bodywork),
+  `src/render/carpark.js` (how a car stands and which net it gets),
+  `src/shaders/cars.js` (what it is made of), `src/engine/unpark.js` (what
+  strikes the old boxes out of the ground), `src/game/cars.js` (the parked ones)
+  and `src/game/gibs.js` (what flies off them). Still no model and no picture.
+- **Sorts.** A small one, a compact, an estate, a saloon, an SUV and a van, in
+  the shares the streets have them in. For those the [stock at the start of
+  2024](https://www.auto-motor-und-sport.de/verkehr/fahrzeugbestand-2023-rund-60-5-millionen-kfz/)
+  counted half, with 23 compacts, 18 small ones and 12 SUVs in a hundred, and
+  [what was sold that
+  year](https://www.auto-motor-und-sport.de/verkehr/neuzulassungen-marken-2024/)
+  the other half, with 30 SUVs. The compact has the measures of [a
+  Golf](https://carwiki.de/vw-golf-8-abmessungen/), 4.28 m by 1.79 with 2.63
+  between the axles, and so does the estate, 4.63 m; the others are by eye after
+  them. None of them is any one make. Colours go by [what was bought in
+  2024](https://www.adac.de/news/beliebteste-autofarben/): a third grey or
+  silver, 27 in a hundred black, 20 white. How many are blue or red I did not
+  find.
+- **A taxi** is [ivory, RAL 1015, with a sign across its roof that is lit from
+  inside](https://www.gesetze-im-internet.de/bokraft_1975/__26.html). It was one
+  car in six of the traffic and is one in ten, by eye.
+- **Plates** measure [520 by 110 mm with a blue field of 45 by 88 at the
+  left](https://www.gesetze-im-internet.de/fzv_2023/anlage_4.html), and what the
+  phone and the messages say of a car is what one reads on it. Berlin [gives out
+  no HJ, KZ, NS, SA, SS, SD and
+  IS](https://service.berlin.de/dienstleistung/121484/) ([the
+  reason](https://www.berlin.de/aktuelles/7381496-958090-senat-gesperrte-autokennzeichen-in-berli.html)),
+  so neither does this one.
+- **Bodywork.** A sort of car is a page of measures and a few lines: how the
+  edge under the windows runs from the nose to the tail, how the nose leans
+  back, where the windscreen stands and how it is raked. Out of those comes a
+  surface one can ask at any place, and out of that a net, as fine as it is
+  wanted. Which way it faces a corner knows from the surface and not from the
+  net, so a coarse one shines like a fine one. What has no thickness is not
+  built: the gaps round the doors, the lamps, the grille and the posts between
+  the windows are drawn by the shader in metres of the car, and are as sharp
+  from a hand's breadth as from across the street.
+- **Four nets** of about 10,900, 4,950, 960 and 175 triangles, made by a worker,
+  the coarse ones first. The finest is for the first 14 m at `ultra`, 9 at
+  `high` and 6 at `medium` and never at `low`, the coarsest from 110, 80, 60 and
+  34 m on. A shadow is thrown by the next coarser one.
+- **Paint** is [a base coat, metal flakes in it and a clear coat over
+  both](https://help.maxon.net/r3d/katana/en-us/Content/html/Car+Paint.html):
+  the first gives the colour, the second throws light back where it came from
+  and the third mirrors the street. Dirt sits along the sill and behind the
+  wheels.
+- **Glass** is looked through. The ray that meets a window goes on into a room
+  with a dashboard, a wheel, seats and perhaps a driver and out again on the
+  other side. A pane that has gone leaves an empty frame with the street in it,
+  the real one; the windscreen crazes and stays.
+- **At the kerb.** When a district lands, the 40 triangles of every baked car
+  are struck out of its bytes before anybody has read them, the four walls round
+  it are moved to where the bodywork will be, and what is left of the car is a
+  line in a list. So the site has not grown, and no other part of the game knows
+  that there were boxes. A parked car faces the way one drives on its side of
+  the road.
+- **On the road.** It stands on its four wheels on the street one sees, so with
+  two of them on a kerb it leans. The body hangs on springs, dips when it
+  brakes, leans out of a bend and rocks when it is hit. Wheels turn by as far as
+  it has come and steer where it goes, brake lamps and indicators do what they
+  are for.
+- **What a round does.** It is asked where the bodywork is and not the box round
+  it, and there is a hole there, twelve on a car, on the 64 that were hit last.
+  Sides go in, lamps and bumpers go, panes fall out, for parked cars as for the
+  others.
+- **Fire.** It catches, burns for a few seconds and goes up. Then [the paint is
+  gone and bare steel
+  rusts](https://depts.washington.edu/vehfire/fire-pattern/index.html), the
+  tyres are burnt off and it stands on its rims, the roof hangs, and since
+  [springs lose their strength by 650
+  degrees](https://www.fireengineering.com/fire-safety/coiled-metal-compression-springs-and-fire-investigations/)
+  the body comes down on them. Three in four lose a wheel and hang over that
+  corner; that is by eye, and so is how many pieces fly how far. They are sheets
+  in the car's own paint with soot on them, a bumper, the wheel. The air gets
+  hold of them, they slide, and lie there for half a minute. A shell stays, and
+  is still there when one comes back to a district.
+- **Weather.** Rain stands on it in drops, and snow covers what is parked and
+  lies in patches on the roof of what drives.
+- **Light.** At night the lamps are where that sort of car has them, and what is
+  behind the tail lamps lights the road and not the car.
+- What came up while building it:
+  - In the shade a car seemed to float. There is no shadow there to say that it
+    stands on anything, only the dark under it, and the second renderer is told
+    what is dark by a picture that ends at its edges. So there is a dark sheet
+    under every car now, in both of them.
+  - The first pieces of metal looked like torn paper and the next like birch
+    bark, embers like a labyrinth and then like a leopard. A piece has paint on
+    one side and none on the other now, and embers are points.
+  - A test found a slit of 6.6 mm at the nose of one of them.
+  - **Nobody had ever asked whether a place is in a house.** Whoever and
+    whatever is set down in the street, men, machines, vehicles, supplies,
+    camps, was put where there was room on four sides, and a house is hollow in
+    here. Round Pariser Platz in the made up city 26 of 60 machines stood in
+    one, and one in six of the supplies lay where nobody can get at them. It
+    came out because a check had two machines side by side and a wall in
+    between. A place is in a house if a line through it crosses the same outline
+    an odd number of times to either side (`World.indoors`), and none of them is
+    put there any more.
+  - **A room that reaches over the line** into the next square, by the last of
+    its front, was measured from whichever of its squares came first. To
+    somebody north or west of a house that is the one with the front in it, to
+    somebody south or east of it the one behind that, so the same round took an
+    eighth from there of what it took from here. It counts from the nearest of
+    them now. The fault is from phase 157 and had stayed small, until a city
+    built with that phase's cornices had such rooms along every street.
+- **What it costs**, at a crossing with parked cars on all sides, against the
+  phase before, on a machine whose processor has to draw everything (medians):
+
+  | tier | picture | street, before | street, now | ten driving, before | now | cars in sight | their triangles |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | 93 ms | 97 ms | 99 ms | 107 ms | 89 | 31,000 |
+  | `medium` | 1280 x 720 | 153 ms | 159 ms | 161 ms | 173 ms | 144 | 55,000 |
+  | `high` | 960 x 540 | 614 ms | 621 ms | 620 ms | 646 ms | 224 | 89,000 |
+
+  What that is on a graphics card could not be measured here. The code is 43 kB
+  larger over the wire, 712 kB of it, and what one waits for before one can play
+  is 5.65 MB instead of 5.61.
+- What it does not do. A door does not open and a side goes in as a whole. A
+  round that passes over the bonnet of a parked car still stops at the walls
+  round it, though it leaves no hole then. The light behind a car gets no
+  brighter when it brakes. The builder still bakes the boxes, which could be
+  left out with the next city and would make the site smaller. Buses, jeeps,
+  tanks, mechs, drones and the floating eye are as plain as before.
+- Checked with 65 more unit tests, 478 in all: `coaches.test.mjs` (as many of
+  each sort and colour as counted, plates Berlin could give out, a line that
+  meets a car where one sees it), `coach.test.mjs` (one looks into a car from no
+  side but through a wheel arch, and a corner faces the way its net does),
+  `unpark.test.mjs` (forty triangles a car go and nothing else does),
+  `carpark.test.mjs` (kerbs, springs, wheels, fire, who gets which net),
+  `cars.test.mjs`, `gibs.test.mjs`, `indoors.test.mjs` and `vehicles.test.mjs`
+  (where a fighter shoots, and that it cannot hit itself). Then 110 faults went
+  into copies of the code, one at a time. All but one were noticed in the end,
+  some of them only after a check had been added, and the one that is left only
+  saves time.
+- The twelve browser suites pass here: combat 18, arsenal 92, cheats 141, city
+  103, districts 34, machines 71, ops 95, hunt 39, backdoor 54, weather 36, ui
+  53 and mobile 31, which is 767. Two of them did not at first, and only now and
+  then. One took whatever had changed in the picture of a car for the holes in
+  it, and in the other a jeep was to drive off through what a warhead had left
+  of a house: the mode drops one on the city every three seconds.
+- Ten checks had been red the last time in the city as it is (run 51807855018),
+  for seven reasons, six of which were the check:
+  - The void cannon was fired from inside a house, out through the back of its
+    walls.
+  - The rocket of the fighter was not to be found. It took another run to
+    understand why, see below.
+  - A machine that was to show where its shots begin had not raised its rifle
+    yet.
+  - The bite a weapon takes out of the city was looked for on the Brandenburg
+    Gate and had been taken out of something three metres in front of it.
+  - The map was clicked before it had been drawn, a flash of lightning was over
+    before the next picture, and at two pictures a second a thumb on the trigger
+    for 600 ms is not seen. All three wait for the picture now.
+- Four were red the next time (run 51831553954), and two of them had something
+  to say about the game:
+  - **A pilot looking over a shoulder shot their own aircraft.** What a fighter
+    fires goes where one looks, and the check had turned the aircraft without a
+    picture in between, so one still looked back. The rocket left the rail and
+    met the tail. That was the missing one of the run before, too. A fighter
+    shoots no further than forty degrees off its nose now, which is by eye, and
+    nothing a vehicle fires can hit that vehicle.
+  - **A hole was 13 cm above where one had aimed**, on a car with two wheels on
+    the pavement. The game has a car on the ground, and one sees it higher up
+    and leaning. The hole is looked for in the car as it is drawn now. This
+    came out when the check was told to look only where the rounds had gone in,
+    because in the real city something else moves on that car.
+  - The panel of weapons was read after 700 ms, in which no picture had been
+    drawn, and the dark inside of a bite was looked for on the Brandenburg Gate,
+    which has no inside. Those were the check.
+- Screenshots: [a street as it was and as it is, by day and by
+  night](screenshots/v2-43-boxes-and-cars.png), [the six
+  sorts](screenshots/v2-44-six-sorts.png), [rain at
+  night](screenshots/v2-45-rain-at-night.png),
+  [snow](screenshots/v2-46-snow-on-cars.png), [shot and burnt
+  out](screenshots/v2-47-shot-and-burnt.png) and [one on fire at
+  dusk](screenshots/v2-48-car-on-fire.png).
+
+## 163. v2: the landmarks
+
+- One goes to Berlin for its landmarks, and they were the plainest thing in it.
+  All of them together were 444 lines of boxes and cylinders and 12,900
+  triangles, 48 of which were the Marienkirche: the Brandenburg Gate ten sided
+  posts under two slabs with four blocks for the horses, the Reichstag a block
+  with a smaller one on each corner and a ball of glass on it.
+  Section 38.2 says that the Gate is not recognisable; this settles it. Nineteen
+  of them, the two gatehouses counted as one, are built the way a mason would
+  now, stone by stone: from the Neue Wache with 4,500 triangles to the Berliner
+  Dom with 51,000, 473,000 in all, and from the air out of a tenth of that. Still
+  no model and no picture: all of it is reckoned when the city is built, which
+  takes 22 seconds longer for it.
+- **Files.** `tools/masonry.mjs` is the mason: a frame of its own in front of a
+  house (x to the right, y up, z towards whoever looks at it), walls with
+  openings in them, mouldings along a plan, columns of the three orders with
+  their flutes and capitals, doors, bars, letters. `palace.mjs` has what a front
+  is made of (porches, cornices, balustrades, domes, stairs, roofs) and what one
+  stands on and bumps into. On those stand `gate.mjs`, `reichstag.mjs`,
+  `cathedral.mjs`, `towers.mjs` (Fernsehturm and Siegessäule), `temples.mjs`,
+  `domes.mjs` and `brick.mjs`. `statues.mjs` has whoever stands on them,
+  `thin.mjs` takes triangles out of a figure, `footprints.mjs` has the outlines.
+- **Where they stand** is read off the map. The network of this session reaches
+  no map, a runner of GitHub does, so `tools/outlines.mjs` runs there as a job of
+  its own and prints what [OpenStreetMap](https://www.openstreetmap.org/copyright)
+  has round each landmark (read on 25 December 2026, 564 objects, ODbL). The
+  outlines of 27 of them are in `footprints.mjs`, so the made up city has the
+  same houses in the same places, and whatever a source says is held against
+  them.
+- **They had been in the wrong place.** The first look at that list showed what
+  the real city had hung them on so far: the Altes Museum on the whole island,
+  the Konzerthaus on the square Gendarmenmarkt, the Alte Nationalgalerie on the
+  roof of a colonnade, St. Hedwig on the opera, the opera on the
+  Prinzessinnenpalais, the Nikolaikirche on a block of flats, the Fernsehturm on
+  the shops round its foot, the tower of the Beisheim Center on a station's
+  entrance and the Sony Center as one block of glass over all of its houses. The
+  Marienkirche and the Kollhoff-Tower had been put up a second time beside the
+  real ones. A landmark goes to the outline that has the right size, the right
+  name and is near enough now, and on the list from the map all 21 come out on
+  their own house, none of them moved and none added. The first build from the live
+  extract after that (run 51890807991) found the same: 20 in Mitte and the
+  Siegessäule in the district to the west.
+- **Brandenburg Gate**: [62.5 m wide, 20.3 m high and 11 m deep, columns of
+  13.5 m that are 1.73 m thick at the
+  foot](https://structurae.net/de/bauwerke/brandenburger-tor), two rows of six,
+  [the passage in the middle 5.65 m wide and the others
+  3.80](https://www.visitberlin.de/de/brandenburger-tor). From axis to axis that
+  makes 7.38 m and 5.53, and a quarter of the one is a third of the other,
+  1.844 m: one measure all along the frieze, which gives the 16 metopes [the
+  long sides have](https://en.wikipedia.org/wiki/Brandenburg_Gate). The
+  quadriga with its [oak wreath, cross and
+  eagle](https://www.museumsportal-berlin.de/de/planen-organisieren/blickfange/erinnerungen-eines-pferdekopfes/)
+  looks east. In which hand Victoria has the staff I did not find; it is the
+  right one here. How many columns stand round the two gatehouses I looked for
+  twice and did not find either: six in front and nine at the side fit the
+  measures on the map.
+- **Reichstag**: a dome [23.5 m high and 40 across, 24 ribs, 17 rings, panes of
+  5.10 by 1.70 m that lie on each other like scales, a cone with 360 mirrors and
+  two ramps of 230 m](https://www.bundestag.de/besuche/architektur/reichstag/kuppel).
+  The two agree with each other: 24 panes are the way round a circle of 40 m, and
+  17 of them, 28.9 m, the length of a curve that is half an egg with its tip cut
+  off. One looks through it, and the ramps wind round the cone in there. DEM
+  DEUTSCHEN VOLKE is [16 m long in letters of 60
+  cm](https://www.bundestag.de/dokumente/textarchiv/2016/kw51-kalenderblatt-inschrift-reichstag-484614).
+  Corner towers and courts are from the map; how many columns the porch has and
+  how high its steps are is by eye.
+- **Fernsehturm**: [368 m, a shaft of 250 m that is 32 m wide at the
+  foot](https://structurae.net/de/bauwerke/berliner-fernsehturm) and [a ball of
+  32 m](https://www.berlinstadtservice.de/xinh/Fernsehturm.html) clad in
+  [stainless steel](https://www.outokumpu.com/en/news/2014/nirosta-stainless-on-the-berlin-television-tower-still-as-good-as-new).
+  Every panel is a low pyramid and catches the sun by itself, which is by eye.
+- **Siegessäule**: [four drums, a base of polished red granite, 60 gilded gun
+  barrels, a hall of columns with a mosaic, Victoria looking
+  west](https://austria-forum.org/af/AustriaWiki/Berliner_Siegess%C3%A4ule),
+  [66.89 m to her head and 50.66 to the
+  platform](https://webarchiv.bundestag.de/archive/2013/0118/dokumente/analysen/2011/Siegessaeule.pdf).
+  Her wreath is in her right hand and the standard in her left.
+- **Berliner Dom**: [a dome of 98
+  m](https://www.berlin.de/sehenswuerdigkeiten/3559744-3558930-berliner-dom.html)
+  on [a drum with Corinthian columns and eight windows of ten
+  metres](https://www.evangelisch.de/inhalte/229068/24-04-2024/tambour-des-berliner-doms-muss-restauriert-werden),
+  four towers and a doorway as high as the house. Plan and heights of the towers
+  are from the map.
+- **The temples.** The Altes Museum with [18 Ionic columns over 83.7
+  m](https://dome.mit.edu/handle/1721.3/141830). The Alte Nationalgalerie on [its
+  podium with the free standing
+  stairs](https://lex.dk/Alte_Nationalgalerie) and [the king on
+  horseback](https://www.berlin.de/landesdenkmalamt/welterbe/museumsinsel-berlin/alte-nationalgalerie-654560.php),
+  up which one walks. The Konzerthaus with [Apollo and his
+  griffins](https://www.tip-berlin.de/berlin-besucher/sehenswuerdigkeiten/konzerthaus-berlin/),
+  the opera with [FRIDERICUS REX APOLLINI ET
+  MUSIS](https://edoc.bbaw.de/files/905/06_eschebach.pdf), the Neue Wache [without
+  triglyphs, with Victories under its
+  gable](https://www.wikipedia.org/wiki/Neue_Wache). That the last three have six
+  columns, and every measure not named here, is by eye or from the map.
+- **The domes.** The two towers of the Gendarmenmarkt, [60.58 m high with a dome
+  of 9.80 on a shaft of
+  13.50](https://www.berlin.de/kunst-und-kultur-mitte/geschichte/erinnerungskultur/gedenktafel-datenbank/id-1040_turm-franz-dom.pdf).
+  [St. Hedwig](https://www.berlin.de/landesdenkmalamt/denkmale/aus-der-praxis-erkennen-und-erhalten/sakralbauten/st-hedwigs-kathedrale-639571.php)
+  after the Pantheon. The [Humboldt
+  Forum](https://structurae.net/de/bauwerke/humbold-forum), 180 m by 120, with
+  three fronts of the palace and [the plain one towards the
+  Spree](https://www.visitberlin.de/de/humboldtforum-berliner-stadtschloss). The
+  [Bode-Museum](https://www.berlin.de/landesdenkmalamt/welterbe/museumsinsel-berlin/bode-museum-654566.php)
+  with both of its domes; what its entrance looks like I looked for twice, and
+  the three round arches are by eye.
+- **Brick.** The Rotes Rathaus with [its tower of 94 m with the
+  flagpole](https://www.berlin.de/rbmskzl/service/rotes-rathaus/rathausturm-928027.php),
+  [three open courts](https://www.berlin.de/rbmskzl/service/rotes-rathaus/architekturgeschichte/)
+  and [36 reliefs of
+  terracotta](https://www.berlin.de/rbmskzl/service/rotes-rathaus/steinerne-chronik-1567148.php);
+  the Marienkirche under [the helm by
+  Langhans](https://structurae.net/de/bauwerke/marienkirche-berlin); the
+  Nikolaikirche with [the two spires it got from 1876
+  on](https://www.hmdb.org/m.asp?m=299362); the Kollhoff-Tower in [brick, 103
+  m](https://www.berlin.de/sehenswuerdigkeiten/3561765-3558930-kollhoff.html).
+- **Statues** come from the same clay as the people of phase 161: limbs and folds
+  that run into each other, turned into a skin, and then [the triangles that say
+  least taken out one after the
+  other](https://www.cs.cmu.edu/~garland/quadrics/) until a saint is down to
+  some 250, a horse of the quadriga to 1,300 and the Victory on the Siegessäule
+  to 1,900. There are saints, horses, eagles, two Victories, a king, and reliefs
+  with a deed, a quarrel or a triumph on them.
+- **Stone.** The shader knows how a stone was dressed: laid in courses, turned
+  as the drum of a column, carved out of one piece, or polished. Rain has run
+  down it, there is dirt under every ledge, and copper is green where the rain
+  gets to it and brown in its folds; the first renderer reckons those blotches out
+  of two rounds of noise and the second out of four. A window of a landmark is a
+  hole in a wall with a pane in it and a room behind that. A door has two leaves
+  with three panels in each, brass to pull at, and a light over it.
+- **One can use them.** One walks up the steps, stands between the columns and
+  goes through the Gate. A round is stopped by columns, gables, towers and domes,
+  and so is an aircraft.
+- What came up while building it:
+  - **Two or more courts in one house had a lid over them**, in every house of
+    the city that has them: the routine that cuts a shape with holes into
+    triangles closed them over.
+  - **A street lamp that was hit stopped half way down or sank into the road**,
+    and its light went on shining in the air. Its arm had been half a metre
+    beside the post from the first day.
+  - **The piers of the Stadtbahn, 747 halves of them, fell over like lamps**
+    while the tracks stayed where they were, and all 2,711 stelae and 31 benches
+    counted as two things each. Of 7,015 loose things 3,569 were left.
+  - **Every pattern in the city was torn** wherever its count of metres started
+    over: a triangle across that line had two kilometres of bricks or of sand
+    smeared over it. On the landmarks that was 98,000 m2 of wall, and of the
+    ground 1.3 million. The count has a sign now, starts over every two
+    kilometres, and no triangle lies across the place where it does.
+  - **One corner in five was there more than once**, because whoever builds a wall
+    does not look whether the wall beside it ends in the same place. What is equal
+    to the last byte is one corner now.
+  - To a round or an aircraft a landmark had been its outline, as high as the map
+    says the house is. One flew through the tower of the Rotes Rathaus from 30 m
+    up and through the domes of the Dom and of the palace, and hit nothing at all
+    ten metres beside the shaft of the Fernsehturm.
+  - The reliefs of the Gate had been kept under their number alone, so the town
+    hall, the Dom and St. Hedwig got them in the size of the Gate. The opera had
+    no A, F, I, P and X in its inscription: a letter nobody has drawn stops the
+    build now. The Bode-Museum had no way in, the doors of the Rathaus and of the
+    Humboldt Forum were shut by the wall of the house itself, and the half
+    columns of the Dom hung in front of its wall on nothing.
+- **What it costs.** The middle of the made up city has 718,000 triangles where
+  it had 284,000, and its file is 11.06 MB over the wire where it was 4.89. A
+  picture of the Reichstag at `low` takes 160 ms on a machine whose processor has
+  to draw everything, where it took 89, and at `high` 1,122 where it took 778.
+  That is too much to leave it at. The next phase takes most of it back, and has
+  the whole table.
+- What it does not do. The doors do not open, and nobody walks on the roofs. To a
+  round a roof is a pile of flat boxes. Standing inside the body of a house, where
+  one can only get with a cheat, one sees the mouldings of its front from behind.
+  Nothing is lit by floodlights at night. The Sony Center has no roof like a tent
+  yet. What is built already keeps its old landmarks, where it had them, until
+  the city is built again.
+- Checked with 159 more unit tests, 637 in all. Of every landmark, near by and
+  from the air, `landmarks.test.mjs` and `temples.test.mjs` ask the same: is it
+  as high as the source says and does it cost no more than it may, does one look
+  into it from anywhere outside, does anything stand in its doors and windows and
+  do the doors go down to the floor, does it stop a round where one sees stone and
+  nowhere else, is it one house to whoever blows it up and does it stand by
+  itself, and does one get up its steps and no further than its doors.
+  `masonry.test.mjs` has the tools, `earcut.test.mjs` the courts and
+  `annotate.test.mjs` the 21 on the list from the map. Then 102 faults went into
+  copies of the code, one at a time, and every one was noticed in the end, some of
+  them only after a check had been added.
+- All twelve browser suites pass, 767 checks, with this phase and the two after it
+  in place. Some of them had taken the old city for granted: the one that walks
+  through the Gate went along the compass, through three passages, and goes along
+  the Gate now, through all five; the one with the storm wants a bus shelter with
+  trees about it, and the nearest has none any more, so it looks for the nearest
+  that has. Two were red by chance in the run before this phase (51846831000) and
+  are mended here: a strike of thunder that happened to be a short one, where five
+  of each are made now and the middle one counts, and smoke that was looked for
+  before a picture of it had been drawn.
+- Screenshots: [the Gate as it was and as it
+  is](screenshots/v2-49-gate-before-and-now.png), [the
+  quadriga](screenshots/v2-50-quadriga.png), [the Reichstag as it was and as it
+  is](screenshots/v2-51-reichstag-before-and-now.png), [the Berliner
+  Dom](screenshots/v2-52-berliner-dom.png),
+  [Gendarmenmarkt](screenshots/v2-53-gendarmenmarkt.png), [Victoria over the
+  Tiergarten](screenshots/v2-54-victoria.png) and [six
+  details](screenshots/v2-55-details.png): the ball of the Fernsehturm, the gable
+  of the opera, the doors of the Bode-Museum, the foot of the Siegessäule, the
+  reliefs of the Rathaus and the Konzerthaus.
+
+## 164. v2: the city packed, and simpler from afar
+
+- The landmarks of phase 163 have more triangles in them than the whole middle of
+  the made up city had. Four things keep that from being paid for, over the wire
+  and on the card, and they are worth more than what they were made for.
+- **A district travels packed.** It used to be served as the bytes the card reads,
+  with whatever the server makes of them. A corner is twenty bytes of quite
+  different things, and one behind the other they are noise to a packer. Now each
+  kind of number travels by itself, and only what has changed since the corner
+  before; the corners of a triangle are counted down from the highest number there
+  has been, so a new one is a nought as well. What comes of that is zipped. It is
+  the idea [meshoptimizer](https://github.com/zeux/meshoptimizer) has codecs of
+  its own for, written out for the one layout there is (`src/shared/pack.js`).
+  Nothing is lost: the builder unpacks every district again and stops if a single
+  byte of it is another one.
+- **Unpacking** is done on the side (`src/engine/unwrap.js` and its worker), by the
+  browser's own [DecompressionStream](https://web.dev/blog/compressionstreams),
+  which Chrome has had since version 80, Firefox since 113 and Safari since 16.4,
+  [all of them since May
+  2023](https://developer.mozilla.org/en-US/docs/Web/API/Compression_Streams_API).
+  A telephone from before that has its own way out: `src/engine/inflate.js` is the
+  other end of [DEFLATE](https://www.rfc-editor.org/rfc/rfc1951.txt) in a hundred lines.
+  A city that was built before this phase is taken as it lies.
+- **From afar a tile is drawn with fewer triangles.** Corners in one cell of a
+  grid are taken for one of them, and a triangle that has nothing left between its
+  corners goes. That is [vertex
+  clustering](https://www.cs.princeton.edu/courses/archive/fall06/cos526/lectures/simplification.pdf)
+  (Rossignac and Borrel, 1993), the simplest way there is, and it fits: no corner
+  is added, so a tile keeps its own on the card and only gets three more lists of
+  triangles, and nothing moves by more than a cell. Cells are 30 cm wide from
+  190 m on, 80 cm from 490 and 2 m from 1,150, which is about a pixel and a third
+  of a picture with 1,080 lines, and sooner in the smaller pictures of `low` and
+  `medium`. Only corners of the same thing that look the same way are taken for
+  each other, and of a front with windows, a street with lines or a pane only
+  those that lie on the same chart, or the windows would slide along the house.
+  The lists are made by a worker (`src/engine/afar.js`), three tiles at a time,
+  and until they are there a tile is drawn as it is. Through a scope everything is
+  nearer, and drawn as if it were.
+- **Parked cars** are not baked into the ground any more. Phase 162 struck their
+  boxes out when a district landed; now the builder leaves them out.
+- **A shadow map gets what throws a shadow on it.** The sun has two of them, and
+  three at `high` and `ultra`, and each had been handed every tile for a long way
+  round its patch, and all of what is in it: in front of the Dom that was 560,000
+  triangles for one picture at `high`. Now the light is followed from the patch
+  towards the sun, and only a tile it goes through before it is above the roofs is
+  drawn. That is [culling what throws a shadow by what one could fall
+  on](https://www.cg.tuwien.ac.at/research/publications/2011/bittner-2011-scc) in
+  the simplest form there is. And since the sun is [32 minutes of arc
+  across](https://astronomy.swinburne.edu.au/cosmos/S/Sun), the edge of a shadow is
+  soft by a hundredth of the way it has come, so what stands far off towards the
+  sun is drawn with one of the lists for afar, never finer than a pixel of the map
+  or than that edge. It is 268,000 triangles now, and as many as before in the
+  picture.
+- **Depth first**, at `high` and `ultra`. A front there is dressed stone with rain
+  down it, and it was reckoned out in full even where another house was painted
+  over it afterwards: at the Dom a pixel of the city was painted 1.48 times, on
+  Unter den Linden 1.66. Now the tiles close by leave [their depth alone
+  first](https://therealmjp.github.io/posts/to-earlyz-or-not-to-earlyz), and it is
+  1.05 and 1.01.
+- What came up while building it:
+  - **The phone lost its connection whenever a district landed.** Traffic lights,
+    pipes, power boxes, cash machines, bollards and shelters are worked out from
+    the map again then, as new things. Some of them were told what the old ones
+    had been doing and lights and pipes were not, so a light somebody had hacked
+    changed back and a pipe with its fuse lit never blew; and the phone had the
+    old one in its hand in any case. What stands in the same half metre is the
+    same thing now (`carryOver` in `src/game/city.js`). Of five cash machines two
+    paid out in a probe before, and five after.
+  - How many districts are kept is reckoned from what the heaviest of them takes,
+    and that had been read off the size of its file, which says little now. A
+    district says itself how big it is unpacked.
+- **What it costs**, against both phases before, on a machine whose processor has
+  to draw everything (medians), at 3 in the afternoon:
+
+  | tier | picture | where | 162 | 163 | 164 |
+  | --- | --- | --- | --- | --- | --- |
+  | `low` | 1280 x 720 | Pariser Platz | 86 ms | 118 ms | 107 ms |
+  | | | in front of the Reichstag | 89 | 160 | 144 |
+  | | | a street with shops | 111 | 124 | 112 |
+  | | | from 160 m up | 82 | 105 | 89 |
+  | `medium` | 1280 x 720 | Pariser Platz | 152 | 189 | 179 |
+  | | | in front of the Reichstag | 166 | 254 | 235 |
+  | | | a street with shops | 186 | 198 | 184 |
+  | `high` | 960 x 540 | Pariser Platz | 770 | 857 | 851 |
+  | | | in front of the Reichstag | 778 | 1,122 | 937 |
+  | | | a street with shops | 844 | 846 | 717 |
+
+  A street costs what it did or less, and a square in front of a landmark between
+  a tenth and six tenths more. How much of that a graphics card notices could not
+  be measured here: what draws in its place goes through every branch of a shader
+  for every pixel, which a card need not. What there is to draw can be counted:
+
+  | what `high` draws | 162 | 163 | 164 |
+  | --- | --- | --- | --- |
+  | triangles of the city in front of the Reichstag | 95,000 | 349,000 | 162,000 |
+  | the same in a street with shops | 53,000 | 246,000 | 107,000 |
+  | the middle of the made up city over the wire | 4.89 MB | 11.06 MB | 3.10 MB |
+  | the same of the version seen from the air | 1.60 MB | 2.08 MB | 0.75 MB |
+  | all there is to fetch before one can walk, code and index too | 5.66 MB | 11.79 MB | 3.84 MB |
+
+  And in the real city, out of the Actions run that checked all three phases
+  together (51890807991, 26 December 2026), against the last one before them:
+
+  | the real city | 162 | 165 |
+  | --- | --- | --- |
+  | triangles in Mitte | 741,881 | 1,200,712 |
+  | Mitte over the wire | 13.56 MB | 7.10 MB |
+  | the version of it seen from the air | 3.41 MB | 1.41 MB |
+  | the districts to the west and the east | 2.82 and 2.58 MB | 1.34 and 1.07 MB |
+  | the files of all three on the server | 55.8 MB | 10.4 MB |
+  | Mitte in memory | 39.1 MB | 48.5 MB |
+
+  Unzipping and unpacking the middle takes 0.15 s here, on the side. The picture
+  with and without the lists for afar, with the old and the new shadows and with
+  and without the depth first was held against itself with the time standing
+  still. No more pixels change than do between two pictures of the same, but for
+  the view from 300 m up at `high`, where the lists for afar make it 75 in 100,000
+  instead of 48.
+- **What it does to the deploy.** `tools/fit-pages.mjs` moves districts from the
+  middle outward up to the detail of Mitte for as long as the site stays under
+  950 MB, and so far there was room for one besides it, Hansaviertel. With files a
+  fifth of the size it is the eight minutes the step has that stop it, and with more
+  time it would come to districts that no phone can hold: one of eight kilometres a
+  side was 287 MB in that detail (section 71), and what a player has in memory is as
+  much as it ever was, three of the heaviest there is. So there is a second limit,
+  64 MB in memory, a third more than Mitte. In the made up city the step moves ten
+  districts up in a minute and a half, and walking and flying from one to the next
+  passes its 34 checks with them, the city suite its 103. How many it will be of the
+  real ones the first deploy of this branch will say. The checks on GitHub have
+  Hansaviertel in that detail from now on, as the site has.
+- What it does not do. A tile goes from one list to the next between two pictures,
+  without a fade. Up to 190 m a landmark is drawn whole: cells of 16 cm for the
+  distance before that would have left 86 triangles in a hundred, so there are
+  none. Cities that are built already travel as they did until they are built
+  again.
+- Checked with 26 more unit tests, 663 in all. `pack.test.mjs` packs and unpacks
+  made up districts and the real one, takes bytes out on the way, and holds the
+  unzipping of our own against what zlib has zipped. `afar.test.mjs` asks of the
+  lists whether a triangle has turned over, whether each is between corners of its
+  own kind and whether what is bigger than a cell is still shut, and of the
+  shadows whether a tile is drawn if anything in it stands in the light of
+  anything there. `city.test.mjs` has a district come in while a fuse burns. Of 50
+  faults put into copies of the code 49 were noticed, and the one that is left
+  changes nothing.
+
+## 165. v2: streets
+
+- Section 4 has said since the first version that roads have their lane markings
+  drawn on them. Nobody has ever seen one. The metres across a street are counted
+  from its middle, so half of them are below nought, and the number they
+  travelled in had no sign: to the shader every street was two kilometres wide,
+  and a line on it thinner than anything it draws. The sign came with phase 163,
+  and with it the time to do it properly.
+- And a street was a strip along a line with two more beside it for the
+  pavements, so where two of them crossed six strips lay on one another, and the
+  pavements of each ran right across the carriageway of the other, kerbs and all.
+  Every junction looked like that.
+- **Lines.** A main street has one between every two of its lanes, [12 cm wide,
+  a third of the way painted and two thirds
+  not](https://www.hofmannmarking.de/en/glossary/types-of-road-markings). In
+  towns the piece that is painted is [mostly three metres
+  long](https://www.wandernundmehr.at/faq/wie-gro-sind-fahrbahnmarkierungen), so
+  the gap is six; that is reckoned from the two and not read anywhere. [An
+  unbroken line](https://www.gesetze-im-internet.de/stvo_2013/anlage_2.html)
+  parts those who go one way from those who go the other, and from four lanes on
+  there are two of them side by side, which is by eye. How many lanes there are
+  says the map, or the width of the street if the map does not. A quiet street
+  has none: [in a zone of 30 km/h they are not
+  allowed](https://www.Potsdam-Mittelmark.de/fileadmin/Redakteure/PDF/Formulare_Fachbereiche/FB_Sicherheit_Ordnung_und_Verkehr/FD_Strassenverkehrsbehoerde/Zone_30.pdf).
+  Where another main street comes across the lines stop, with a bar over the
+  lanes of whoever has to wait. The bar is half a metre wide and two metres off
+  the other street, both by eye.
+- **It fits into a byte** the ground had to spare: how many lanes, whether all of
+  them go one way, and on which side a bar is. The shader draws the paint in
+  metres of the street and reckons how much of a pixel a line fills, so it is
+  sharp under one's feet and does not flicker at the end of the street. Wear lets
+  the road through, and rain, snow and a crater treat it as they treat the road.
+- **Junctions.** What lies where another street has the better claim is cut out
+  of a strip now, exactly, triangle by triangle: a pavement ends where somebody
+  drives, and of two streets the smaller one ends at the edge of the bigger. A
+  drive or a yard does not break a pavement off, it runs on across it as it does
+  in Berlin (`tools/junctions.mjs`, `tools/lines.mjs`).
+- **Kerbs.** A pavement had been a sheet of paper twelve centimetres up, and one
+  looked under it from a low angle. It has a stone along the street now, 15 cm
+  wide, and a face down to the road, round every corner that was cut, and at the
+  back as well where the ground falls away behind it. The rules of the city say
+  [150 by 300 mm in concrete or granite, with a step of ten centimetres, at least
+  six and at most
+  sixteen](https://www.berlin.de/sen/uvk/_assets/verkehr/service/rechtsvorschriften/bautechnik/av_geh-und_radwege-2023.pdf).
+- **The pavement of Berlin**: [small stones by the houses, larger slabs in the
+  middle and small stones again at the kerb; the slabs 35 cm square, standing on
+  their corners, with a row of stones like a bishop's hat on either side of
+  them](https://www.the-berliner.com/berlin/pavement-pattern-bishops-hat-bernburger-mosaik-object-lesson/).
+  The same rules call the three an upper strip, a lower strip and a path between
+  them. The small stones are [four to six
+  centimetres](https://www.berlin.de/ba-reinickendorf/politik-und-verwaltung/aemter/strassen-und-gruenflaechenamt/strassenbau/strassenbaumassnahmen-im-bezirk-reinickendorf/halalistr_anlage4-rq_02.pdf)
+  across. How wide each strip is, 65 cm at the kerb, two metres of slabs and the
+  rest, is by eye, and so are the colours.
+- **Traffic** knows about it. It used to drive a bit over a quarter of the width
+  to the right of the middle, at most 2.4 m, whatever was painted there: with
+  five lanes that is on top of the double line. It takes the middle of a lane of
+  its own now, the one nearest to where it always was. And it had never heard of
+  one way streets: it drove down them against everybody, and does not any more,
+  nor does it turn into one from the wrong end unless there is no other way out.
+- What came up while building it:
+  - The lines first travelled in the byte that says how many storeys a house
+    has. On the ground that one says how burnt it is, so every painted street
+    came out charred.
+  - Where the count along a street starts over, a triangle had two kilometres of
+    paving on it, see phase 163: on a street with lines a dark smear as long as
+    the triangle. A street starts over between two triangles now.
+  - Where two streets meet at a slant a piece of kerb could stand out into the
+    street by itself, a finger thick and up to 70 cm long: what was smaller than
+    two hands was not worth cutting off, I had thought. It was seen in one of the
+    pictures for this page. There were twelve of them in the middle of the made up
+    city, and there is a test for it now.
+- **Mitte in the repository is this one.** The files of the middle district had
+  been committed in phase 96 and never since, with an index that speaks of eight
+  districts where one is there. The unit tests stand on them, and the Actions run
+  those before they build anything, so they would have been asked for a Gate that
+  is not in there. They are what `npm run world` makes of a fresh clone now, byte
+  for byte, and weigh 4.3 MB together instead of 23.2.
+- **What it costs**: nothing one could measure in the pictures of the table in
+  phase 164, at none of the three tiers. The middle of the made up city has
+  694,000 triangles instead of 681,000 and is 3.22 MB over the wire instead of
+  3.10.
+- What it does not do. There are no zebra crossings and no arrows. Corners are cut
+  square and not rounded, and a kerb is not lowered where a drive crosses it. Only
+  the middle of the city has pavements and kerbs; the districts round it have the
+  lines. A path across a square lies over the lines. Cities that are built already
+  keep their streets until they are built again.
+- Checked with 13 more unit tests, 676 in all. `junctions.test.mjs` lays streets
+  across and against one another at a slant and asks every place how many surfaces
+  lie on it and whose, whether there is a kerb wherever a pavement ends at a street
+  and whether it looks at the street, which street is broken off at which, and
+  where the lines and bars of one are;
+  `traffic.test.mjs` has cars take the middle of a lane of their own and leave a one
+  way street alone from its wrong end. Of 47 faults put into copies of the code
+  every one was noticed in the end.
+- The middle of the real city has eight times as much street as the made up one, so
+  300 km of random ones went into a copy of that, with roundabouts among them and
+  ways cut in two as they are on the map. It takes 29 seconds to build instead of
+  24, has 789,000 triangles and is 3.92 MB over the wire, and the game runs on it
+  as it does on the other.
+- Screenshots: [a street as it was and as it
+  is](screenshots/v2-56-street-before-and-now.png), [a
+  junction](screenshots/v2-57-junction-before-and-now.png) as well, [traffic in
+  five lanes](screenshots/v2-58-traffic.png), [the
+  pavement](screenshots/v2-59-pavement.png) from close by and [the same in rain, in
+  snow and with a hole in it](screenshots/v2-60-rain-snow-and-a-crater.png). The
+  thirteen reference pictures have been taken again, two of them from another
+  place: the old ones stand under a tree and in front of a wall since the Dom is
+  where the map has it.
+
+## 166. v2: version 1 is still there
+
+- Asked for while version 2 was being put up for merging: could one have both and
+  simply switch. One can. Version 2 is at the address of the site and version 1 in
+  `v1/` under it, as it was on 7 November, with the last commit before version 2.
+- **What one sees.** Both names stand on the title of either version, the one you
+  are in marked, and the pause of either has a line Zu Version 1 or Zu Version 2.
+  Where you stand, which way you look, the hour and the time of year go along,
+  because both have always written those into the address while one plays. So does
+  the game you are in: you come out on its page with that place behind it, and
+  Spielen carries on from there without the flight. That it does not simply carry
+  on by itself is the browser's doing, which [gives no page the
+  mouse](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock)
+  before somebody has clicked in it.
+- Settings, money and campaigns are the same in both and nothing had to be done for
+  it: a browser keeps such things [by the site and not by the
+  page](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage), and
+  version 2 still uses the names version 1 gave them.
+- **Not into a wall.** The two cities differ where the landmarks are, and the address
+  says where one is and not how high, so what is the street in one version, or the air
+  over a roof, can be the inside of a house in the other. Of the places in the middle
+  of the made up city, five metres apart, 40 are in the open in version 1 and in a
+  house in version 2, and 113 the other way round. Whoever is sent into a house now
+  comes out in the nearest street beside it, 3 and 6 metres off on average and at most
+  24, and in a yard only if there is nothing else within 150 m. What tells a yard from
+  a street is whether one can see 70 m in any direction. That holds for every link, so
+  it also gets out who had reloaded the page over a roof or in the hole a warhead had
+  made. Whether a place is in a house is a question the city of version 1 cannot be
+  asked, so it has moved out of the class of the city into `src/engine/outlines.js`,
+  and the page of version 1 asks it from outside.
+- Which of the two you were in last is not remembered. The address says which it is,
+  so a link opens what it says it does, and the plain one is version 2.
+- **No second copy in the tree.** Version 1 is a commit, and `tools/version1.mjs`
+  takes it out of git: `1954094`, which is what was on the site (Pages run
+  42401755767). Its city is built by the tools it had, from the same extracts as
+  that of version 2, so a street that is new is new in both. Not a line of its code
+  is another one. What has to be done to it is done in its page, which gets a style
+  sheet and a script of ours; the tool looks for the two lines they hang on, and
+  where one of them is not there exactly once it stops.
+- **Room.** [A site on Pages may have a
+  gigabyte](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits),
+  and version 1 had 947 MB of that by itself, since its city lay there as the card
+  reads it. The files of it are zipped one by one now. Of the made up city with all
+  81 districts, two of them in full detail as on the site, 701 MB become 224, and
+  with version 2 beside it the site has 404 MB. What the real ones will have is
+  reckoned and not measured: all of the site as it is now comes to 300 MB zipped, by
+  the log of the run above, and version 2 in the same proportion as here would be
+  240. The scales of the deploy (`tools/fit-pages.mjs`, `tools/fit-city.mjs`) have
+  both on them.
+- **Unzipping.** Pages cannot be told that a file is zipped already, because [nobody can
+  set a header there](https://github.com/orgs/community/discussions/54257), so no
+  browser would unzip it by itself. The page does it: `src/engine/zipped.js` stands in front of the browser's own
+  fetch, looks at the first two bytes of whatever comes from `public/`, and sends it
+  through [DecompressionStream](https://web.dev/blog/compressionstreams) if they are
+  those of a zip, or through the inflate of phase 164 where a browser has none. A
+  city that is not zipped, or a server that unzips by itself, comes through as it is.
+  From opening the page to its title are 2.1 seconds with it and 2.1 without, four
+  times each and by turns, on this machine. There is as much to download as before if
+  Pages zips such files on their way by itself, as has been reckoned here so far, and
+  a third of it if it does not. The site cannot be reached from here to look.
+- It has to stand there before version 1 asks for its city, and that is the first
+  thing version 1 does. Scripts that are modules [wait in one line with the deferred
+  ones](https://jakearchibald.com/2017/es-modules-in-browsers/), and those run [in
+  the order they have in the
+  page](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script).
+- **On a home screen** version 1 has a name of its own, and its
+  [scope](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/scope)
+  takes in version 2, because a browser puts its bar over an app that leaves that.
+- **On a phone** on its side the two names stand beside the buttons, because under them
+  there was no room: an iPhone has the bars of its browser there and a hint about them
+  on the title. All of it fits into 667 by 331 pixels, which is what was taken for a
+  small one of those, from memory and not read anywhere. The first run on GitHub had it
+  in two rows and off the screen, since the letters of that machine are a tenth wider.
+  With its letters put on here it was the same; now the row holds together and the
+  paragraph over it may be wider there, and with three sets of letters, narrow to wide,
+  it all fits from 667 by 331 to 932 by 380.
+- **What either costs.** Version 2 has a `low` and a `medium` as well, drawn by the
+  renderer of version 1, but there is more to its city, its people and its weapons. In
+  the same four places and by turns, on the software renderer here, in milliseconds a
+  picture, version 1 first: at `low` and 960 by 540 it is 73 and 133 in front of the
+  Gate, 86 and 108 on Unter den Linden, 80 and 125 in front of the Reichstag, 110 and
+  123 in the Tiergarten. At `medium` and 1266 by 585, which is what a phone starts
+  with, 164 and 229, 183 and 208, 145 and 221, 250 and 269. On a real card or a phone
+  that has not been measured. Where version 2 is too slow, version 1 is the lighter
+  game.
+- **The deploy** builds both cities at the same time. The step was tried here just as
+  the workflow has it, with all 81 made up districts: 258 seconds and at most 1.2 GB
+  of memory for the two of them, on four processors like those of a runner. If either
+  fails nothing is deployed, and the site stays as it is. A fresh clone with nothing
+  but the newest commit, which is what a runner has, fetches version 1 by its number
+  and builds the same city from it, to the last bit.
+- Not in it: version 1 gets nothing new, no repairs either, and there is no way from
+  the middle of a flight or a fight in the one to the same moment in the other.
+- Without a `v1/` there is no switch: a clone has none until `npm run v1` has made
+  it, and `version.json` says whether there is one, so nothing asks for a file that
+  is not there.
+- Checks: versions.test.mjs, twelve, for the way there and back, what is unzipped and
+  in how many pieces, and what is done to the page, and three more in
+  indoors.test.mjs for where one comes out. Of 39 faults built in they find all but
+  one, and that one only makes it ask when there is nothing to ask. test-versions.mjs,
+  25 in a browser, goes there and back by itself: the same place, heading, hour, game
+  and difficulty, out of a house in either, the city of version 1 bit for bit the one
+  that was zipped, on the smallest phone too, on its side and upright, with wider
+  letters, and with a browser that cannot unzip. It has been run against the finished
+  site as well, under a path like the one it has on Pages. In CI it is the thirteenth
+  suite.
+- Screenshots: [the title with both names](screenshots/versions-01-title-2.png),
+  [the same on an iPhone](screenshots/versions-05-phone.png), and [one place in
+  version 1 and in version 2](screenshots/v2-61-one-place-in-both.png).
+
+## CI: a bus stop stands where there is room for one
+
+- The first run on GitHub with the switch in it (52041162442) failed a second check, one
+  that has nothing to do with it: of four people round the Brandenburg Gate two did not
+  come in under a roof before the acid rain. It has been like that since version 1 and
+  got by on luck. The check writes down where everybody ended, and in the last five runs
+  four of twenty stood 3.1 to 3.7 m short of where they had been sent, and too far from
+  the Gate for that to be one of its own places. So it was a bus stop beside it.
+- In the made up city the same thing happens at a stop with a parked car in it: the three
+  who may stand under its roof were sent there if the middle one of the three places
+  could be walked to, and one of the others was behind the car. Whoever had that one went
+  round between the car and the house behind it until the rain came.
+- So there were two faults.
+  - A stop or a kiosk was put down every 130 m without looking whether there was room for
+    it. Of 122 in the middle of the made up city 62 had a trunk, a parked car or a wall in
+    them, or within the step it takes to walk round one, and ten stood in a side street or
+    on another carriageway. Now it looks (`roomFor`, `onRoad`), and where there is no room
+    it goes up or down the street, three metres at a time and up to 18. That gives 149, none
+    of them where cars drive and nothing in any of them; 53 are where they were.
+    - The streets themselves are asked whether cars drive there. The raster the ground is
+      written down in was the first thought, but it says asphalt wherever nothing else was
+      drawn, so in the real city it would have thrown out good places too.
+    - Finding them takes 27 ms where it took 16, and 51 where it took 21 in a made up
+      district with as much street as a real one. That is once for every district, behind
+      its loading screen.
+  - Everybody is sent to a place now and not to a shelter (`placesFor`): the nearest that
+    nobody has taken and that they can walk to in a straight line, over the ground as it
+    goes. The Gate is one of them with a place at each of its spots.
+- 7,187 people were put down round every shelter of the made up city, four at a time and
+  up to 45 m off. 3,507 had such a way and every one of them got there. 2,594 had none,
+  being in yards and behind blocks; they go for the nearest place all the same, and four
+  in five found a way round in time. For the rest there was no place left: a stop has
+  three.
+- Checks: five more in extreme.test.mjs, which find 47 of 49 faults built in; the other
+  two change nothing in what comes out. In the weather suite there are
+  eight people round the Gate now instead of four, every one of them who has a way has to
+  get in, and nothing of the city may stand in any shelter.
+- Version 1 has the same stops in the same places and stays as it is.
+
+## v2: the Gate flies apart again
+
+- With other work going on beside it the city suite failed a check here: of what a
+  warhead reaches at the Gate 19 pieces were in the air at once, and more than 20 are
+  asked for. In the last five runs on GitHub it had been 26 to 65. Before the landmarks
+  were built stone by stone (163) it was about 125, and so it was not the machine.
+- A piece that flies is cut out of what the tile was, and for that every triangle of its
+  square was looked at: ten at a plain house, up to seven thousand at the Gate. There
+  were six milliseconds for a tile, one piece of the Gate took up to ten, and so one
+  piece of it flew and the rest was simply gone. On a machine four times slower it was
+  nine pieces of all four tiles. And they were cut in order, so whatever there was time
+  for came from one corner of a tile.
+- What is different:
+  - A piece only looks at what reaches into its own storeys, which is half the time at
+    the Gate and at the Reichstag. 35,078 pieces and slabs round four places are byte for
+    byte what they were.
+  - They are cut when the rooms have gone already, four milliseconds a frame for up to
+    half a second, from every tile in turn and each from another part of it than the last.
+  - So at the Gate it is 125 to 148 at once, and 122 on the machine that is four times
+    slower.
+- Five times as many pieces come down on what stands, and for that the tile is put
+  together again and again. That was already what cost most, at the Reichstag above all.
+  - A wall whose room has gone was still cut to size before anybody asked whether anything
+    beside it stands that it could stick out of. Now that is asked first, once a room:
+    35 ms a tile became 11 where nearly all has gone, and 52 tiles in four stages of ruin
+    are byte for byte the same.
+  - A tile that takes long stays as it is for six times as long as it took, a quarter of a
+    second at most, however much comes down on it meanwhile.
+  - In the ten seconds after a warhead at the Reichstag that is 1.4 to 1.7 seconds of
+    work instead of 5.6 to 7.3, and steps of more than 33 ms are 22 to 25 instead of 79 to
+    104. At the Gate they are 2 to 5 instead of 8 to 11, with all those pieces in the air.
+    In node, on the machine here, three runs of each.
+- On the pictures of it there was something else: dots in the air where the Gate had been.
+  Ten thousand triangles of it, 54 square metres in all, stayed when everything round them
+  had gone, chips of leaves and hooves of less than 40 square centimetres each. Such a one
+  is no roof over anything and nobody had written down whose it was. At the Reichstag it
+  was 723. Now they go with the square they are in, and nothing is left at either.
+- Checks: four more in cut.test.mjs and two in demolition.test.mjs, which find all of 29
+  faults built in; one of them takes the real Gate away and counts what hangs in the air.
+  The check that was red asks for more than sixty now.
+- [Half a second and a good second after it, before and now, without the fire and the
+  smoke that go with a warhead](screenshots/v2-62-the-gate-flies-apart.png).
+
+## CI: nothing else in the line of fire
+
+- The run after that (52048831147) was green in 15 of 16 jobs, and in the live city the
+  three things above are as they should be: 136 stops and kiosks with nothing in any of
+  them, all eight people round the Gate in under a roof, and 127 pieces of the Gate in the
+  air at once.
+- The one red job was the drones, three checks that had been green twelve times: four
+  rounds at a drone thirty metres off in the open, each of them a hit and none on the
+  drone. The game parks two jeeps, a tank, a helicopter and a fighter round the start, at
+  random and 30 to 140 m off, and in 96 of 4,000 tries one of them stood in that line.
+  With a fighter put there on purpose the suite writes word for word what it wrote on
+  GitHub.
+- So it was the check and not the game. The arsenal suite has cleared the square since the
+  same thing happened to it in October; the drones and the cheats do now as well, and the
+  drones say what every round met.
+- With that all 16 jobs are green (run 52050234175, 793 of 793 checks), and one of the
+  same suites, run once more here, was red in four places in the city suite: a hole nobody
+  sees in a parked car, soot that is not dark, a wall that is not cut. The player had been
+  shot. The suite starts without soldiers and drones, and two of its checks had switched
+  them on when they were done; from there on anybody might come over the square, and
+  somebody who is down looks at themselves from outside. Killed on purpose before those
+  checks the suite says the same four things with the same numbers. They stay off now.
+- That run showed the next one: `quiet` 40 s after a warhead, which is where the check gives
+  up. The player was down there too, every time: they get out of the tank in the house it
+  has just driven through, the house comes down on them, and the world goes by at a fifth
+  of its speed until a picture is drawn. Alive it is quiet after 4 to 7 s instead of 27 to 40
+  (8 to 12 in the live city, where the house is another one), so the check asks for 20
+  instead of 39, and says whether the player was down.
+- Twice is a pattern, so every suite ran once with something beside it that writes down
+  when the player goes down, what of and through which checks they stay down. It found
+  three more: the drone suite had somebody shot while its pictures were taken, just
+  before the check on dying; the machines had one lying there from the flamethrower to
+  the second launcher; and in the modes a demon got through between two checks and the
+  player was down for seventy two looks, most of Slayer. Soldiers stay off in the first
+  now, and in the other two nobody dies whom no check wants dead. In the arsenal, the
+  interface, the phone, the weather, The Hunt and .BACKDOOR nobody goes down unasked.
+
+## v2: played at random
+
+- When all of it stood, a script that does not know what it is doing played it: it
+  walks, looks, shoots with whatever it picks up, calls a machine and climbs in,
+  sets off blasts and warheads, changes the mode, the weather, the hour, the tier,
+  the cheats and the size of the window, and asks after every step whether a place
+  is still a number, whether anybody is under the street and whether the page has
+  thrown anything. A dozen games of up to 140 steps found two things the 768 checks
+  had not:
+  - The frame gate, which is told with the gate (154).
+  - A mode picked on a slow machine can take so long to come up that the click is
+    too old for the browser to give the mouse for it. It was asked for a second time
+    then, that was refused as well, and nobody was listening, which is an error in
+    the console and nothing else. It is listened to now, and as before the next
+    click on the picture gets the mouse. Checks: input.test.mjs, four.
+
+## CI: every suite on a machine of its own
+
+- The checks against the live city ran one after another and had come to more than
+  an hour (68 minutes, run 51846831000), and what was wrong with the second suite
+  could be read when the last was through. The city is fetched and built once now
+  and handed on, and the viewpoints and the twelve suites each take it to a machine
+  of their own: run 51893731356 was through in twelve minutes, the longest suite
+  taking ten of them, and each has a log by itself that is there when it ends.
+- The three phases above were red there in three places, 764 checks of 767 green,
+  and all three were the checks':
+  - The ripper's blade is to come off a wall, and one was looked for within sixty
+    metres of where the suite stands on Pariser Platz. Since the Gate is where it
+    stands on the map there is none. It walks up to the nearest there is now.
+  - A hole in the street counted as cut finely enough if its tile had a fifth more
+    corners than before. That tile has a landmark on it now and 35,179 corners, and
+    the 6,688 that came with the hole are not a fifth. What is measured is the
+    longest edge in the hole, against the one the game asks for: 1.08 m of 1.09 in
+    the made up city, where it is 70 m before. With the ground cut half as finely
+    the check is red.
+  - How much of the city the phone's big map shows is known once it has been drawn,
+    and it was read as soon as the two thumbs had let go. With every picture held
+    back by 1.2 s it is red here as well, with the same numbers, and two pictures
+    later the map is where the pinch had put it. The check waits for those.
+- With those mended run 51895760582 had 766 of 767 after eleven minutes. The one
+  left had been green in every run before: beside the jeep there was no hint that
+  one can get in. The check drives the jeep for two and a half seconds the way it
+  was parked, and that is into the Gate. Now and then it takes a pier with it, and
+  a second or so later the stones come down on it. Sent there along 61 lines here
+  it met one six or seven times, and three seconds later three to five of the jeeps
+  were done for. With a second and a half between the drive and the look, as on a
+  slow machine, the hint was missing three times. That is as it should be, since
+  there is nothing left to get into. The jeep drives east along Unter den Linden
+  now, where nothing is in its way, and what is done for has a check of its own:
+  no hint beside it. That makes 768 checks, and all of them pass here.
+- Run 51908016990, with that and the mended gate, has all 768 green in the real
+  city, the first run with all fifteen phases of version 2 that has. It took
+  seventeen minutes, fourteen of them the machines suite, which had needed nine
+  before. That was the machine it got and not the gate:
+  the other suites were as fast as before or faster, and here, with the renderer a
+  runner has, the same suite takes 301 seconds with the new gate and 308 with the
+  old one.
+
+## CI: the woods put the site over a gigabyte
+
+- The Pages build of 45ce5b0 (run 318) failed in `tools/fit-pages.mjs`:
+  "site 1006.58 MB, ceiling 950 MB ... over the gigabyte Pages will
+  publish", where the build before it had 931.89 MB. The city had gone from
+  812.86 to 883.82 MB deployed and from 15.17 to 16.66 million triangles,
+  while the trees went only from 47,990 to 58,218.
+- District by district against run 313: 44.53 MB of the 70.92 was in the
+  outline tier and 22.15 MB in the block tier, neither of which draws a tree.
+  The largest: Wernsdorf +8.59 MB, Stern +5.93, Kladow +4.29,
+  Schmöckwitz +3.95, Grunewald +2.16. So it was the floor and not the trees.
+  `natural=wood` and woods mapped as multipolygons, which the build had
+  never drawn, are most of the forest round the edge of Berlin, and they
+  were now laid as ground in every tier.
+- A wood's floor is now laid only where the tier draws trees
+  (`woodFloor = tier.trees > 0` in tools/build-world.mjs), as the planting
+  already was. Out there the forest is the plain ground it was before.
+  Tiers 0 to 2 keep it, for 4.2 MB between them.
 
 ## CI: the buttons change with the tap, not a frame later
 

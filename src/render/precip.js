@@ -17,6 +17,7 @@
 
 import { createProgram } from '../engine/gl.js';
 import { VERSION, CAMERA_BLOCK } from '../shaders/common.js';
+import { SOFT_DEPTH, toNext } from '../shaders/gbuffer.js';
 
 export const PRECIP = {
   count: 9000,
@@ -39,6 +40,31 @@ uniform float uSmear;
 uniform vec4 uDry;                    // x, z, how far round, the roof's underside
 out vec2 vUv;
 out float vFade;
+#ifdef NEXT
+uniform float uPixel;                 // what a pixel of the screen covers a metre away
+uniform int uLampCount;               // the nearest lamps, as in LAMPS
+uniform vec4 uLampAt[8];
+uniform vec4 uLampColour[8];
+uniform vec4 uLampAim[8];
+out vec3 vGlow;
+// A drop in front of a lantern is a bright one: what falls on it goes on
+// mostly the way it was going, so it shows when the lamp is behind it.
+vec3 caught(vec3 rel) {
+  vec3 sum = vec3(0.0), v = normalize(rel);
+  for (int i = 0; i < uLampCount; i++) {
+    vec3 to = uLampAt[i].xyz - rel;
+    float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w;
+    if (d2 > r2) continue;
+    vec3 L = to * inversesqrt(max(d2, 1e-4));
+    float f = 1.0 - d2 * d2 / (r2 * r2);
+    float p = f * f / (d2 + 0.8) * (0.30 + 1.4 * pow(max(dot(v, L), 0.0), 4.0));
+    vec4 aim = uLampAim[i];
+    if (aim.w > -1.5) p *= smoothstep(aim.w, mix(aim.w, 1.0, 0.45), dot(-L, aim.xyz));
+    sum += uLampColour[i].rgb * p;
+  }
+  return sum * 0.28;
+}
+#endif
 void main() {
   float t = uCamPos.w;
   float speed = mix(uSpeed.x, uSpeed.y, aSeed.w);
@@ -72,6 +98,19 @@ void main() {
     across = normalize(cross(along, view));
     len = length(vel) * uSmear; wid = 0.014;
   }
+#ifdef NEXT
+  // As thin as a drop is, and no thinner than the pixel it has to show in: a
+  // thread narrower than that is as much fainter instead. The ones right
+  // before your eyes are too near to be seen as anything.
+  float away = length(rel);
+  if (uSnow < 0.5) {
+    float thin = max(0.007, away * uPixel);
+    vFade *= 0.007 / thin * 1.9;
+    wid = thin;
+  }
+  vFade *= smoothstep(0.7, 2.4, away);
+  vGlow = caught(rel);
+#endif
   world += along * (q.y - 0.5) * len + across * (q.x - 0.5) * wid;
   gl_Position = uViewProj * vec4(world, 1.0);
 }
@@ -86,7 +125,11 @@ uniform vec4 uTint;      // rgb what the rain has in it, a how much
 uniform float uEmber;    // 1: embers, glowing on their own
 in vec2 vUv;
 in float vFade;
+#ifdef NEXT
+in vec3 vGlow;
+#endif
 layout(location = 0) out vec4 fragColour;
+${SOFT_DEPTH}
 void main() {
   vec2 c = vUv - 0.5;
   float a;
@@ -98,8 +141,18 @@ void main() {
   float lum = dot(sky, vec3(0.2126, 0.7152, 0.0722));
   vec3 col = vec3(0.7, 0.74, 0.8) * (0.25 + lum * 2.2) + vec3(1.0) * uWeather.z * 1.5;
   if (uSnow > 0.5) col = vec3(0.92, 0.94, 0.98) * (0.35 + lum * 2.4) + vec3(1.0) * uWeather.z;
+#ifdef NEXT
+  // Here the eye gets used to the dark, so what is dim has to be dim.
+  col = (uSnow > 0.5 ? vec3(0.92, 0.94, 0.98) * (0.01 + lum * 2.2) : vec3(0.86, 0.92, 1.0) * (0.01 + lum * 2.0))
+    + vec3(1.0) * uWeather.z * 1.5 + vGlow;
+  col = mix(col, uTint.rgb * (0.02 + lum * 2.4 + dot(vGlow, vec3(0.33))), uTint.a);
+#else
   col = mix(col, uTint.rgb * (0.4 + lum * 2.0), uTint.a);
+#endif
   if (uEmber > 0.5) col = vec3(3.2, 1.2, 0.25) * (0.6 + 0.4 * fract(vUv.x * 7.0 + vFade * 13.0));
+#ifdef NEXT
+  a *= inFront(0.08);
+#endif
   fragColour = vec4(col, a * vFade * uAlpha);
 }
 `;
@@ -108,6 +161,7 @@ export class Precip {
   constructor(gl) {
     this.gl = gl;
     this.prog = createProgram(gl, VS, FS, 'precip');
+    this.progNext = null;
     const seeds = new Float32Array(PRECIP.count * 4);
     // A fixed scatter, the same every time: what changes is how many show.
     let s = 1234567;
@@ -129,8 +183,9 @@ export class Precip {
    * @param {{rain:number, snow:number, wind:number, dry?:number[]}} weather amounts now,
    *   and where under a roof nothing falls: x, z, how far round, how high
    * @param {number} windYaw which way the wind blows, radians
+   * @param {Function} [soft] as for the field, see src/render/field.js
    */
-  draw(weather, windYaw = 0) {
+  draw(weather, windYaw = 0, soft = null) {
     this.drawn = 0;
     if (!weather) return 0;
     // Embers out of a firestorm fall like snow and glow like nothing else.
@@ -143,7 +198,11 @@ export class Precip {
     const wind = (snow ? 2.5 : 4) * weather.wind;
     const tint = weather.precipTint || [0, 0, 0, 0];
     const dry = weather.dry || [0, 0, 0, 0];
-    this.prog.use()
+    if (soft && !this.progNext) this.progNext = createProgram(gl, toNext(VS), toNext(FS), 'precip.next');
+    const prog = soft ? this.progNext : this.prog;
+    prog.use();
+    if (soft) soft(prog);
+    prog
       .vec3('uBox', PRECIP.box[0], PRECIP.box[1], PRECIP.box[2])
       .vec2('uSpeed', ...(snow ? PRECIP.snowSpeed : PRECIP.rainSpeed))
       .vec3('uWind', Math.sin(windYaw) * wind, 0, Math.cos(windYaw) * wind)

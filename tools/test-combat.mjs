@@ -64,15 +64,24 @@ async function run() {
         s.camera.update(16 / 9);
         return l;
       },
+      // Nobody else on the square. The game parks five machines round the start
+      // at random, and in one run of forty one of them stands in the line of these
+      // shots and takes them all; and soldiers come over it while the checks run,
+      // how far depends on how fast the machine draws.
+      alone() {
+        const s = window.spreefall;
+        s.soldiers.reset(); s.vehicles.reset(); s.mechs.reset(); s.jets.reset();
+      },
     };
   });
 
   // --- a drone in the open takes three body shots ---------------------------
   const kill = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.effects.clear();
+    s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.effects.clear(); window.T.alone();
     const d = window.T.park(-30, 5, 0);
-    const dist = window.T.aimAt(d);
+    const dist = window.T.aimAt(d), met = [], told = s.weapon.onFire;
+    s.weapon.onFire = (e) => { met.push(e.surface); if (told) told(e); };
     // Spread is random, so shoot from dead centre by zeroing it for the test.
     s.weapon.spread = 0;
     const hp = [];
@@ -82,14 +91,15 @@ async function run() {
       hp.push(Math.round(d.health));
       if (!d.alive || d.state === 4) break;
     }
+    s.weapon.onFire = told;
     return {
-      dist: +dist.toFixed(1), hp, dead: d.state === 4,
+      dist: +dist.toFixed(1), hp, met, dead: d.state === 4,
       kills: s.combat.kills, score: s.combat.score,
       shots: s.weapon.shotsFired, hits: s.weapon.hits, ammo: s.weapon.ammo,
     };
   });
   check('a drone in the open dies to a burst', kill.dead,
-    `${kill.dist} m, health ${kill.hp.join(' to ')}, ${kill.hits}/${kill.shots} hits`);
+    `${kill.dist} m, health ${kill.hp.join(' to ')}, ${kill.hits}/${kill.shots} hits, on ${kill.met.join(', ')}`);
   check('the kill is credited and scored', kill.kills === 1 && kill.score > 0,
     `kills ${kill.kills}, score ${kill.score}`);
   check('firing consumes ammunition', kill.ammo === 30 - kill.shots, `ammo ${kill.ammo}`);
@@ -97,7 +107,7 @@ async function run() {
   // --- a core hit is worth more than a body hit ----------------------------
   const core = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     const d = window.T.park(-26, 4, 0);
     window.T.aimAt(d);
     s.weapon.spread = 0;
@@ -124,7 +134,7 @@ async function run() {
   // --- cover: the Brandenburg Gate stops the shot --------------------------
   const cover = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     // Behind a cross wall of the Gate, 81 m west of the spawn. The passages
     // either side of the walls are open, and where the walls are depends on
     // the extract the city was built from (the synthetic one here, the live
@@ -143,13 +153,16 @@ async function run() {
     const d = window.T.park(-140, 4, 0);
     window.T.aimAt(d);
     s.weapon.spread = 0;
-    const before = d.health;
+    const before = d.health, told = s.weapon.onFire;
+    let met = null;
+    s.weapon.onFire = (e) => { met = { what: e.surface, far: Math.round(Math.hypot(e.end.x - e.from.x, e.end.z - e.from.z)) }; if (told) told(e); };
     s.shoot();
+    s.weapon.onFire = told;
     s.teleport(was.x, was.z);
-    return { damage: before - d.health, hits: s.weapon.hits };
+    return { damage: before - d.health, hits: s.weapon.hits, met, line };
   });
   check('the Gate stops a shot at a drone behind it', cover.damage === 0 && cover.hits === 0,
-    `damage ${cover.damage}`);
+    `damage ${cover.damage}, hits ${cover.hits}, it met ${JSON.stringify(cover.met)} on the line ${cover.line}`);
 
   // --- reload --------------------------------------------------------------
   const reload = await page.evaluate(async () => {
@@ -175,7 +188,7 @@ async function run() {
     const s = window.spreefall;
     const mem = s.world.manifest.landmarks.find((l) => l.key === 'memorial');
     s.teleport(mem.x, mem.z);
-    s.drones.reset(); s.weapon.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     // Out over the stelae, in whichever direction no stele or tree is in the
     // way: how tall they stand near the middle depends on the extract.
     let off = [-28, 6, 0];
@@ -187,7 +200,7 @@ async function run() {
     }
     const d = window.T.park(off[0], off[1], off[2]);
     window.T.aimAt(d);
-    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(4);
     const before = d.health;
     const holstered = s.weapon.holstered;
     s.weapon.update(1 / 60, true, { x: s.player.x, y: s.player.y + 1.7, z: s.player.z },
@@ -275,16 +288,14 @@ async function run() {
     `${keepOut.insideEver} of ${keepOut.frames} frames inside`);
 
   // --- a bar over what is trying to kill you --------------------------------
-  const frames = (n) => page.evaluate((k) => new Promise((done) => {
-    let i = 0;
-    const step = () => (++i >= k ? done() : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  }), n);
+  const frames = (n) => page.evaluate((k) => window.spreefall.frames(k), n);
   await page.evaluate(() => {
     const s = window.spreefall;
     s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.soldiers.reset();
     // The street sends a squad on a timer, and one walking into the frame is
-    // a bar this section did not put there.
+    // a bar this section did not put there. They stay off to the end: while the
+    // pictures below are taken somebody had time to shoot the player, who was
+    // then down before the check on dying began.
     s.soldiers.enabled = false;
     s.teleport(81, 0);
     window.T.bar = window.T.park(-30, 5, 0);
@@ -296,24 +307,27 @@ async function run() {
     window.T.aimAt(window.T.bar);
   });
   await frames(4);
-  const readBars = () => page.evaluate(() => {
-    const bars = [...document.querySelectorAll('#healthbars .hbar:not(.hidden)')];
-    return bars.map((b) => {
+  await page.evaluate(() => {
+    window.T.bars = () => [...document.querySelectorAll('#healthbars .hbar:not(.hidden)')].map((b) => {
       const r = b.getBoundingClientRect();
       return { kind: b.dataset.kind, x: Math.round(r.left + r.width / 2), y: Math.round(r.top),
         w: Math.round(r.width),
         fill: parseFloat(b.querySelector('b').style.width), chip: parseFloat(b.querySelector('.chip').style.width) };
     });
   });
+  const readBars = () => page.evaluate(() => window.T.bars());
   const whole = await readBars();
-  await page.evaluate(() => {
+  // Read off in the page, in the very frame the hit shows in: asked for from
+  // out here, a slow machine may have drawn the next one by then, and at four
+  // frames a second the white part is gone in two.
+  const hit = await page.evaluate(async () => {
     const s = window.spreefall;
     window.T.aimAt(window.T.bar);
     s.weapon.spread = 0;
     s.shoot();
+    await s.frames(1);
+    return window.T.bars();
   });
-  await frames(2);
-  const hit = await readBars();
   await page.evaluate(() => {
     const s = window.spreefall;
     for (let i = 0; i < 12 && window.T.bar.health > 0; i++) {
@@ -332,7 +346,6 @@ async function run() {
     hit.length ? `${hit[0].fill}% left, ${hit[0].chip}% chip` : 'no bar');
   const barHealth = await page.evaluate(() => [window.T.bar.health, window.spreefall.drones.active.length,
     window.spreefall.soldiers.active.length, window.spreefall.mechs.active.length]);
-  await page.evaluate(() => { window.spreefall.soldiers.enabled = true; });
   check('and the dead have no bar', gone.length === 0, `${gone.length} left ${JSON.stringify(gone)} ${JSON.stringify(barHealth)}`);
 
   // --- a pretty picture of an engagement -----------------------------------

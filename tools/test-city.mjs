@@ -72,23 +72,21 @@ async function run() {
         // anything, so the streaming is given as long as it needs.
         let quiet = 0;
         for (let i = 0; i < 400 && quiet < 4; i++) {
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
           quiet = s.tiles.stats.uploads === 0 ? quiet + 1 : 0;
         }
         const y = w.groundHeight(x, z) + 220;
         s.state.mode = 'cinema';
         for (let i = 0; i < 12; i++) {
           s.state.dronePose = { x, y, z, yaw: 0, pitch: -Math.PI / 2 + 0.001 };
-          await new Promise((r) => requestAnimationFrame(r));
+          await window.spreefall.frames();
         }
         const gl = s.renderer.gl;
         const bw = gl.drawingBufferWidth, bh = gl.drawingBufferHeight;
         const buf = new Uint8Array(bw * bh * 4);
-        await new Promise((r) => requestAnimationFrame(() => {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-          r();
-        }));
+        await window.spreefall.frames();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
         let black = 0, seen = 0;
         for (let i = 0; i < buf.length; i += 4) {
           seen++;
@@ -131,11 +129,9 @@ async function run() {
       const gl = s.renderer.gl;
       const bw = gl.drawingBufferWidth, bh = gl.drawingBufferHeight;
       const buf = new Uint8Array(bw * bh * 4);
-      await new Promise((r) => requestAnimationFrame(() => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-        r();
-      }));
+      await window.spreefall.frames();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       let black = 0, total = 0;
       for (let i = 0; i < buf.length; i += 4) {
         total++;
@@ -156,7 +152,7 @@ async function run() {
       s.state.mode = 'cinema';
       for (let i = 0; i < 10; i++) {
         s.state.dronePose = { x, y, z, yaw: 0, pitch: -Math.PI / 2 + 0.001 };
-        await new Promise((r) => requestAnimationFrame(r));
+        await window.spreefall.frames();
       }
     };
     await hold();
@@ -227,37 +223,79 @@ async function run() {
     `${missing.before} m with the tile, ${missing.after} m without it`);
 
   // --- damage adds up ------------------------------------------------------
-  const adds = await page.evaluate(() => {
+  // Seven rockets into the same place on a front, and after each of them how
+  // many of the house's rooms have gone. A house is asked for, rather than a
+  // coordinate that might be an empty square.
+  await page.evaluate(() => {
     const s = window.spreefall;
+    window.Ruin = {
+      /** The nearest front a ray from the player meets, seen square on, of a house that is tall enough. */
+      front(tall = 14, near = 8, far = 110) {
+        let best = null;
+        for (let i = 0; i < 120; i++) {
+          const a = (i / 120) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+          const h = s.world.raycast(s.player.x, s.player.y + 2.2, s.player.z, dx, 0, dz, far);
+          if (!h || h.kind !== 'wall' || h.t < near || -(dx * h.nx + dz * h.nz) < 0.7) continue;
+          if (s.world.tallestNear(h.x - h.nx, h.z - h.nz, 2) < tall || s.combat.isShielded(h.x, h.y, h.z)) continue;
+          const c = s.demolition.damageAt(h.x - h.nx * 0.5, h.z - h.nz * 0.5);
+          if (!c || !c.house || (best && h.t > best.t)) continue;
+          best = { x: h.x, y: h.y, z: h.z, nx: h.nx, nz: h.nz, t: h.t, kind: c.house };
+        }
+        return best;
+      },
+      /** Rooms that are not there any more, within so far of a place. */
+      gone(x = 0, z = 0, r = Infinity) {
+        const L = s.demolition.lattice;
+        let n = 0;
+        for (const c of L.cols.values()) {
+          if (!c.ys || Math.hypot(L.xOf(c.cx) + 2 - x, L.zOf(c.cz) + 2 - z) > r) continue;
+          for (let k = 0; k < c.n; k++) if ((c.st[k] & 1) && !c.stands(k)) n++;
+        }
+        return n;
+      },
+      /** And those that are, from a storey up. */
+      standing(x, z, r, from = 0) {
+        const L = s.demolition.lattice;
+        let n = 0;
+        L.prepare(x - r, z - r, x + r, z + r);
+        for (const c of L.cols.values()) {
+          if (!c.ys || Math.hypot(L.xOf(c.cx) + 2 - x, L.zOf(c.cz) + 2 - z) > r) continue;
+          for (let k = from; k < c.n; k++) if (c.stands(k)) n++;
+        }
+        return n;
+      },
+      /** Until it is over, by the demolition's own clock. */
+      settle(most = 40) {
+        let t = 0;
+        for (; t < most && (t < 0.1 || s.demolition.busy); t += 1 / 60) s.demolition.update(1 / 60);
+        return t;
+      },
+    };
+  });
+  const adds = await page.evaluate(() => {
+    const s = window.spreefall, R = window.Ruin;
     s.demolition.reset(); s.renderer.clearCollapses();
-    const x = s.player.x - 40, z = s.player.z + 10;
-    const y = s.world.groundHeight(x, z);
-    // The sites that take buildings with them. A blast also opens a hole in
-    // the road of its own, and that one is at level one from the moment it
-    // is made: it is a hole, it does not come apart in quarters.
-    const frontage = (v) => !v.craterOnly && Math.hypot(v.x - x, v.z - z) < 20;
-    const levels = [];
+    const at = R.front();
+    if (!at) return { skip: true };
+    const rooms = R.standing(at.x, at.z, 24), high = s.world.tallestNear(at.x, at.z, 6);
+    const gone = [], left = [];
     for (let i = 0; i < 7; i++) {
-      s.demolition.blast(x, y, z, 9, 150);
-      const site = s.demolition.sites.find(frontage);
-      levels.push(site ? site.level : 0);
+      s.demolition.blast(at.x + at.nx * 0.4, at.y, at.z + at.nz * 0.4, 9, 150);
+      R.settle();
+      gone.push(R.gone());
+      if (!i) left.push(+(s.world.tallestNear(at.x, at.z, 10) / high).toFixed(2));
     }
     s.demolition.reset(); s.renderer.clearCollapses();
-    const one = s.demolition.blast(x, y, z, 9, 150).filter((v) => !v.craterOnly).length;
-    const first = s.demolition.sites.find((v) => !v.craterOnly);
-    const afterOne = first ? first.level : 0;
-    s.demolition.reset(); s.renderer.clearCollapses();
-    return { levels, one, afterOne, stages: s.demoSpec.stages };
+    return { gone, rooms, left: left[0], kind: at.kind, back: R.gone() };
   });
-  check('one rocket does not bring any building down', adds.one === 0 && adds.afterOne === 0);
+  check('one rocket does not bring any building down', !adds.skip && adds.gone[0] <= 6 && adds.left > 0.9,
+    adds.skip ? 'no front found' : `${adds.gone[0]} rooms of ${adds.kind}, and ${Math.round(adds.left * 100)} percent of its height still there`);
   check('and a frontage comes apart a piece at a time rather than at once',
-    new Set(adds.levels).size >= 4 && adds.levels[adds.levels.length - 1] === 1
-    && adds.levels[1] > 0 && adds.levels[1] < 1,
-    adds.levels.join(' '));
+    !adds.skip && new Set(adds.gone).size >= 4 && adds.gone[6] > adds.gone[0], (adds.gone || []).join(' '));
   check('every step is a fraction of the building, not all of it',
-    adds.levels.every((v, i) => i === 0 || v >= adds.levels[i - 1])
-    && adds.levels.filter((v) => v > 0 && v < 1).length >= 2,
-    `${adds.stages} steps from standing to a heap`);
+    !adds.skip && adds.gone.every((v, i) => v >= (i ? adds.gone[i - 1] : 0) && v - (i ? adds.gone[i - 1] : 0) < adds.rooms * 0.35),
+    adds.skip ? '' : `${adds.rooms} rooms within twenty four metres of it`);
+  check('and put back, not a room is missing', adds.back === 0, `${adds.back} missing`);
 
   // --- what comes down stops being there -----------------------------------
   const walls = await page.evaluate(() => {
@@ -269,45 +307,36 @@ async function run() {
     // A ring of rays from the middle. Two ranges, because a collapse is not
     // uniform: the middle of it is flattened and the rim keeps most of its
     // height, which is both what a blast does and what the profile says.
-    const probe = (height, reach) => {
+    const probe = (height, reach, any = false) => {
       let hits = 0;
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
         const h = s.world.raycast(x, y + height, z, Math.cos(a), 0, Math.sin(a), reach);
-        if (h && h.kind === 'wall') hits++;
+        if (h && (any || h.kind === 'wall')) hits++;
       }
       return hits;
     };
-    const before = probe(5, 60);
+    const stood = window.Ruin.standing(x, z, 32);
+    const before = probe(5, 60), knee = probe(0.6, 32, true);
     s.demolition.blast(x, y, z, 90, 3000);
-    // Taken while it is still a site. A finished one is written into the tile
-    // buffers and gives its slot back, so by the end of this it is a ruin in
-    // the city rather than an entry in a list.
-    const radius = Math.round(s.demolition.sites[0].radius);
-    const halfway = (() => { for (let i = 0; i < 30; i++) s.demolition.update(1 / 60); return probe(5, 60); })();
-    for (let i = 0; i < 240; i++) s.demolition.update(1 / 60);
-    const inner = probe(5, 32);
+    // The moment it goes off. The front of it runs outward faster than
+    // anybody can, and what it has reached falls and is not simply gone.
+    const at = probe(5, 60);
+    let falling = 0;
+    const took = (() => { let t = 0; for (; t < 40 && (t < 0.1 || s.demolition.busy); t += 1 / 60) { s.demolition.update(1 / 60); falling = Math.max(falling, s.demolition.falling.count); } return +t.toFixed(1); })();
+    const stands = window.Ruin.standing(x, z, 32), upstairs = window.Ruin.standing(x, z, 32, 1);
     const rim = probe(5, 72);
-    const low = probe(0.6, 32);
-    return { before, halfway, inner, rim, low, radius };
+    const low = probe(0.6, 32, true);
+    return { before, knee, at, stood, stands, upstairs, rim, low, took, falling, volume: Math.round(s.demolition.heaps.volume) };
   });
   check('a square with buildings round it has walls in it', walls.before >= 6,
     `${walls.before} of 24 rays hit one`);
 
-  // The heights come down in steps, and only where the damage landed.
+  // Five rockets into one front, and only what they landed on comes down.
   const bySteps = await page.evaluate(() => {
-    const s = window.spreefall;
+    const s = window.spreefall, R = window.Ruin;
     s.demolition.reset(); s.renderer.clearCollapses();
-    // Somewhere with a real building on it, found by asking rather than by
-    // picking a coordinate that might be an empty square.
-    let at = null;
-    for (let d = 20; d <= 90 && !at; d += 4) {
-      for (let i = 0; i < 48; i++) {
-        const a = (i / 48) * Math.PI * 2;
-        const x = s.player.x + Math.cos(a) * d, z = s.player.z + Math.sin(a) * d;
-        if (s.world.tallestNear(x, z, 6) > 14) { at = { x, z }; break; }
-      }
-    }
+    const at = R.front();
     if (!at) return { skip: true };
     // And a second building well clear of the first, so the claim that the
     // damage stayed where it landed is measured on something that was never
@@ -320,54 +349,26 @@ async function run() {
         if (s.world.tallestNear(x, z, 6) > 14) { away = { x, z }; break; }
       }
     }
-    const y = s.world.groundHeight(at.x, at.z);
-    // The same reach the search used, or the point it found may have
-    // nothing inside a tighter circle and every reading comes back zero.
-    // The mean height of the walls within reach, a metre of wall at a time.
-    // The tallest was the measure once, but a building comes down column by
-    // column now with a ragged edge, and the tallest piece near the hit is
-    // the one column at the edge that stayed up while the rest came down.
-    const meanNear = (px, pz, r) => {
-      let sum = 0, n = 0;
-      s.world.forEachSegmentTile(px - r, pz - r, px + r, pz + r, (segs) => {
-        for (let i = 0; i + 5 < segs.length; i += 6) {
-          const len = Math.hypot(segs[i + 2] - segs[i], segs[i + 3] - segs[i + 1]);
-          const steps = Math.max(1, Math.ceil(len));
-          const tall = Math.max(0, segs[i + 5] - Math.max(0, segs[i + 4]));
-          for (let k = 0; k < steps; k++) {
-            const t = (k + 0.5) / steps;
-            const qx = segs[i] + (segs[i + 2] - segs[i]) * t;
-            const qz = segs[i + 1] + (segs[i + 3] - segs[i + 1]) * t;
-            if (Math.hypot(qx - px, qz - pz) > r) continue;
-            sum += tall * (len / steps);
-            n += len / steps;
-          }
-        }
-      });
-      return n ? sum / n : 0;
-    };
-    const here = () => Math.round(meanNear(at.x, at.z, 8) * 10) / 10;
-    // A rocket touches up to four cells of the damage grid, so a site can
-    // reach the far side of the frontage it hit. What it must not do is take
-    // the neighbours with it, which is what these two read.
-    const near = () => Math.round(s.world.tallestNear(at.x, at.z, 22) * 10) / 10;
-    const other = () => (away
-      ? Math.round(s.world.tallestNear(away.x, away.z, 6) * 10) / 10 : 0);
-    const steps = [{ hit: here(), rest: near(), other: other() }];
+    const look = () => ({
+      gone: R.gone(at.x, at.z, 20), all: R.gone(),
+      rest: Math.round(s.world.tallestNear(at.x, at.z, 22) * 10) / 10,
+      other: away ? Math.round(s.world.tallestNear(away.x, away.z, 6) * 10) / 10 : 0,
+    });
+    const steps = [look()];
     for (let i = 0; i < 5; i++) {
-      s.demolition.blast(at.x, y + 6, at.z, 9, 150);
-      for (let k = 0; k < 400; k++) s.demolition.update(1 / 60);
-      steps.push({ hit: here(), rest: near(), other: other() });
+      const u = (i - 2) * 1.5;
+      s.demolition.blast(at.x + at.nx * 0.4 - at.nz * u, at.y, at.z + at.nz * 0.4 + at.nx * u, 11, 240);
+      R.settle();
+      steps.push(look());
     }
     s.demolition.reset(); s.renderer.clearCollapses();
-    return { steps, away: !!away, apart: away
+    return { steps, away: !!away, kind: at.kind, apart: away
       ? Math.round(Math.hypot(away.x - at.x, away.z - at.z)) : 0 };
   });
-  check('a facade loses its height in steps rather than in one go',
-    !bySteps.skip && bySteps.steps.filter((v, i) => i > 0
-      && v.hit < bySteps.steps[i - 1].hit).length >= 3,
-    bySteps.skip ? 'no building found' : bySteps.steps.map((v) => v.hit).join(' to '));
   const last = bySteps.skip ? null : bySteps.steps[bySteps.steps.length - 1];
+  check('five rockets into one front take it apart where they land, and nowhere else',
+    !bySteps.skip && last.gone >= 4 && last.all === last.gone && new Set(bySteps.steps.map((v) => v.gone)).size >= 3,
+    bySteps.skip ? 'no front found' : `${bySteps.steps.map((v) => v.gone).join(' to ')} rooms of ${bySteps.kind}, ${last.all - last.gone} of them further off than twenty metres`);
   check('and the rest of the block keeps nearly all of its height',
     !bySteps.skip && last.rest >= bySteps.steps[0].rest - 2,
     bySteps.skip ? '' : `${bySteps.steps[0].rest} m at 22 m, still ${last.rest} m`);
@@ -375,27 +376,34 @@ async function run() {
     !bySteps.skip && (!bySteps.away || last.other >= bySteps.steps[0].other - 0.1),
     bySteps.skip || !bySteps.away ? 'no second building found'
       : `${bySteps.steps[0].other} m, still ${last.other} m, ${bySteps.apart} m away`);
-  check('the walls are still there while it is falling', walls.halfway === walls.before);
-  check('and gone at head height in the middle of it once it has fallen',
-    walls.inner === 0, `${walls.before} to ${walls.inner} within 32 m`);
-  check('while the rim of it keeps most of its height', walls.rim > 0,
-    `${walls.rim} of 24 out to 72 m, on a ${walls.radius} m site`);
-  check('and the heap is still there at knee height', walls.low > 0,
-    `${walls.low} of 24`);
+  check('the walls are still there the moment a warhead goes off', walls.at === walls.before);
+  // The Gate is among it, and that is thousands of small stones. When it was built
+  // of them there was only the time to cut one piece out of it, and thirty of all
+  // four tiles; how many there are does not depend on the machine any more.
+  check('what it has reached falls rather than being gone', walls.falling > 60 && walls.took > 1.5,
+    `${walls.falling} pieces in the air at once, quiet after ${walls.took} s`);
+  check('and in the middle of it nothing is left but a stump of a ground floor here and there',
+    walls.stood > 40 && walls.upstairs === 0 && walls.stands < walls.stood * 0.1,
+    `${walls.stood} rooms within 32 m, ${walls.stands} left, ${walls.upstairs} of them upstairs`);
+  check('while the rim of it keeps some of its walls', walls.rim > 0, `${walls.rim} of 24 out to 72 m`);
+  check('and there is a heap to climb where the houses were', walls.low > walls.knee + 6,
+    `${walls.low} of 24 rays at knee height meet something, ${walls.knee} before, ${walls.volume} cubic metres of rubble`);
 
   // --- the crater is real --------------------------------------------------
   const crater = await page.evaluate(() => {
     const s = window.spreefall;
     s.demolition.reset(); s.renderer.clearCollapses();
     const x = s.player.x + 400, z = s.player.z + 40;
-    const before = s.world.groundHeight(x, z);
-    s.demolition.blast(x, before, z, 170, 4000);
+    // The earth itself, without the rubble that lies on it by then.
+    const earth = (px, pz) => s.world.earthHeight(px, pz), blast = 170;
+    const before = earth(x, z);
+    s.demolition.blast(x, before, z, blast, 4000);
     const site = s.demolition.sites[0];
     for (let i = 0; i < 400; i++) s.demolition.update(1 / 60);
     // Walk out along one radius and record what the ground did.
     const profile = [];
-    for (let d = 0; d <= site.radius; d += 4) {
-      profile.push({ d, moved: Number((s.world.groundHeight(x + d, z) - before).toFixed(2)) });
+    for (let d = 0; d <= blast; d += 4) {
+      profile.push({ d, moved: Number((earth(x + d, z) - before).toFixed(2)) });
     }
     // The collision and the shape the shader draws are the same function,
     // compared number for number rather than by eye.
@@ -403,11 +411,11 @@ async function run() {
     for (const f of [0.05, 0.2, 0.4, 0.6, 0.85, 1.2, 1.6, 2.4]) {
       const px = x + site.craterRadius * f;
       const want = s.demoCrater(px, z, site);
-      const got = s.world.groundHeight(px, z) - before;
+      const got = earth(px, z) - before;
       worst = Math.max(worst, Math.abs(got - want));
     }
     return {
-      collapse: Math.round(site.radius),
+      collapse: blast,
       craterRadius: Math.round(site.craterRadius),
       depth: Number(site.depth.toFixed(2)),
       deepest: Math.min(...profile.map((p) => p.moved)),
@@ -421,10 +429,10 @@ async function run() {
     `${(-crater.deepest).toFixed(1)} m deep`);
   check('and the hole is a fraction of the blast, not all of it',
     crater.craterRadius < crater.collapse * 0.35,
-    `${crater.craterRadius} m of crater inside a ${crater.collapse} m collapse`);
+    `${crater.craterRadius} m of crater under a ${crater.collapse} m blast`);
   check('with a ring of thrown up ground round the lip', crater.highest > 0.5,
     `${crater.highest.toFixed(1)} m proud`);
-  check('and flat street again well inside the collapse',
+  check('and flat street again well inside the blast',
     crater.flatFrom > 0 && crater.flatFrom < crater.collapse,
     `level again ${crater.flatFrom} m out`);
   check('and the collision agrees with the shape the shader draws',
@@ -655,7 +663,7 @@ async function run() {
     const seen = [];
     const t0 = performance.now() / 1000;
     for (let i = 0; i < 60; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       const p = s.state.dronePose;
       if (s.state.mode !== 'travel' || !p) break;
       seen.push({ t: performance.now() / 1000 - t0, y: p.y, phase: p.phase, pitch: p.pitch });
@@ -676,7 +684,7 @@ async function run() {
   const arrived = await page.evaluate(async () => {
     const s = window.spreefall;
     for (let i = 0; i < 900; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.state.mode === 'walk') break;
     }
     return {
@@ -729,10 +737,13 @@ async function run() {
     const s = window.spreefall;
     const jeep = s.vehicles.active.find((v) => v.type === 'jeep');
     // F takes the nearest thing you can get into, a mech first, so nothing
-    // else is left within reach of the jeep while this gets into it.
+    // else is left within reach of the jeep while this gets into it. And it
+    // is taken a street further on and drives east, where there is nothing in
+    // its way. The way it was parked leads into the Gate, and on GitHub it
+    // once took a pier out of that: the stones above came down on it a second
+    // later, and there was no jeep left for the check after this one.
     s.mechs.reset();
-    const others = s.vehicles.active.filter((v) => v !== jeep).map((v) => ({ v, x: v.x, z: v.z }));
-    for (const o of others) o.v.x += 200;
+    Object.assign(jeep, { x: 162, z: 3.3, yaw: -Math.PI / 2 });
     s.teleport(jeep.x + 2, jeep.z);
     const tooFar = s.vehicles.nearest(jeep.x + 300, jeep.z, 7);
     s.toggleVehicle();
@@ -753,7 +764,6 @@ async function run() {
     s.toggleVehicle();
     const out = s.state.inVehicle === null;
     const dropped = Math.hypot(s.player.x - jeep.x, s.player.z - jeep.z);
-    for (const o of others) { o.v.x = o.x; o.v.z = o.z; }
     return { inIt, got, tooFar: tooFar === null, moved: Math.round(moved),
       rode: Math.round(rode), out, dropped: Math.round(dropped) };
   });
@@ -764,7 +774,7 @@ async function run() {
     // Two frames: the hint is set in the draw, and the first frame after a
     // teleport can be one the loop spent on something else.
     const frames = async () => {
-      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames(2);
     };
     s.teleport(jeep.x + 400, jeep.z);
     await frames();
@@ -773,16 +783,26 @@ async function run() {
     s.teleport(jeep.x + 2.5, jeep.z);
     await frames();
     const hint = document.getElementById('ridehint');
-    return {
+    const seen = {
       far, farWhat, rigging: !!s.rigging(),
       near: !hint.classList.contains('hidden'),
       name: document.getElementById('ridehintname').textContent,
       marked: s.vehicles.active.filter((v) => v.alive && !v.occupied).length,
+      state: { hull: Math.round(jeep.health), off: +Math.hypot(s.player.x - jeep.x, s.player.z - jeep.z).toFixed(1), mode: s.state.mode, dead: !!s.state.death },
     };
+    // One that is done for is nothing to get into, though it stands there.
+    s.vehicles.damage(jeep, 1e5);
+    await frames();
+    seen.wreck = !hint.classList.contains('hidden');
+    seen.there = jeep.alive;
+    s.vehicles.reset();
+    return seen;
   });
   check('standing next to one says so on the screen',
     findable.near && !findable.far, `${findable.name} within reach`
-      + (findable.far ? `, and at 400 m too: ${findable.farWhat}` : '') + (findable.rigging ? ', asked to rig' : ''));
+      + (findable.far ? `, and at 400 m too: ${findable.farWhat}` : '') + (findable.rigging ? ', asked to rig' : '')
+      + (findable.near ? '' : ` ${JSON.stringify(findable.state)}`));
+  check('and not next to one that is burning out', findable.there && !findable.wreck);
   check('and the map says where the others are',
     findable.marked >= 3, `${findable.marked} marked`);
 
@@ -796,7 +816,10 @@ async function run() {
   const ram = await page.evaluate(() => {
     const s = window.spreefall;
     s.vehicles.reset();
-    s.soldiers.enabled = false; s.drones.enabled = false;
+    // Whoever gets out of the tank in there has the house coming down on them,
+    // and to somebody who is down the world goes by at a fifth of its speed
+    // until a picture is drawn: what follows would take five times as long.
+    s.setCheat('godmode', true);
     const out = {};
     // How fast the jeep gets on the flat: along the open length of Unter den
     // Linden east of the spawn, eight seconds of full throttle.
@@ -851,7 +874,6 @@ async function run() {
     };
     out.jeep = drive('jeep', walls[0]);
     out.tank = drive('tank', walls[1]);
-    s.soldiers.enabled = true; s.drones.enabled = true;
     return out;
   });
   check('the jeep reaches its top speed, past a hundred and thirty kilometres an hour', ram.top >= 36,
@@ -863,110 +885,94 @@ async function run() {
   await page.evaluate(() => window.spreefall.parkVehicles && window.spreefall.parkVehicles());
 
   // --- nothing left hanging in the air after a collapse -----------------------
-  // A piece of roof or wall whose corners stand in different collapse
-  // columns, one of which came down while another stood, is a slab hanging
-  // in the air. Counted after shells landing beside each other (the site
-  // grows) and after a warhead, from the tile bytes before and after.
+  // Asked three ways once it is quiet, after shells beside each other, after a
+  // hole eighteen metres across and after a warhead: whether the lattice
+  // knows of a room that nothing holds, whether what is drawn has anything of
+  // a house in the middle of a room that has gone, and whether what lies
+  // about touches what it lies on.
   const slabs = await page.evaluate(async () => {
     const s = window.spreefall;
     const W = await import('/src/engine/world.js');
     const C = await import('/src/shared/constants.js');
-    s.soldiers.enabled = false; s.drones.enabled = false; s.soldiers.reset(); s.drones.reset();
-    const w = s.world;
-    const read = (index) => {
-      const rec = w.tiles[index]; if (!rec) return null;
-      const m = W.tileMesh(rec); const [ox, oz] = w.tileOrigin(index);
-      const v = m.view; const pos = []; const ground = []; const up = [];
-      for (let i = 0; i < m.vCount; i++) {
-        const o = m.vOff + i * C.VERTEX_STRIDE;
-        pos.push([v.getInt16(o, true) / C.POS_SCALE + ox, v.getInt16(o + 2, true) / C.POS_SCALE, v.getInt16(o + 4, true) / C.POS_SCALE + oz]);
-        ground.push((v.getUint8(o + 17) & C.FACADE_FLAG.GROUND) !== 0);
-        up.push(v.getInt8(o + 7) / 127);
-      }
-      const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
-      return { pos, ground, up, idx: Array.from(idx) };
-    };
+    // The tank from the frontage above goes, which nobody is in any more: it
+    // was still going, and took a hundred and seventy rooms while this ran.
+    s.vehicles.reset();
+    const w = s.world, d = s.demolition, L = d.lattice, CELL = 4, SOLID = 1, GONE = 2;
     const out = [];
-    const runCase = (name, blasts, cx, cz, reach) => {
-      // The street before anything went off, and how high the heap can be:
-      // a roof that came down lies on the rubble, and over a warhead's
-      // crater that rubble is above the bottom of the hole.
-      const streetY = w.groundHeight(cx, cz);
-      const heapTop = Math.min(3.5, blasts[blasts.length - 1][2] * 0.11) * 1.1 + 1.3;
-      for (const [x, z, r, d] of blasts) {
-        const g = w.groundHeight(x, z);
-        s.demolition.blast(x, g + 2, z, r, d);
+    const runCase = (name, blasts) => {
+      d.reset(); s.renderer.clearCollapses();
+      for (const [x, z, r, dmg, up, punch] of blasts) d.blast(x, w.groundHeight(x, z) + (up || 2), z, r, dmg, true, punch || 0);
+      // How much is on its way at once, and what a frame of it costs.
+      let bodies = 0, worst = 0, t = 0;
+      for (; t < 40 && (t < 0.1 || d.busy); t += 1 / 60) {
+        const a = performance.now();
+        s.fixedForTest(1 / 60);
+        worst = Math.max(worst, performance.now() - a);
+        bodies = Math.max(bodies, d.falling.count);
       }
-      let frames = 0;
-      while (s.refineJobs.length && frames < 400) { s.refineStep(); frames++; }
-      // How high the heap can be is the site's to say, not the last blast's:
-      // shells landing beside each other merge into one site whose radius,
-      // and so whose rubble, grows with every one. A roof that came down lies
-      // at most the site's rubble (with its jitter) and a metre of slide over
-      // where the site stands.
-      const sites = s.demolition.sites.filter((x) => !x.craterOnly && x.level > 0
-        && Math.hypot(x.x - cx, x.z - cz) < reach + x.radius);
-      const heapAt = sites.length
-        ? Math.max(...sites.map((x) => x.y + x.rubble * 1.1 + 1.0)) - streetY + 0.3 : heapTop;
-      // Snapshot after every refine, before anything has moved.
-      const tiles = new Set();
-      w.forEachSegmentTile(cx - reach, cz - reach, cx + reach, cz + reach, (a, b, index) => tiles.add(index));
-      const snap = new Map();
-      for (const t of tiles) { const r = read(t); if (r) snap.set(t, r); }
-      for (let i = 0; i < 60 * 14; i++) s.fixedForTest(1 / 60);
-      s.demolition.bakeAll();
-      let sheets = 0, tris = 0, roofs = 0, roofsDown = 0, highest = 0; const where = [];
-      const cell = (v) => Math.floor(v / 4);
-      for (const [t, before] of snap) {
-        const after = read(t);
-        if (!after || after.pos.length < before.pos.length) continue;
-        for (let i = 0; i < after.idx.length; i += 3) {
-          const vs = [after.idx[i], after.idx[i + 1], after.idx[i + 2]];
-          if (vs.some((v) => v >= before.pos.length || before.ground[v])) continue;
+      const known = [...L.cols.values()].filter((c) => c.ys);
+      let rooms = 0, held = 0, hung = 0, tops = 0, roofs = 0;
+      for (const c of known) for (let k = 0; k < c.n; k++) if ((c.st[k] & SOLID) && (c.st[k] & GONE)) { rooms++; if (k === c.n - 1) tops++; }
+      for (const [c] of L.about(known).solve().falling()) if (!d.isShielded(c.cx * CELL + w.minX + 2, c.ground, c.cz * CELL + w.minZ + 2)) held++;
+      // What is drawn.
+      let tiles = 0, tris = 0;
+      for (const t of d.cutter.touched.keys()) {
+        const rec = w.tiles[t];
+        if (!rec || !rec.mesh) continue;
+        tiles++;
+        const m = W.tileMesh(rec), v = m.view, [ox, oz] = w.tileOrigin(t);
+        const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
+        for (let i = 0; i < idx.length; i += 3) {
+          const o = [0, 1, 2].map((k) => m.vOff + idx[i + k] * C.VERTEX_STRIDE);
+          // Not the street, nor what stood on it: a lamp can lie across a room.
+          if ((v.getUint8(o[2] + 17) & C.FACADE_FLAG.GROUND) || v.getUint8(o[2] + 14) === C.MAT.STELE || v.getUint8(o[2] + 14) === C.MAT.METAL) continue;
           tris++;
-          const P = vs.map((v) => before.pos[v]);
-          // A roof that came down with its column and still hangs above the
-          // heap, over the inside of the building where nothing holds it:
-          // what a partly fallen block left over Steglitz.
-          if (vs.every((v) => before.up[v] > 0.5)) {
-            const dropped = vs.map((v) => before.pos[v][1] - after.pos[v][1]);
-            if (Math.min(...dropped) > 0.5) {
-              roofsDown++;
-              const up = Math.min(...vs.map((v) => after.pos[v][1] - streetY));
-              if (up > heapAt) { roofs++; highest = Math.max(highest, up); }
-            }
-          }
-          const sameCell = P.every((p) => cell(p[0]) === cell(P[0][0]) && cell(p[2]) === cell(P[0][2]));
-          if (sameCell) continue;
-          const fall = vs.map((v) => before.pos[v][1] - after.pos[v][1]);
-          const k = fall.indexOf(Math.min(...fall));
-          const standing = after.pos[vs[k]][1] - w.groundHeight(after.pos[vs[k]][0], after.pos[vs[k]][2]);
-          if (Math.max(...fall) > 3 && Math.min(...fall) < 0.5 && standing > 2) {
-            sheets++;
-            const mx = (P[0][0] + P[1][0] + P[2][0]) / 3, mz = (P[0][2] + P[1][2] + P[2][2]) / 3;
-            where.push(Math.round(Math.hypot(mx - cx, mz - cz)));
-          }
+          let x = ox, y = 0, z = oz;
+          for (const q of o) { x += v.getInt16(q, true) / C.POS_SCALE / 3; y += v.getInt16(q + 2, true) / C.POS_SCALE / 3; z += v.getInt16(q + 4, true) / C.POS_SCALE / 3; }
+          const c = L.columnAt(x, z);
+          if (!c || !c.ys || !c.gone || L.cols.get(L.keyOf(L.cxOf(x), L.czOf(z))) !== c) continue;
+          const k = c.storey(y);
+          if (!(c.st[k] & GONE)) continue;
+          const fx = Math.min(x - L.xOf(c.cx), L.xOf(c.cx) + CELL - x), fz = Math.min(z - L.zOf(c.cz), L.zOf(c.cz) + CELL - z);
+          const fy = Math.min(k === 0 ? 9 : y - c.ys[k], k === c.n - 1 ? 9 : c.ys[k + 1] - y);
+          // In the air, so over what can stand there: a parked car, a wreck.
+          if (fx > 1.05 && fz > 1.05 && fy > 1.05 && y - c.ground > 2) { hung++; if (y > c.ys[c.n] - 0.5) roofs++; }
         }
       }
-      const R = blasts[blasts.length - 1][2];
-      out.push({ name, frames, sheets, roofs, roofsDown, heap: +heapAt.toFixed(2), highest: +highest.toFixed(2), tris, refineMs: Math.round(s.state.refineMs || 0), where: where.sort((a, b) => a - b), R });
+      // And what lies about: the lowest corner of each piece over what is under it.
+      let lie = 0, air = 0, high = 0;
+      for (const [t, list] of d.falling.rests) {
+        const [ox, oz] = w.tileOrigin(t);
+        for (const q of list) {
+          if (q.on) continue;
+          lie++;
+          const v = new DataView(q.bytes.buffer, q.bytes.byteOffset, q.bytes.length);
+          let up = Infinity;
+          for (let i = 0; i < q.n; i++) {
+            const o = i * C.VERTEX_STRIDE, x = v.getInt16(o, true) / C.POS_SCALE + ox, z = v.getInt16(o + 4, true) / C.POS_SCALE + oz;
+            up = Math.min(up, v.getInt16(o + 2, true) / C.POS_SCALE - w.groundHeight(x, z));
+          }
+          if (up > 0.6) { air++; high = Math.max(high, up); }
+        }
+      }
+      out.push({ name, at: blasts[0].slice(0, 2).map(Math.round), down: !!s.state.death, rooms, tops, held, hung, roofs, tiles, tris, lie, air, high: +high.toFixed(2), bodies, quiet: +t.toFixed(1), worst: Math.round(worst), rubble: Math.round(d.heaps.volume) });
     };
-    // Shells landing beside each other, so the site grows.
-    runCase('grown', [[300, -60, 10, 900], [312, -52, 10, 900], [322, -66, 10, 900], [306, -74, 10, 900], [316, -60, 12, 1400]], 312, -62, 70);
-    // A warhead.
-    runCase('warhead', [[700, 200, 120, 6000]], 700, 200, 140);
+    // Shells landing beside each other.
+    runCase('shells', [[300, -60, 10, 900], [312, -52, 10, 900], [322, -66, 10, 900], [306, -74, 10, 900], [316, -60, 12, 1400]]);
+    const front = window.Ruin.front();
+    if (front) runCase('void', [[front.x + front.nx * 0.4, front.z + front.nz * 0.4, 12, 200, 4, 9]]);
+    runCase('warhead', [[700, 200, 120, 6000]]);
+    d.reset(); s.renderer.clearCollapses();
     return out;
   });
-  const grown = slabs.find((x) => x.name === 'grown'), warhead = slabs.find((x) => x.name === 'warhead');
-  check('shells landing beside each other leave nothing hanging in the air',
-    grown && grown.sheets <= 2, JSON.stringify(grown));
-  check('and nor does a warhead, cut a few tiles a frame', warhead && warhead.sheets === 0 && warhead.frames > 1,
-    JSON.stringify(warhead));
-  check('and a roof whose column went comes down to the heap rather than hanging over the inside',
-    grown && warhead && grown.roofsDown + warhead.roofsDown > 0 && grown.roofs === 0 && warhead.roofs === 0,
-    `${grown && grown.roofs} and ${warhead && warhead.roofs} roof pieces left above the heap, `
-      + `of ${grown && grown.roofsDown} and ${warhead && warhead.roofsDown} that came down`);
-  await page.evaluate(() => { const s = window.spreefall; s.soldiers.enabled = true; s.drones.enabled = true; });
+  for (const r of slabs) {
+    check({ shells: 'shells landing beside each other leave nothing hanging in the air',
+      void: 'and nor does a hole eighteen metres across', warhead: 'and nor does a warhead' }[r.name],
+    r.rooms > 3 && !r.down && r.held === 0 && r.hung === 0 && r.air <= Math.ceil(r.lie * 0.02) && r.quiet < 20, JSON.stringify(r));
+  }
+  check('and a roof whose room went goes with it rather than hanging over the inside',
+    slabs.reduce((n, r) => n + r.tops, 0) > 20 && slabs.every((r) => r.roofs === 0),
+    `${slabs.map((r) => r.roofs).join(', ')} pieces of roof left over ${slabs.map((r) => r.tops).join(', ')} top rooms that went`);
 
   const fly = await page.evaluate(async () => {
     const s = window.spreefall;
@@ -1039,6 +1045,8 @@ async function run() {
     s.vehicles.reset();
     // Clear air for the picture: the tank before this one leaves its smoke.
     s.effects.clear();
+    // And no fire from before, which would go out while this one starts.
+    s.burningGround.length = 0;
     const jeep = s.vehicles.spawn('jeep', s.player.x - 16, s.player.z, 0);
     if (!jeep) return { skip: true };
     s.look(90, -8);
@@ -1046,13 +1054,15 @@ async function run() {
     s.vehicles.damage(jeep, 99999);
     return { skip: false, was, caught: (s.state.wrecksCaught || 0) - was.caught, blownAtOnce: (s.state.wrecksBlown || 0) - was.blown };
   });
-  await page.waitForTimeout(1500);
-  if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-06-vehicle-burning.png') });
-  const went = await page.evaluate(() => {
+  // A second and a bit on the game's own clock, and looked at before the
+  // picture is taken: taking it can last longer than the fire does.
+  const went = await page.evaluate(async () => {
     const s = window.spreefall;
-    const early = s.state.wrecksBlown || 0;
-    return { early };
+    const t0 = s.loop.simTime;
+    while (s.loop.simTime - t0 < 1.2) await s.frames();
+    return { early: s.state.wrecksBlown || 0 };
   });
+  if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-06-vehicle-burning.png') });
   await page.waitForTimeout(2600);
   if (!caught.skip) await page.screenshot({ path: path.join(SHOTS, 'city-07-vehicle-blast.png') });
   const after = await page.evaluate(() => {
@@ -1148,7 +1158,7 @@ async function run() {
         ? '' : document.getElementById('vehiclewarn').textContent,
       shown: !document.getElementById('vehicle').classList.contains('hidden'),
     });
-    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const frame = () => s.frames();
     s.vehicles.reset();
     // The fire the wrecks before this left on the street (phase 118) is put
     // out, or the tank drives through it and the panel is right to say so.
@@ -1367,6 +1377,92 @@ async function run() {
   check('and the right key turns it right', steer.keyTurn < -0.3,
     `${(steer.keyTurn || 0).toFixed(2)} rad`);
 
+  // --- and it is armed ----------------------------------------------------------
+  // Both aircraft carry rockets, and for as long as there were vehicles the
+  // controls handed the vehicle no second trigger, so neither ever fired one:
+  // the fighter had a cannon nobody could see and nothing else.
+  const armed = await page.evaluate(async () => {
+    const s = window.spreefall;
+    s.setCheat('godmode', true);
+    s.vehicles.reset();
+    const j = s.dropRide('jet');
+    if (!j) return { error: 'no fighter' };
+    // It shoots where the camera looks, and that is where it last was drawn.
+    // Without a frame in between it was anywhere, and in the real city it was
+    // over the pilot's shoulder and the rocket went into his own tail.
+    s.look(j.yaw * 180 / Math.PI, 0);
+    await s.frames(1);
+    const n = { gun: 0, rockets: 0, own: 0 };
+    const f0 = s.vehicles.onFire, l0 = s.vehicles.onLaunch;
+    s.vehicles.onFire = (a, b) => { n.gun++; f0(a, b); };
+    // The rocket itself, as it leaves. Looked for afterwards among what is in
+    // the air it was not there once in the real city: they are kept and used
+    // again, and it had been a round of the cannon a moment before.
+    let left = null;
+    s.vehicles.onLaunch = (a, b) => { n.rockets++; l0(a, b); left = s.projectiles.active[s.projectiles.active.length - 1]; };
+    // High enough that there is nothing in front of it but air.
+    j.y = Math.max(j.y, s.world.groundHeight(j.x, j.z) + 260);
+    s.input.fire = true;
+    for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
+    s.input.fire = false;
+    s.input.secondary = true;
+    for (let i = 0; i < 6; i++) s.fixedForTest(1 / 60);
+    s.input.secondary = false;
+    const r = left && left.weapon === 'jet' ? left : null;
+    // As far ahead as it gets in half a second or until it meets something.
+    let ahead = 0;
+    for (let i = 0; i < 30 && r && r.alive; i++) { s.fixedForTest(1 / 60); ahead = Math.max(ahead, Math.hypot(r.x - j.x, r.y - j.y, r.z - j.z)); }
+    const jet = { gun: n.gun, rockets: n.rockets, ahead: Math.round(ahead) };
+    // Which is something a pilot can do as well: look back, all the way
+    // round, and pull both triggers. Nothing may come of it but noise.
+    const hull = j.health, back = [];
+    for (const off of [150, -150, 180, 120]) {
+      s.look(j.yaw * 180 / Math.PI + off, -4);
+      await s.frames(1);
+      j.rocketCooldown = 0; left = null;
+      s.input.fire = true; s.input.secondary = true;
+      for (let i = 0; i < 4; i++) s.fixedForTest(1 / 60);
+      s.input.fire = false; s.input.secondary = false;
+      for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);
+      back.push(left && left.alive ? Math.round(Math.hypot(left.x - j.x, left.y - j.y, left.z - j.z)) : 0);
+    }
+    jet.lost = Math.round(hull - j.health); jet.back = back;
+    if (s.state.inVehicle) s.toggleVehicle();
+    s.vehicles.reset();
+    // The helicopter: Space up, Shift down, the right mouse its rockets.
+    s.teleport(81, 0);
+    for (let i = 0; i < 30; i++) s.fixedForTest(1 / 60);
+    const h = s.vehicles.spawn('heli', s.player.x + 4, s.player.z, 0, 0);
+    s.teleport(h.x + 2, h.z);
+    s.toggleVehicle();
+    const inHeli = s.state.inVehicle === h;
+    s.input.jumpHeld = true;
+    for (let i = 0; i < 150; i++) s.fixedForTest(1 / 60);
+    s.input.jumpHeld = false;
+    const top = h.y;
+    s.input.keys.add('ShiftLeft');
+    for (let i = 0; i < 90; i++) s.fixedForTest(1 / 60);
+    s.input.keys.delete('ShiftLeft');
+    const down = top - h.y;
+    n.rockets = 0;
+    s.input.secondary = true;
+    for (let i = 0; i < 70; i++) s.fixedForTest(1 / 60);
+    s.input.secondary = false;
+    const heli = { inHeli, down: Math.round(down), rockets: n.rockets };
+    s.vehicles.onFire = f0; s.vehicles.onLaunch = l0;
+    if (s.state.inVehicle) s.toggleVehicle();
+    return { jet, heli };
+  });
+  check('a fighter fires its cannon on the left mouse and rockets on the right, and they leave it behind',
+    !armed.error && armed.jet.gun > 10 && armed.jet.rockets >= 1 && armed.jet.ahead > 40,
+    armed.error || JSON.stringify(armed.jet));
+  check('and looking over the shoulder a pilot does not shoot his own tail off',
+    !armed.error && armed.jet.lost === 0 && armed.jet.back.length === 4 && armed.jet.back.every((d) => d > 15),
+    armed.error || JSON.stringify(armed.jet));
+  check('a helicopter comes down on Shift and fires rockets on the right mouse',
+    !armed.error && armed.heli.inHeli && armed.heli.down > 3 && armed.heli.rockets >= 2,
+    armed.error || JSON.stringify(armed.heli));
+
   check('forward drives where you are looking, however it was parked',
     facing.every((f) => f.towardsView > 0.97),
     facing.map((f) => f.towardsView).join(', ')
@@ -1498,7 +1594,7 @@ async function run() {
   await page.evaluate(async () => {
     const s = window.spreefall;
     for (let i = 0; i < 900; i++) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await window.spreefall.frames();
       if (s.state.mode === 'walk') break;
     }
     s.teleport(81, 0);
@@ -1520,9 +1616,7 @@ async function run() {
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       return { buf, w, h };
     };
-    const frame = () => new Promise((r) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => r(grab())));
-    });
+    const frame = () => s.frames(2).then(grab);
     s.demolition.reset();
     s.renderer.clearCollapses();
     s.renderer.scarredTiles.clear();
@@ -1545,6 +1639,9 @@ async function run() {
       if (!best || hit.t < best.t) best = { t: hit.t, a, d };
     }
     if (!best) return { skip: true, why: 'no frontage to shoot at' };
+    // Somebody who is down looks at themselves from outside, and everything from
+    // here on looks along the camera.
+    if (s.state.death) return { skip: true, why: 'the player is down' };
     s.teleport(s.player.x + best.d.x * (best.t - 13), s.player.z + best.d.z * (best.t - 13));
     s.look(best.a * 180 / Math.PI, 0);
     for (let i = 0; i < 10; i++) s.fixedForTest(1 / 60);
@@ -1588,9 +1685,28 @@ async function run() {
   // all, because the ground mesh is a 12.5 m grid and a small hole had no
   // vertices inside it to move. The ground is cut finer where a blast lands
   // now, so what is tested is that the two agree.
-  const small = await page.evaluate(() => {
+  const small = await page.evaluate(async () => {
     const s = window.spreefall;
+    const { edgeFor } = await import('./src/game/ground.js');
+    const { VERTEX_STRIDE, POS_SCALE, FACADE_FLAG } = await import('./src/shared/constants.js');
     s.demolition.reset(); s.renderer.clearCollapses();
+    // The longest edge, seen from above, of the ground as it is drawn: of what
+    // lies on a point or has a corner this close to it. How many corners a tile
+    // has says nothing: one with a landmark on it had 35,000 before the hole.
+    const longest = (index, x, z, r) => {
+      const m = s.tileMeshForTest(index), [ox, oz] = s.world.tileOrigin(index);
+      const idx = m.i32 ? new Uint32Array(m.buffer, m.iOff, m.iCount) : new Uint16Array(m.buffer, m.iOff, m.iCount);
+      const at = (i, by) => m.view.getInt16(m.vOff + i * VERTEX_STRIDE + by, true) / POS_SCALE;
+      let long = 0;
+      for (let t = 0; t < idx.length; t += 3) {
+        if (!(m.view.getUint8(m.vOff + idx[t] * VERTEX_STRIDE + 17) & FACADE_FLAG.GROUND)) continue;
+        const p = [0, 1, 2].map((k) => [at(idx[t + k], 0) + ox - x, at(idx[t + k], 4) + oz - z]);
+        const side = [0, 1, 2].map((k) => Math.sign(p[k][0] * p[(k + 1) % 3][1] - p[k][1] * p[(k + 1) % 3][0]));
+        if (Math.abs(side[0] + side[1] + side[2]) < 3 && Math.min(...p.map((c) => Math.hypot(c[0], c[1]))) > r) continue;
+        for (let k = 0; k < 3; k++) long = Math.max(long, Math.hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
+      }
+      return long;
+    };
     // An open patch of street that nothing earlier in this suite has already
     // knocked about: by this point the city round the player is rubble in
     // places, and a hole measured in a ruin measures the ruin.
@@ -1611,13 +1727,12 @@ async function run() {
     if (!found) return { skip: true, why: 'nowhere level left to dig' };
     const y = s.world.groundHeight(x, z);
     const index = s.world.tileIndex(x, z);
-    const before = s.world.tiles[index] ? s.world.tiles[index].vCount : 0;
+    const before = longest(index, x, z, 4);
     s.demolition.blast(x, y, z, 9, 150);
     const site = s.demolition.sites.find((v) => v.craterRadius > 0) || null;
     const crater = site ? site.craterRadius : 0;
     const depth = site ? site.depth : 0;
     for (let i = 0; i < 240; i++) s.demolition.update(1 / 60);
-    const rec = s.world.tiles[index];
     // Across the hole: what you walk on against what you can see.
     let worst = 0;
     const rows = [];
@@ -1632,7 +1747,8 @@ async function run() {
       skip: false,
       crater: Number(crater.toFixed(1)), depth: Number(depth.toFixed(2)),
       dug: Number((y - s.world.groundHeight(x, z)).toFixed(2)),
-      before, after: rec && rec.mesh ? rec.mesh.vCount : before,
+      before: Number(before.toFixed(2)), after: Number(longest(index, x, z, crater).toFixed(2)),
+      fine: site ? Number(edgeFor(site).toFixed(2)) : 0,
       worst: Number(worst.toFixed(2)), points: rows.length,
     };
   });
@@ -1640,11 +1756,123 @@ async function run() {
     small.skip || (small.crater > 3 && small.dug > 0.4),
     small.skip ? small.why : `${small.crater} m across, ${small.dug} m down`);
   check('and the ground under it is cut fine enough to show one',
-    small.skip || small.after > small.before * 1.2,
-    small.skip ? small.why : `${small.before} vertices in the tile, ${small.after} after`);
+    small.skip || (small.after > 0 && small.after <= small.fine + 0.05),
+    small.skip ? small.why : `edges of up to ${small.before} m before, ${small.after} m after, ${small.fine} m asked for`);
   check('and the hole you can see is the hole you stand in',
     small.skip || (small.points > 4 && small.worst < 0.4),
     small.skip ? small.why : `worst ${small.worst} m apart over ${small.points} points`);
+
+  // --- what a parked car looks like -----------------------------------------
+  // The nets are made by a worker while one walks, and what they are made of
+  // is one shader, so nothing but a picture says that all of it is there: the
+  // same street with its cars and without, then one of them with a few rounds
+  // in its door, and burnt out.
+  const sight = await page.evaluate(async () => {
+    const s = window.spreefall, actors = s.renderer.actors, park = actors.carpark, gl = s.renderer.gl;
+    const { PAINTS, hullOf } = await import('/src/game/coaches.js');
+    const frame = async (n = 2) => {
+      await s.frames(n);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, buf = new Uint8Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      return buf;
+    };
+    const other = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24;
+    s.demolition.reset(); s.renderer.clearCollapses(); s.cars.reset();
+    s.setTime(12); s.state.holstered = true;
+    for (let i = 0; i < 900 && park.left; i++) { await s.frames(1); await new Promise((r) => setTimeout(r, 20)); }
+    if (park.left) return { skip: false, why: `${park.left} nets are not there yet`, share: 0 };
+    // A light one, so that a hole and soot show, with room beside it to stand.
+    // Both out in the open: the city made up for want of the real one has a car
+    // here and there in a house, and whoever stands in one with it sees out
+    // through its walls until something tears them open.
+    const cells = s.demolition.lattice;
+    const housed = (x, z) => { cells.prepare(x, z, x, z); const q = cells.columnAt(x, z); return !!q && q.n > 0 && q.stands(0); };
+    let best = null;
+    const [px, pz] = [s.player.x, s.player.z];
+    for (const c of s.cars.list) {
+      const near = Math.hypot(c.x - px, c.z - pz);
+      if (near > 900 || (best && near >= best.near) || !(c.taxi || ['white', 'silver', 'yellow', 'orange', 'beige'].includes(PAINTS[c.paint] ? PAINTS[c.paint].name : c.paint.name))) continue;
+      for (const side of [1, -1]) {
+        const x = c.x + Math.cos(c.yaw) * 6 * side, z = c.z - Math.sin(c.yaw) * 6 * side, g = s.world.groundHeight(x, z);
+        if (Math.abs(g - s.world.groundHeight(c.x, c.z)) > 0.3 || s.world.tallestNear(x, z, 1.2) > 0.4 || housed(x, z) || housed(c.x, c.z)) continue;
+        const hit = s.world.raycast(x, g + 1.0, z, (c.x - x) / 6, 0, (c.z - z) / 6, 9);
+        if (!hit || Math.abs(hit.t - 6 + hullOf(c.sort).W / 2) > 0.15) continue;
+        best = { car: c, near, x, z, side, yaw: Math.atan2(x - c.x, z - c.z) };
+        break;
+      }
+    }
+    if (!best) return { skip: true, why: 'no light car with room beside it in this district' };
+    const { car } = best;
+    s.teleport(best.x, best.z); s.look(best.yaw * 180 / Math.PI, -5);
+    // What is still on its way to the card throws its shadow when it gets
+    // there: until the middle of the picture stays as it is.
+    const middle = (a, b) => {
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight; let n = 0;
+      for (let y = Math.floor(h * 0.3); y < h * 0.7; y++) for (let x = Math.floor(w * 0.3); x < w * 0.7; x++) if (other(a, b, (y * w + x) * 4)) n++;
+      return n;
+    };
+    let last = await frame(12), still = 0;
+    for (let i = 0; i < 30 && still < 2; i++) { const now = await frame(5); still = now.length === last.length && middle(last, now) < 20 ? still + 1 : 0; last = now; }
+    const draw = Object.getPrototypeOf(actors).drawCars;
+    const there = await frame();
+    actors.drawCars = () => 0;
+    const bare = await frame();
+    actors.drawCars = draw;
+    const mask = [];
+    for (let i = 0; i < there.length; i += 4) if (other(there, bare, i)) mask.push(i);
+    const light = (b) => { let sum = 0; for (const i of mask) sum += b[i] * 0.21 + b[i + 1] * 0.72 + b[i + 2] * 0.07; return Math.round(sum / Math.max(1, mask.length)); };
+    // What is new in c. Whatever moves by itself, a shadow on it or somebody
+    // behind its windows, is not the same in a and b either and is left out.
+    const fresh = (a, b, c, at) => { let n = 0; for (const i of mask) if ((!at || at.has(i)) && !other(a, b, i) && other(a, c, i) && other(b, c, i)) n++; return n; };
+    const rest = async () => { for (let i = 0; i < 12; i++) { for (let k = 0; k < 9; k++) s.fixedForTest(1 / 60); await s.frames(1); } return frame(); };
+    const quiet = await rest(), again = await rest(), third = await rest();
+    // And only right where the rounds went in: the leaves of a tree in the
+    // real city put 145 moving pixels on the car, and ten holes are 190.
+    const near = (list) => {
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, m = s.camera.viewProj, set = new Set();
+      for (const [x, y, z] of list) {
+        const q = [0, 1, 3].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
+        const cx = Math.round((q[0] / q[2] * 0.5 + 0.5) * w), cy = Math.round((q[1] / q[2] * 0.5 + 0.5) * h), r = Math.ceil(h / 72);
+        for (let b = cy - r; b <= cy + r; b++) for (let a = cx - r; a <= cx + r; a++) if (a >= 0 && b >= 0 && a < w && b < h) set.add((b * w + a) * 4);
+      }
+      return set;
+    };
+    // Ten rounds into the side of it, where they meet the walls round it, each
+    // too weak to do anything else, and it has stopped rocking before anybody looks.
+    const sin = Math.sin(car.yaw), cos = Math.cos(car.yaw), out = best.side * hullOf(car.sort).W / 2;
+    const spots = [];
+    for (let i = 0; i < 10; i++) {
+      const along = -0.9 + i * 0.2, x = car.x + cos * out + sin * along, z = car.z - sin * out + cos * along;
+      s.hitCarForTest(x, z, 0.05);
+      spots.push([x, s.world.groundHeight(x, z) + 0.9, z]);
+    }
+    const shot = await rest(), marked = park.lookOf(car).marked, where = near(spots);
+    s.cars.destroy(car);
+    for (let i = 0; i < 80 && !car.blown; i++) { for (let k = 0; k < 10; k++) s.fixedForTest(1 / 60); await s.frames(1); }
+    // Until the fire over it has gone out it is lit by that, and it glows for
+    // as long: twenty seconds of the world, which nobody has to see all of.
+    const metal = s.gibs.active.filter((g) => g.wide).length, look = park.lookOf(car);
+    let waited = 0;
+    for (; waited < 40 && (look.glow > 0 || look.burnt < 1); waited += 0.2) {
+      for (let k = 0; k < 6; k++) s.fixedForTest(1 / 30);
+      park.update([], s.camera, s.state.time);
+    }
+    s.effects.clear();
+    // Nothing that was thrown about may lie in front of it either.
+    s.gibs.clear();
+    const burnt = await frame(6);
+    s.cars.reset(); s.state.holstered = false;
+    return { skip: false, sort: car.sort, share: Math.round(mask.length / there.length * 4000) / 10, seen: park.stats.seen, noise: fresh(quiet, again, third, where), holes: fresh(quiet, again, shot, where), all: fresh(quiet, again, shot), marked, before: light(there), burnt: light(burnt), of: mask.length, metal, waited: Math.round(waited), glow: look.glow };
+  });
+  check('a parked car is in the picture where its walls are',
+    sight.skip || sight.share > 4, sight.why || `${sight.sort}: ${sight.share}% of the picture`);
+  check('a round leaves a hole in it that one sees',
+    sight.skip || (sight.marked === 10 && sight.holes > sight.noise * 2 + 90 && sight.all < sight.of * 0.25), sight.why || `${sight.marked} marks, ${sight.holes} of its ${sight.of} pixels where they are, ${sight.noise} there without any, ${sight.all} all over it`);
+  check('and burnt out there is no paint left on it',
+    sight.skip || (sight.glow === 0 && sight.burnt < sight.before * 0.6), sight.why || `as light as ${sight.before} before, ${sight.burnt} after ${sight.waited} s`);
+  check('what flew off it was sheet metal',
+    sight.skip || sight.metal >= 12, sight.why || `${sight.metal} pieces`);
 
   // --- the parked cars ------------------------------------------------------
   const car = await page.evaluate(async () => {
@@ -1660,18 +1888,24 @@ async function run() {
     // Measured inside the car's own footprint: it is 1.78 by 4.3, so a metre
     // and a bit finds its own sides and not the bin on the pavement.
     const tallBefore = s.world.tallestNear(car.x, car.z, 1.2);
+    const { hullOf } = await import('/src/game/coaches.js');
+    const sill = hullOf(car.sort).glass;
     // Two rifle magazines into it, one round at a time, the way a player
     // would: the hit goes in through the same path a bullet takes.
     let shots = 0;
     const blownBefore = s.state.carsBlown || 0;
     while (!car.dead && shots < 40) { s.hitCarForTest(car.x, car.z, 12); shots++; }
-    // It burns before it goes.
-    for (let i = 0; i < 60; i++) s.fixedForTest(1 / 60);
+    // It burns before it goes, by the world's clock: a step of the game is a
+    // good deal less than that while a blast is being looked at slowly.
+    const lit = s.state.time;
+    let steps = 0;
+    const until = (sec) => { for (; s.state.time - lit < sec && steps < 6000; steps++) s.fixedForTest(1 / 60); };
+    until(1);
     const atOneSecond = (s.state.carsBlown || 0) - blownBefore;
-    for (let i = 0; i < 60 * 3; i++) s.fixedForTest(1 / 60);
+    until(4);
     const atFour = (s.state.carsBlown || 0) - blownBefore;
     return {
-      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour,
+      skip: false, shots, dead: car.dead, before: alive, after: s.cars.alive, atOneSecond, atFour, steps, sort: car.sort, sill,
       tallBefore: Math.round(tallBefore * 100) / 100,
       tallAfter: Math.round(s.world.tallestNear(car.x, car.z, 1.2) * 100) / 100,
     };
@@ -1681,10 +1915,14 @@ async function run() {
     car.skip ? car.why : `${car.shots} rounds, ${car.before} to ${car.after} standing`);
   check('and it burns for a couple of seconds before it goes up',
     car.skip || (car.atOneSecond === 0 && car.atFour >= 1),
-    car.skip ? car.why : `${car.atOneSecond} gone after a second, ${car.atFour} after four`);
-  check('and what is left of it is a knee high wreck rather than a car',
-    car.skip || (car.tallBefore > 1.2 && car.tallAfter > 0.2 && car.tallAfter < 1.0),
-    car.skip ? car.why : `${car.tallBefore} m before, ${car.tallAfter} m after`);
+    car.skip ? car.why : `${car.atOneSecond} gone after a second, ${car.atFour} after four, in ${car.steps} steps`);
+  // It used to be crushed to a knee high box. Since phase 162 it is a shell on
+  // its rims with the glass gone, and what stops a shot or a step is its
+  // doors: they end where the windows were, a little under or over a metre by
+  // what sort of car it is.
+  check('and what is left of it is a shell one shoots over the doors of rather than a car',
+    car.skip || (car.tallBefore > 1.2 && car.tallAfter > 0.5 && car.tallAfter <= car.sill && car.tallAfter < car.tallBefore - 0.3),
+    car.skip ? car.why : `${car.tallBefore} m before, ${car.tallAfter} m after, the windows of a ${car.sort} begin at ${car.sill} m`);
 
   // --- and the hole is a hole rather than a picture of one -----------------
   // The shader's punch is one of sixteen marks and goes when the ring comes
@@ -1718,13 +1956,16 @@ async function run() {
     const index = s.world.tileIndex(at.x, at.z);
     const before = s.world.tiles[index] ? s.world.tiles[index].vCount : 0;
     // How many walls stand across the shot at the height it goes in at, and
-    // how near the nearest of them is.
+    // how near the nearest of them is. Only in the plane of that front: the
+    // room behind it has walls of its own, and one of them may be a step in.
     const crossing = (px, py, pz) => {
       let n = 0, near = 99;
       s.world.forEachSegmentTile(px - 5, pz - 5, px + 5, pz + 5, (sg, count) => {
         for (let i = 0; i < count; i++) {
           const o = i * 6;
           if (sg[o + 4] > py || sg[o + 5] < py) continue;
+          const off = (k) => Math.abs((sg[o + k] - solid.x) * solid.nx + (sg[o + k + 1] - solid.z) * solid.nz);
+          if (off(0) > 0.2 || off(2) > 0.2) continue;
           const ex = sg[o + 2] - sg[o], ez = sg[o + 3] - sg[o + 1];
           const len2 = ex * ex + ez * ez || 1;
           let t = ((px - sg[o]) * ex + (pz - sg[o + 1]) * ez) / len2;

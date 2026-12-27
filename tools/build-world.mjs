@@ -27,16 +27,21 @@ import { Terrain } from './terrain.mjs';
 import { fbm2, hashInt } from './noise.mjs';
 import {
   extrudeBuilding, ribbon, groundPolygon, box, ringArea, ringCentroid,
-  orientedBox, ringLength, lampPost, parkedCar, streetBin, bench,
+  orientedBox, ringLength, pointInRing, lampPost, streetBin, bench,
 } from './geometry.mjs';
 import { LANDMARK_BUILDERS } from './landmarks.mjs';
 import { ROAD_WIDTH } from './synth-osm.mjs';
+import { isLined, lanesOf, linesOf, crossings, stretches } from './lines.mjs';
+import { Junctions, rankOf } from './junctions.mjs';
+import { pack, unpack, PACKED } from '../src/shared/pack.js';
+import { isWood, isOpen, woodedShare, plantWoods, areaIndex, area as woodArea, WOODS } from './woods.mjs';
 import {
   TILE_SIZE, VERTEX_STRIDE, POS_SCALE, UV_SCALE, HEIGHT_SCALE,
   COLLISION_GRID, GROUND_SCALE, MAT, SURFACE, FACADE_FLAG, MATERIAL_NAMES,
 } from '../src/shared/constants.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+const WOODS_HEIGHT = WOODS.height;
 const RAW_DIR = path.join(ROOT, 'data', 'raw');
 const OUT_DIR = path.join(ROOT, 'public');
 const INDEX_FILE = path.join(OUT_DIR, 'world.json');
@@ -304,6 +309,17 @@ function buildDistrict(district, overflight = false) {
   let greens = [];
   let rails = [];
   let trees = [];
+  // What the map says is wooded, which parks are mostly trees, and the open
+  // ground inside them: for planting the woods (tools/woods.mjs).
+  const woodAreas = [];
+  const parkAreas = [];
+  const openAreas = [];
+  // A wood's own floor only where this tier draws trees. The woods the build
+  // never read before (natural=wood, and woods mapped as multipolygons) are
+  // most of the forest round the edge of Berlin, and laid as ground in every
+  // tier they put 71 MB on the city (44.5 in the outline tier, 22.2 in the
+  // block tier), which took the site past the gigabyte Pages publishes.
+  const woodFloor = tier.trees > 0;
   let memorials = [];
   let attractions = [];
   let stations = [];
@@ -347,8 +363,18 @@ function buildDistrict(district, overflight = false) {
       }
     } else if (t.natural === 'water' || t.waterway === 'riverbank') {
       for (const o of outers) waterPolys.push({ ring: o, holes: inners, tags: t });
-    } else if (t.leisure === 'park' || t.landuse === 'grass' || t.leisure === 'garden') {
+    } else if (t.leisure === 'park' || t.landuse === 'grass' || t.leisure === 'garden'
+        || (isWood(t) && woodFloor)) {
       for (const o of outers) greens.push({ ring: o, holes: inners, tags: t });
+    }
+    // A wood is very often a multipolygon, with the clearings and the paths
+    // cut out of it as its holes.
+    if (!t.building) {
+      const holesOf = (o) => inners.filter((h) => ringInside(h, o));
+      if (isWood(t)) for (const o of outers) woodAreas.push({ ring: o, holes: holesOf(o) });
+      const share = woodedShare(t);
+      if (share) for (const o of outers) parkAreas.push({ ring: o, holes: holesOf(o), wooded: share, name: t.name });
+      if (isOpen(t)) for (const o of outers) openAreas.push({ ring: o, holes: holesOf(o) });
     }
   }
 
@@ -384,8 +410,16 @@ function buildDistrict(district, overflight = false) {
       }
       continue;
     }
+    if (closed) {
+      const r = ring.slice(0, -1);
+      if (isWood(t)) woodAreas.push({ ring: r, holes: [] });
+      const share = woodedShare(t);
+      if (share) parkAreas.push({ ring: r, holes: [], wooded: share, name: t.name });
+      if (isOpen(t)) openAreas.push({ ring: r, holes: [] });
+    }
     if (t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'grass'
-        || t.landuse === 'forest' || t.landuse === 'meadow' || t.landuse === 'village_green') {
+        || t.landuse === 'forest' || (t.natural === 'wood' && woodFloor)
+        || t.landuse === 'meadow' || t.landuse === 'village_green') {
       if (closed) greens.push({ ring: ring.slice(0, -1), holes: [], tags: t });
       continue;
     }
@@ -427,6 +461,30 @@ function buildDistrict(district, overflight = false) {
   if (ribbons.length) console.log(`water from centrelines: ${ribbons.length} stretches`);
 
   console.log(`features: buildings ${buildings.length}  roads ${roads.length}  areas ${areas.length}  water ${waterPolys.length}  green ${greens.length}  rails ${rails.length}  trees ${trees.length}`);
+
+  // --- woods ----------------------------------------------------------------
+  // The trees are nodes, and in Berlin the nodes are mostly street trees; a
+  // wood is an area, and the build read none of them, so the Tiergarten was a
+  // lawn with a fringe. What the map says is wooded is planted here, on the
+  // whole extract's roads, water and buildings so a tree at the edge of the
+  // district does not stand in a street the next district owns. Only where
+  // this tier draws trees at all.
+  if (tier.trees > 0 && (woodAreas.length || parkAreas.length)) {
+    const water = areaIndex(waterPolys.map((w) => woodArea(w.ring, w.holes || [])));
+    const built = areaIndex(buildings.map((b) => woodArea(b.outer, b.holes || [])), 40);
+    const paved = areaIndex(areas.map((a) => woodArea(a.ring, [])));
+    const sown = plantWoods({
+      woods: woodAreas, parks: parkAreas, open: openAreas,
+      box: { minX: world.minX, minZ: world.minZ, maxX: world.maxX, maxZ: world.maxZ },
+      blocked: (x, z) => water(x, z) || built(x, z) || paved(x, z),
+      nearRoad: roadIndex(roads),
+      trees: trees.map((t) => t.p),
+    });
+    for (const t of sown.planted) trees.push(t);
+    const parkLine = sown.parks.map((pk) => `${pk.name} mapped wood ${Math.round(pk.mapped * 100)}%, open ${Math.round(pk.open * 100)}%, groves on ${Math.round(pk.groves * 100)}% of the rest`).join('; ');
+    console.log(`woods: ${woodAreas.length} areas, ${parkAreas.length} wooded parks; planted ${sown.wood} in woods and ${sown.grove} in groves`
+      + (parkLine ? ` (${parkLine})` : ''));
+  }
 
   // --- the district's own share of it -------------------------------------
   // The extract covers the district plus a margin, so that a wall standing on
@@ -533,8 +591,12 @@ function buildDistrict(district, overflight = false) {
 
   // --- green -------------------------------------------------------------
   for (const g of greens) {
-    groundPolygon(mesh, g.ring, g.holes, MAT.GRASS, yAt, { lift: 0.05, seed: 5 });
+    // A wood has a floor of its own, laid over the park it stands in by more
+    // than the depth buffer can lose at a few hundred metres.
+    if (isWood(g.tags)) groundPolygon(mesh, g.ring, g.holes, MAT.WOODLAND, yAt, { lift: 0.14, seed: 5 });
+    else groundPolygon(mesh, g.ring, g.holes, MAT.GRASS, yAt, { lift: 0.05, seed: 5 });
   }
+
 
   since('parks');
   // --- where a street crosses water ---------------------------------------
@@ -663,20 +725,25 @@ function buildDistrict(district, overflight = false) {
   // carries them, which is both what you want to read and the reason they
   // cost nothing on a city of eighty one of these.
   const streetNames = [];
+  const wide = (r) => { const w = parseLength(r.tags.width); return Number.isFinite(w) && w > 1 ? w : (ROAD_WIDTH[r.tags.highway] || 6); };
+  const footway = (r) => ['footway', 'path', 'cycleway', 'steps'].includes(r.tags.highway);
+  // The ones with cars on them, what is painted on each, and where they meet.
+  const streets = new Map(roads.filter((r) => !footway(r)).map((r, no) => [r, { line: r.line, half: wide(r) / 2, rank: rankOf(r.tags.highway), no, mat: roadMaterial(r.tags), paint: null }]));
+  if (tierIndex < 4) {
+    const lined = [...streets].filter(([r, s]) => s.mat === MAT.ASPHALT && isLined(r.tags)), zones = crossings(lined.map(([, s]) => s));
+    lined.forEach(([r, s], i) => { s.paint = stretches(linesOf(r.tags, s.half * 2), zones[i], s.line); });
+  }
+  const meet = new Junctions([...streets.values()], tier.kerbs);
   for (const r of roads) {
     const cls = r.tags.highway;
-    const explicit = parseLength(r.tags.width);
-    const width = Number.isFinite(explicit) && explicit > 1 ? explicit : (ROAD_WIDTH[cls] || 6);
-    const mat = roadMaterial(r.tags);
-    const isFoot = cls === 'footway' || cls === 'path' || cls === 'cycleway' || cls === 'steps';
-    const lift = isFoot ? 0.06 : 0.0;
-    ribbon(mesh, r.line, width / 2, mat, yAt, { lift, flags: 0, seed: hashInt(Math.round(r.line[0][0]), Math.round(r.line[0][1])) & 255 });
-    if (!isFoot && tier.kerbs) {
+    const width = wide(r);
+    const isFoot = footway(r), s = streets.get(r);
+    const seed = hashInt(Math.round(r.line[0][0]), Math.round(r.line[0][1])) & 255;
+    if (isFoot) ribbon(mesh, r.line, width / 2, roadMaterial(r.tags), yAt, { lift: 0.06, seed });
+    else {
+      meet.drive(mesh, s, yAt, { seed });
       // Kerb and pavement either side.
-      for (const side of [-1, 1]) {
-        const off = offsetLine(r.line, (width / 2 + 1.6) * side);
-        ribbon(mesh, off, 1.7, MAT.PAVEMENT, yAt, { lift: 0.12 });
-      }
+      if (tier.kerbs) for (const side of [-1, 1]) meet.walk(mesh, s, side, yAt);
     }
     roadMetres += polylineLength(r.line);
     roadPoints += r.line.length;
@@ -692,6 +759,11 @@ function buildDistrict(district, overflight = false) {
         pts: simplify(r.line, 1.5).flatMap((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]),
       };
       if (r.tags.name) line.n = r.tags.name;
+      // How many lanes one can see on it, and which way one may drive if only one:
+      // the traffic keeps to both.
+      const lanes = lanesOf(r.tags, width);
+      if (s.paint) line.l = lanes.n;
+      if (lanes.one) line.one = r.tags.oneway === '-1' ? -1 : 1;
       roadLines.push(line);
       if (r.tags.name) streetNames.push(...streetLabels(r.tags.name, r.line, cls));
     }
@@ -867,8 +939,9 @@ function buildDistrict(district, overflight = false) {
             if (clear(px, pz) && room(px, pz, 2.5)) {
               keep(px, pz, 2.5);
               const g = yAt(px, pz);
-              parkedCar(mesh, px, g, pz, yaw,
-                { seed: hashInt(Math.round(px), Math.round(pz)) & 255 });
+              // Four walls to bump into and a line in the list: the car itself
+              // is put there by the game (src/engine/unpark.js), which used to
+              // begin by striking out the boxes this drew.
               pushBoxCollision(collision, px, pz, yaw, 1.78, 4.3, g, g + 1.5);
               carList.push([round2(px), round2(pz), Math.round(yaw * 100) / 100]);
               props++; cars++;
@@ -1048,6 +1121,14 @@ function buildDistrict(district, overflight = false) {
     const [mx, mz] = ringCentroid(b.outer);
     marks.push({ b, outer: b.outer, cx: mx, cz: mz, area: ringArea(b.outer) });
   }
+  // How each of them lies on the map, from its middle, in tenths of a metre:
+  // the builders are drawn to these and tested on them.
+  if (!overflight) {
+    for (const k of marks) {
+      console.log(`outline of ${k.b.tags['spreefall:landmark'] || k.b.tags['spreefall:kind']} at ${k.cx.toFixed(1)},${k.cz.toFixed(1)}: `
+        + k.outer.map(([x, z]) => `${Math.round((x - k.cx) * 10)},${Math.round((z - k.cz) * 10)}`).join(' '));
+    }
+  }
   for (const b of buildings) {
     const ring = b.outer;
     if (ring.length < 3) continue;
@@ -1089,12 +1170,13 @@ function buildDistrict(district, overflight = false) {
     if (builder) {
       const built = builder(mesh, ring, base, {
         h: height, w: 0, d: 0, lat: cz, material: tags['building:material'], key: lmKey,
+        holes: b.holes, fine: !overflight,
       });
       // A landmark that is not solid all through, the Gate with its passages,
       // says where it is; anything else is solid to its outline.
       if (built && built.solid) {
         for (const r of built.solid) pushFootprintCollision(collision, r, base - 1, built.top, SURFACE.STONE);
-        if (built.over) pushFootprintCollision(collision, ring, built.over.from, built.over.to, SURFACE.STONE);
+        for (const o of built.over || []) pushFootprintCollision(collision, o.ring, o.from, o.to, SURFACE.STONE);
       } else {
         pushFootprintCollision(collision, ring, base - 1, base + height, SURFACE.STONE);
       }
@@ -1266,7 +1348,11 @@ function buildDistrict(district, overflight = false) {
     if (x < world.minX || x > world.maxX || z < world.minZ || z > world.maxZ) continue;
     const h = hashInt(Math.round(x * 8), Math.round(z * 8));
     const isLinden = t.tags['spreefall:row'] === 'linden';
-    const height = isLinden ? 13 + (h & 31) / 31 * 4 : 7 + (h & 63) / 63 * 9;
+    // A planted wood is grown trees, tall enough that their crowns meet.
+    const planted = !!t.tags['spreefall:fill'];
+    const height = isLinden ? 13 + (h & 31) / 31 * 4
+      : planted ? WOODS_HEIGHT[0] + (h & 63) / 63 * (WOODS_HEIGHT[1] - WOODS_HEIGHT[0])
+        : 7 + (h & 63) / 63 * 9;
     treeList.push({
       x: Math.round(x * 16) / 16,
       y: Math.round(yAt(x, z) * 16) / 16,
@@ -1379,10 +1465,18 @@ function buildDistrict(district, overflight = false) {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const binName = `world-${district.id}${suffix}.bin`;
   const jsonName = `world-${district.id}${suffix}.json`;
-  fs.writeFileSync(path.join(OUT_DIR, binName), bundle.buffer);
+  // Packed, and unpacked again to see that nothing has been lost.
+  manifest.packed = PACKED;
+  manifest.bytes = bundle.buffer.length;
+  const flat = new Uint8Array(bundle.buffer.length);
+  flat.set(bundle.buffer);
+  const packed = pack(flat, manifest);
+  if (Buffer.compare(Buffer.from(unpack(packed, manifest).buffer), bundle.buffer)) throw new Error(`${binName} does not come out of its packing as it went in`);
+  const zipped = zlib.gzipSync(packed, { level: 9 });
+  fs.writeFileSync(path.join(OUT_DIR, binName), zipped);
   fs.writeFileSync(path.join(OUT_DIR, jsonName), JSON.stringify(manifest));
 
-  const binBytes = bundle.buffer.length;
+  const binBytes = zipped.length;
   const jsonBytes = fs.statSync(path.join(OUT_DIR, jsonName)).size;
   const gz = gzipSize(path.join(OUT_DIR, binName)) + gzipSize(path.join(OUT_DIR, jsonName));
 
@@ -1403,6 +1497,7 @@ function buildDistrict(district, overflight = false) {
     console.log(`bytes           vertices ${kb(sp.vertices)}, indices ${kb(sp.indices)}, `
       + `height fields ${kb(sp.grids)}, walls ${kb(sp.segments)}, trees ${kb(sp.trees)}, `
       + `footsteps ${kb(sp.surface)}`);
+    console.log(`in memory       ${(flat.length / 1e6).toFixed(2)} MB`);
     console.log(`max tile        ${bundle.maxTileKB.toFixed(1)} kB, ${bundle.maxTileTris} triangles`);
     console.log(`mean tile       ${bundle.meanTileKB.toFixed(1)} kB`);
     console.log(`built in        ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -1415,7 +1510,7 @@ function buildDistrict(district, overflight = false) {
     // is the same place and is not worked out twice.
     updateVariant(district, {
       bin: binName, json: jsonName,
-      bytes: binBytes + jsonBytes, gzip: gz,
+      bytes: binBytes + jsonBytes, gzip: gz, held: flat.length,
       tier: tierIndex, triangles: mesh.triangleCount,
     });
     reportBuild();
@@ -1425,7 +1520,9 @@ function buildDistrict(district, overflight = false) {
   updateIndex(district, {
     name, tier: district.tier,
     bin: binName, json: jsonName,
-    bytes: binBytes + jsonBytes, gzip: gz,
+    // What lies on the server, what comes down, and what it is in memory once
+    // it has been unpacked, which is what the game has to keep an eye on.
+    bytes: binBytes + jsonBytes, gzip: gz, held: flat.length,
     tiles: bundle.tiles.length, nonEmpty: bundle.nonEmpty,
     triangles: mesh.triangleCount,
     buildings: buildingCount,
@@ -2345,18 +2442,6 @@ export function markBuildingParts(list, buildable = () => true) {
   return taken;
 }
 
-function pointInRing(x, z, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    if ((a[1] > z) !== (b[1] > z)) {
-      const xx = a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-      if (x < xx) inside = !inside;
-    }
-  }
-  return inside;
-}
-
 function polylineLength(pts) {
   let s = 0;
   for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -2475,9 +2560,12 @@ function pushBoxCollision(collision, x, z, yaw, wide, long, base, top) {
   pushFootprintCollision(collision, ring, base, top, SURFACE.STONE);
 }
 
-function pushFootprintCollision(collision, ring, base, top, surface) {
+/** The walls round a plan, from one height to another; two corners are the edge of a floor. */
+export function pushFootprintCollision(collision, ring, base, top, surface) {
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[j], b = ring[i];
+    // Two corners are a line, and there is no way back along it.
+    if (i === 1 && ring.length === 2) break;
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) continue;
     collision.push({ x1: a[0], z1: a[1], x2: b[0], z2: b[1], base, top, surface });
   }
@@ -2644,7 +2732,7 @@ function buildLandmarkCards(attractions, landmarkIndex) {
 // ---------------------------------------------------------------------------
 // Tiling and binary packing
 
-function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid = COLLISION_GRID) {
+export function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid = COLLISION_GRID) {
   const tileCountX = Math.ceil(world.width / TILE_SIZE);
   const tileCountZ = Math.ceil(world.depth / TILE_SIZE);
   const tileOf = (x, z) => {
@@ -2709,27 +2797,35 @@ function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid =
 
       if (list && list.length) {
         nonEmpty++;
+        // A corner goes in once for every way its chart is written down there.
         const remap = new Map();
         const order = [];
-        for (const i of list) {
+        const keys = new Array(list.length * 3);
+        list.forEach((i, n) => {
+          const [a, b, c] = [tri[i], tri[i + 1], tri[i + 2]];
+          const moved = (torn(mesh.u[a], mesh.u[b], mesh.u[c]) ? 1 : 0) + (torn(mesh.v[a], mesh.v[b], mesh.v[c]) ? 2 : 0);
           for (let k = 0; k < 3; k++) {
-            const v = tri[i + k];
-            if (!remap.has(v)) { remap.set(v, order.length); order.push(v); }
+            const key = keys[n * 3 + k] = tri[i + k] * 4 + moved;
+            if (!remap.has(key)) { remap.set(key, order.length); order.push(key); }
           }
-        }
-        const vcount = order.length;
-        const vbuf = Buffer.alloc(vcount * VERTEX_STRIDE);
+        });
+        const vbuf = Buffer.alloc(order.length * VERTEX_STRIDE);
         let minY = Infinity, maxY = -Infinity;
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-        for (let k = 0; k < vcount; k++) {
-          const v = order[k];
+        // Corners that come out the same to the last byte are one corner. More
+        // than a quarter of them do: every wall, kerb and lid is laid flat by
+        // flat, and each brings its own four. Nothing one can see hangs on it.
+        const met = new Map();
+        let vcount = 0;
+        for (let k = 0; k < order.length; k++) {
+          const v = order[k] >> 2, moved = order[k] & 3;
           const lx = mesh.px[v] - originX;
           const ly = mesh.py[v];
           const lz = mesh.pz[v] - originZ;
           if (ly < minY) minY = ly; if (ly > maxY) maxY = ly;
           if (lx < minX) minX = lx; if (lx > maxX) maxX = lx;
           if (lz < minZ) minZ = lz; if (lz > maxZ) maxZ = lz;
-          const o = k * VERTEX_STRIDE;
+          const o = vcount * VERTEX_STRIDE;
           vbuf.writeInt16LE(clampI16(Math.round(lx * POS_SCALE)), o);
           vbuf.writeInt16LE(clampI16(Math.round(ly * POS_SCALE)), o + 2);
           vbuf.writeInt16LE(clampI16(Math.round(lz * POS_SCALE)), o + 4);
@@ -2737,36 +2833,41 @@ function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid =
           vbuf.writeInt8(clampI8(Math.round(mesh.ny[v] * 127)), o + 7);
           vbuf.writeInt8(clampI8(Math.round(mesh.nz[v] * 127)), o + 8);
           vbuf.writeInt8(clampI8(Math.round((mesh.ao[v] / 255) * 127)), o + 9);
-          vbuf.writeUInt16LE(clampU16(Math.round(wrapUv(mesh.u[v]) * UV_SCALE)), o + 10);
-          vbuf.writeUInt16LE(clampU16(Math.round(wrapUv(mesh.v[v]) * UV_SCALE)), o + 12);
+          vbuf.writeInt16LE(onChart(mesh.u[v] + (moved & 1 ? CHART / 2 : 0)), o + 10);
+          vbuf.writeInt16LE(onChart(mesh.v[v] + (moved & 2 ? CHART / 2 : 0)), o + 12);
           vbuf.writeUInt8(mesh.mat[v] & 255, o + 14);
           vbuf.writeUInt8(mesh.seed[v] & 255, o + 15);
           vbuf.writeUInt8(Math.min(255, mesh.levels[v]) & 255, o + 16);
           vbuf.writeUInt8(mesh.flags[v] & 255, o + 17);
           vbuf.writeUInt16LE(clampU16(Math.round(mesh.hgt[v] * HEIGHT_SCALE)), o + 18);
+          const what = vbuf.toString('latin1', o, o + VERTEX_STRIDE), known = met.get(what);
+          if (known === undefined) met.set(what, vcount++);
+          remap.set(order[k], known ?? vcount - 1);
         }
         const use32 = vcount > 65535;
         const ibuf = Buffer.alloc(list.length * 3 * (use32 ? 4 : 2));
         let ip = 0;
-        for (const i of list) {
-          for (let k = 0; k < 3; k++) {
-            const li = remap.get(tri[i + k]);
+        for (let n = 0; n < keys.length; n += 3) {
+          const a = remap.get(keys[n]), b = remap.get(keys[n + 1]), c = remap.get(keys[n + 2]);
+          if (a === b || b === c || c === a) continue;   // too thin to be told from a line
+          for (const li of [a, b, c]) {
             if (use32) { ibuf.writeUInt32LE(li, ip); ip += 4; }
             else { ibuf.writeUInt16LE(li, ip); ip += 2; }
           }
         }
+        const ran = ip / (use32 ? 4 : 2), vbytes = vbuf.subarray(0, vcount * VERTEX_STRIDE), ibytes = ibuf.subarray(0, ip);
         rec.vOff = offset; rec.vCount = vcount;
-        chunks.push(vbuf); offset += vbuf.length;
-        spend.vertices += vbuf.length;
-        rec.iOff = offset; rec.iCount = list.length * 3; rec.i32 = use32 ? 1 : 0;
-        chunks.push(ibuf); offset += ibuf.length;
-        spend.indices += ibuf.length;
-        rec.tris = list.length;
+        chunks.push(vbytes); offset += vbytes.length;
+        spend.vertices += vbytes.length;
+        rec.iOff = offset; rec.iCount = ran; rec.i32 = use32 ? 1 : 0;
+        chunks.push(ibytes); offset += ibytes.length;
+        spend.indices += ibytes.length;
+        rec.tris = ran / 3;
         rec.min = [round2(minX), round2(minY), round2(minZ)];
         rec.max = [round2(maxX), round2(maxY), round2(maxZ)];
         if (maxY > tallest) tallest = maxY;
-        bytesThisTile += vbuf.length + ibuf.length;
-        if (list.length > maxTileTris) maxTileTris = list.length;
+        bytesThisTile += vbytes.length + ibytes.length;
+        if (rec.tris > maxTileTris) maxTileTris = rec.tris;
       } else {
         rec.vOff = offset; rec.vCount = 0; rec.iOff = offset; rec.iCount = 0; rec.i32 = 0; rec.tris = 0;
         rec.min = [0, 0, 0]; rec.max = [TILE_SIZE, 1, TILE_SIZE];
@@ -2845,13 +2946,15 @@ function tileAndPack(mesh, collision, trees, world, terrain, surfaceGrid, grid =
 function clampI16(v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
 function clampU16(v) { return v < 0 ? 0 : v > 65535 ? 65535 : v; }
 function clampI8(v) { return v < -128 ? -128 : v > 127 ? 127 : v; }
-function wrapUv(v) {
-  // uv is a metre run, which can be negative or very long. Wrap into 0..2048 so
-  // it survives the uint16, and keep the phase so tiling patterns line up.
-  const period = 2048;
-  let x = v % period;
-  if (x < 0) x += period;
-  return x;
-}
+
+// A chart is in metres, either side of nought and up to kilometres long. What
+// goes into sixteen bits of it is 2048 m, half of them below nought.
+const CHART = 65536 / UV_SCALE;
+export const onChart = (v) => clampI16(Math.round((v - CHART * Math.floor(v / CHART + 0.5)) * UV_SCALE));
+/**
+ * Whether the chart starts over between the corners of a triangle, which would
+ * have all of it pass by on one face. Such a one is moved by half a turn.
+ */
+export const torn = (a, b, c) => { const n = (v) => Math.floor(v / CHART + 0.5); return n(a) !== n(b) || n(b) !== n(c); };
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

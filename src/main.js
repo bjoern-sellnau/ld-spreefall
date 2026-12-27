@@ -2,13 +2,19 @@
 
 import { createContext } from './engine/gl.js';
 import { World, tileMesh } from './engine/world.js';
+import { openNear } from './engine/outlines.js';
 import { TileManager } from './engine/tiles.js';
+import { Pavement } from './engine/pavement.js';
 import { Camera } from './engine/camera.js';
 import { Input } from './engine/input.js';
 import { CharacterController } from './engine/controller.js';
 import { Loop } from './engine/loop.js';
+import { FrameGate } from './engine/gate.js';
 import { clamp } from './engine/math.js';
 import { Renderer, QUALITY } from './render/renderer.js';
+import { startTier, afterFrames, medianMs, JUDGE } from './render/tiers.js';
+import { Graphics } from './render/graphics.js';
+import { GraphicsPage } from './ui/graphicspage.js';
 import { Landmarks } from './game/landmarks.js';
 import { Minimap } from './game/minimap.js';
 import { Audio } from './game/audio.js';
@@ -23,7 +29,7 @@ import { Combat, COMBAT, DIFFICULTY } from './game/combat.js';
 import { Effects } from './game/effects.js';
 import { Weather, WEATHER, KINDS as WEATHER_KINDS, RANDOM as WEATHER_RANDOM } from './game/weather.js';
 import { Extreme, EXTREME, EXTREME_KINDS, warningText, strength as extremeStrength } from './game/extreme.js';
-import { SHELTERS, sheltersOf, covers, sheltersNearest, standIn, hurtShelter } from './game/shelters.js';
+import { SHELTERS, sheltersOf, roomFor, covers, placesFor, hurtShelter } from './game/shelters.js';
 import { Projectiles, PROJECTILE } from './game/projectiles.js';
 import { throwArc, THROW as THROW_SPEC } from './game/throwarc.js';
 import { ArcView } from './ui/arcview.js';
@@ -37,11 +43,10 @@ import { CHASSIS, mechKey } from './game/chassis.js';
 import { Onslaught, ONSLAUGHT, pickStrike } from './game/onslaught.js';
 import { Ultra, ULTRA, ULTRA_STATE, VOID_STORM } from './game/ultra.js';
 import { Gibs } from './game/gibs.js';
-import { Cars, CAR_HEALTH } from './game/cars.js';
+import { Cars, CAR_HEALTH, holeIn } from './game/cars.js';
+import { TAXI_PAINT, carOf, hullOf, plateOf, sheetOf } from './game/coaches.js';
 import { Trains, TRAIN } from './game/trains.js';
-import { bakeCrush } from './game/bake.js';
-import { fineGround, fineWalls, fineWallsByTile, holeInWall } from './game/remesh.js';
-import { Demolition, DEMO, bite, craterAt } from './game/demolition.js';
+import { Demolition, DEMO, craterAt, rehearse } from './game/demolition.js';
 import { Travel, TRAVEL } from './game/travel.js';
 import { Cinema, CINEMA } from './game/cinema.js';
 import { Fires } from './game/fires.js';
@@ -52,16 +57,18 @@ import { Vehicles, VEHICLE } from './game/vehicles.js';
 import { BROKE, DENTS, engineState } from './game/dents.js';
 import { Mechs, MECH, ARMS, MECH_PITCH, TITANFALL } from './game/mechs.js';
 import { MACHINE_MUZZLE } from './render/actors.js';
+import { CAST } from './render/rigs.js';
 import { HealthBars } from './ui/healthbars.js';
 import { CompassBar, bearing, distanceLabel } from './ui/compassbar.js';
-import { loadBuildLine } from './ui/version.js';
+import { buildLine, loadBuild } from './ui/version.js';
+import { addSwitch } from './ui/versions.js';
 import { CockpitHud, project as projectPoint, glassClip } from './ui/cockpit.js';
 import { Visor, VISOR } from './ui/visor.js';
 import { Campaign, OPS, SITE } from './game/campaign.js';
 import { Tactics, TACTICS, campSpot } from './game/tactics.js';
 import { CONVOY, planRoute, follow, onRoad, headingTo, wrap } from './game/convoy.js';
 import { Grab, GRAB } from './game/grab.js';
-import { fromBehind, punchCombo, batonCount, moveCurve } from './game/melee.js';
+import { fromBehind, punchCombo, batonCount } from './game/melee.js';
 import { Grime, GRIME } from './ui/grime.js';
 import { Nanosuit, SUIT } from './game/nanosuit.js';
 import { BACKDOOR, Phone, profileFor, pickTarget } from './game/backdoor.js';
@@ -70,7 +77,7 @@ import {
   junctionsOf, mastsOf, lightAt,
 } from './game/traffic.js';
 import { CITY, pipesOf, pipeStep, pipeState, pipeReady, blastOn, Blackout, furnitureOf, boxState, boxReady,
-  boxStep, zapOn, atmCash, atmState, atmReady, atmStep, bollardsOf, postsOf, bollardStep, intoBollards, postsUnder } from './game/city.js';
+  boxStep, zapOn, atmCash, atmState, atmReady, atmStep, bollardsOf, postsOf, bollardStep, intoBollards, postsUnder, carryOver, carryJunctions } from './game/city.js';
 import { CRIME, newCrime, crimeStep, crimeRecord, repFor, stopped as crimeStopped } from './game/crime.js';
 import { CEPH, makeGrunt } from './game/demons.js';
 import { DEMON, GAZER, DEMON_LEVEL, makeDemon, makeGazer } from './game/demons.js';
@@ -78,6 +85,8 @@ import { Slayer, SLAYER } from './game/slayer.js';
 import { PLAYER, SPAWN, SURFACE, VERTEX_STRIDE, POS_SCALE, FACADE_FLAG } from './shared/constants.js';
 import { TOUCH, lookGain } from './game/touch.js';
 import { TouchPad, touchMap } from './ui/touchpad.js';
+import { heldAt } from './render/held.js';
+import { InHands } from './render/inhands.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -122,6 +131,7 @@ const el = {
   modeNote: $('modenote'), timePick: $('timepick'),
   newGame: $('newgame'), buildLine: $('buildline'), modeName: $('modename'), diffBlock: $('diffblock'),
   pause: $('pause'), pauseResume: $('pauseresume'), pauseMenu: $('pausemenu'),
+  gfx: $('gfx'), titleGfx: $('titlegfx'), pauseGfx: $('pausegfx'),
   cheatTod: $('cheattod'), cheatTodLabel: $('cheattodlabel'),
   weatherChips: $('weatherchips'), weatherLabel: $('weatherlabel'),
   extremeChips: $('extremechips'), extremeLabel: $('extremelabel'),
@@ -186,14 +196,6 @@ const FUSION = {
   fuse: 2.6, fuseOwn: 5.0,
   splash: { radius: 46, damage: 1100, burst: 7, fusion: true },
 };
-
-// Where the weapon sits relative to the eye, in metres and radians. Hip fire
-// holds it down and to the right, far enough forward that the receiver is not
-// pressed into your face. Aiming slides the sight onto the centre line, which
-// is what the narrowed field of view is actually for: the post at local y
-// 0.088 has to come down to zero, so the aim pose carries that offset.
-const VM_HIP = { x: 0.225, y: -0.150, z: -0.460, pitch: -0.015, yaw: 0.135, roll: 0.050 };
-const VM_AIM = { x: 0.000, y: -0.089, z: -0.330, pitch: 0.000, yaw: 0.000, roll: 0.000 };
 
 const isTouch = matchMedia('(hover: none) and (pointer: coarse)').matches;
 
@@ -260,9 +262,17 @@ async function main() {
     : '';
 
   const tiles = new TileManager(gl, world);
+  // What was set on the graphics page the last time.
+  let kept = null;
+  try { kept = window.localStorage; } catch { /* a browser that keeps nothing */ }
+  const graphics = new Graphics(kept);
+  // A phone starts a tier or two down, a strong card at the top; the first
+  // seconds of frames take it lower if they are slow, anywhere.
+  const firstTier = () => startTier({ card: caps.renderer, touch: isTouch, phone: TOUCH.phone.quality, chosen: graphics.known(caps.renderer) });
   let renderer;
   try {
-    renderer = new Renderer(gl, caps, world, tiles);
+    renderer = new Renderer(gl, caps, world, tiles, firstTier());
+    graphics.tell(renderer);
   } catch (err) {
     fatal('A shader failed to build.', err.message);
     return;
@@ -273,9 +283,6 @@ async function main() {
   const input = new Input(el.canvas);
   // A drag turns you less the further the sight is zoomed in.
   input.touchGain = () => lookGain(camera.fov);
-  // A phone starts a tier down; the first seconds of frames take it lower
-  // still if they are slow, as they do anywhere.
-  if (isTouch) renderer.setQuality(TOUCH.phone.quality);
   const landmarks = new Landmarks(m, el.cards, showCompletion);
   const minimap = new Minimap(el.minimap, world, landmarks);
   const audio = new Audio(world);
@@ -328,77 +335,54 @@ async function main() {
   const reflex = new Reflex();
   reflex.drainScale = combat.rules.reflexDrain;
   soldiers = new Soldiers(world);
+  // Feet go on the street one sees, which is not quite where the game has it.
+  const pavement = new Pavement(world);
+  renderer.actors.crowd.over = (x, z) => pavement.over(x, z);
+  renderer.actors.crowd.ground = (x, z) => world.groundHeight(x, z) + pavement.over(x, z);
+  soldiers.headOf = (s, into) => renderer.actors.crowd.headOf(s, into);
   const jets = new Jets(world);
   jets.accuracyScale = combat.rules.enemyAccuracy;
   const pickups = new Pickups(world);
   const cheats = new Cheats();
   const gibs = new Gibs(world);
   const cars = new Cars(world);
+  const carpark = renderer.actors.carpark;
+  carpark.parked = () => cars.list;
+  carpark.ground = renderer.actors.crowd.ground;
+  // Only near by: nobody sees what a stone lies in three streets off, and whoever asks has it worked out.
+  gibs.over = (x, z) => (Math.abs(x - player.x) < 90 && Math.abs(z - player.z) < 90 ? pavement.over(x, z) : 0);
   const trains = new Trains(world);
   const demolition = new Demolition(world, shielded);
   demolition.inField = (x, z) => combat.inField(x, z);
   // A finished site that reaches into the field while it is open is not
   // baked yet: baked, what it did to the memorial could not be taken back.
   demolition.holdBake = (site) => combat.fieldOpen && reachesField(site);
-  // A ruin that has stopped moving is written into the city's own bytes, and
-  // the card needs the new ones. Nothing else changes: the same ruin, drawn
-  // from the buffers instead of from a uniform slot, which is then free for
-  // the next explosion somewhere else entirely.
+  // What falls and what lies about has buffers of its own on the card.
+  demolition.attach(renderer.wreck);
+  // A tile that something has happened in is put together again, out of what
+  // it was and what has gone from it, and goes to the card in the place of
+  // the old one. It is also drawn once more inside out, which is what one
+  // sees through a gap where no room was put behind it.
   demolition.onBaked = (indices) => {
-    tiles.refresh(indices);
-    // A ruin written into the bytes is still a ruin with holes in it.
-    for (const i of indices) renderer.scarredTiles.add(i);
+    for (const i of indices) { tiles.remesh(i); renderer.scarredTiles.add(i); }
   };
-  // And the city remembers it. The bytes a ruin was written into are thrown
-  // away when the district is unloaded, so the record goes to the world,
-  // which puts it back the next time the district is loaded.
+  // And the city remembers its holes. The ground they were cut into is thrown
+  // away when the district is unloaded, so the record goes to the world, which
+  // puts it back the next time the district is loaded. What has gone from the
+  // houses the demolition keeps itself, room by room.
   demolition.onScar = (scar) => world.recordScar(scar);
 
-  // A crater needs vertices inside it to move, and the ground is a quad grid
-  // at 12.5 m in the middle of town. Before anything is displaced the ground
-  // around the hole is cut down to three metres an edge, which is finer than
-  // the collision field it has to agree with, and the tiles that changed go
-  // back to the card. The worked area is wider than the crater's own reach so
-  // that the join between cut and uncut ground sits where nothing moves.
-  //
-  // How fine depends on the hole. The collision is the bowl itself, so the
-  // picture has to be close to it everywhere, and a flat piece across a
-  // curved bowl is furthest out in the middle, by about an eighth of its
-  // edge squared times the curvature there. Keeping that under fifteen
-  // centimetres is an edge of a metre in a rocket's hole and three in a
-  // warhead's; three everywhere left the middle of a small crater a metre
-  // shallower in the picture than underfoot, which is standing inside the
-  // ground and looking out of the bottom of the map.
-  demolition.onCrater = (site) => {
-    const reach = site.craterRadius * DEMO.rimOut + 6;
-    const edge = Math.max(0.7, Math.min(3.0,
-      site.craterRadius * Math.sqrt(0.1 / Math.max(0.05, site.depth))));
-    const changed = fineGround(world, site.x, site.z, reach, edge);
-    if (changed.length) tiles.refresh(changed);
-  };
-
   /**
-   * Puts the ruins back in a district that has just been loaded.
+   * Puts back what has happened in a district that has just been loaded: the
+   * rooms that are missing, the rubble and what lies on it, and the holes in
+   * the street.
    *
-   * Everything about a finished ruin is in eight numbers, and replaying them
-   * is the same code the live collapse ends with, so what you walk back into
-   * is what you left: same cut, same heap, same crater.
-   *
-   * @param {string} id the district
+   * @param {object} district as it came out of the file
    */
-  function restoreScars(id) {
-    const list = world.scarsFor(id);
-    if (!list.length) return 0;
-    const touched = new Set();
-    for (const scar of list) {
-      // Cut the same way it was the first time, so the ruin replayed is
-      // the ruin that was left.
-      refineSite({ ...scar });
-      for (const i of demolition.replay(scar)) touched.add(i);
-      scarTiles(scar.x, scar.z, scar.radius);
-    }
-    if (touched.size) tiles.refresh([...touched]);
-    return list.length;
+  function restoreScars(district) {
+    const list = world.scarsFor(district.id);
+    for (const scar of list) demolition.replay(scar);
+    return demolition.restore(district.indices) + list.length;
   }
   // A tree that has burnt down is struck off the tile it stood in, and that
   // tile's instance buffer is built again without it. It does not come back
@@ -432,13 +416,13 @@ async function main() {
   // body in the city is asked, the nearest one wins, and the answer says what
   // kind it is: the gun on a tank reads that to decide what to damage, and
   // without it a shell went through a soldier and did nothing at all.
-  projectiles.hitActors = (x, y, z, dx, dy, dz, maxT) => {
+  projectiles.hitActors = (x, y, z, dx, dy, dz, maxT, from = null) => {
     let best = null;
     const take = (hit, kind, target) => {
       if (!hit || !target || hit.t > maxT) return;
       if (!best || hit.t < best.t) best = { t: hit.t, kind, target, core: !!hit.core };
     };
-    const vHit = vehicles.raycast(x, y, z, dx, dy, dz, maxT);
+    const vHit = vehicles.raycast(x, y, z, dx, dy, dz, maxT, from);
     take(vHit, 'vehicle', vHit && vHit.target);
     const d = drones.raycast(x, y, z, dx, dy, dz, maxT);
     take(d, 'drone', d && d.drone);
@@ -509,6 +493,10 @@ async function main() {
       }
     }
   }
+
+  // Somebody on a roof, in an aircraft or in version 1, which has the landmarks
+  // elsewhere, can be over what is a house here, and the link says only where.
+  if (deepLink) Object.assign(spawn, openNear(world, spawn.x, spawn.z));
 
   renderer.timeOfDay = spawn.tod;
   renderer.dayOfYear = spawn.doy;
@@ -587,8 +575,9 @@ async function main() {
     nukeRainTimer: 4,
     flash: 0,
     flashTint: null,
-    autoQualityDone: false,
+    autoQualityDone: !!graphics.tier,
     frameSamples: [],
+    frameWatch: 0,
     lastGround: true,
     // What you are sitting in, if anything. A vehicle drives and a mech
     // walks, and they are different enough to be two fields rather than one
@@ -657,7 +646,7 @@ async function main() {
     const acts = bd && state.hackTarget ? hacksFor(state.hackTarget) : [];
     return {
       playing, intro: state.mode === 'intro', cinema: state.mode === 'cinema',
-      vehicle: v ? (v.spec.kind === 'air' ? 'air' : 'ground') : null,
+      vehicle: v ? (v.spec.kind !== 'air' ? 'ground' : (v.spec.stall !== undefined ? 'jet' : 'heli')) : null,
       mech: !!m, suit: suited(), backdoor: bd, bow: !!weapon.spec.heads,
       charges: projectiles.active.some((b) => b.kind === 'c4' || b.kind === 'duck')
         || vehicles.active.some((x) => x.bomb && x.bomb.kind === 'remote'),
@@ -728,19 +717,16 @@ async function main() {
     el.hitmarker.classList.add('on');
   }
 
+  const inHands = new InHands(renderer.actors.rack);
+
   /** Where the muzzle is in the world, for tracers and for the flash. */
   function muzzlePoint(from, side = 1) {
-    // Hip fire holds the barrel down and right; the aim blend brings it back
-    // onto the centre line, so the tracer agrees with what you can see.
+    // Where it is in the picture. What has no muzzle, or is not drawn yet,
+    // shoots from down and right of the eye, or from the middle, aiming.
     const off = 1 - weapon.aimBlend;
-    return {
-      x: from.x + camera.right[0] * 0.09 * off * side + camera.up[0] * (-0.13 - 0.03 * off)
-        + camera.forward[0] * 0.55,
-      y: from.y + camera.right[1] * 0.09 * off * side + camera.up[1] * (-0.13 - 0.03 * off)
-        + camera.forward[1] * 0.55,
-      z: from.z + camera.right[2] * 0.09 * off * side + camera.up[2] * (-0.13 - 0.03 * off)
-        + camera.forward[2] * 0.55,
-    };
+    const [x, y, z] = inHands.muzzle(side, camera.fov) || [0.09 * off * side, -0.13 - 0.03 * off, -0.55];
+    const at = (k) => camera.right[k] * x + camera.up[k] * y - camera.forward[k] * z;
+    return { x: from.x + at(0), y: from.y + at(1), z: from.z + at(2) };
   }
 
   weapon.onFire = (shot) => {
@@ -753,6 +739,7 @@ async function main() {
       state.akimboLeft = !state.akimboLeft;
       state.akimboShots = (state.akimboShots || 0) + 1;
       if (state.akimboLeft) state.akimboLefts = (state.akimboLefts || 0) + 1;
+      inHands.shot(state.akimboLeft, state.time);
     }
     if (first) {
       audio.gunshot(spec.sound);
@@ -939,8 +926,9 @@ async function main() {
   // flamethrower so much a second, an arrow or a saw blade a little, and the
   // quake hammer a blast of its own. round, pierce: the share of a round;
   // radius: how far a hit spreads; stream: a second of the flamethrower;
-  // arrow, saw: one of each.
-  const WALL = { round: 0.3, pierce: 0.8, radius: 1.5, stream: 35, arrow: 25, saw: 45 };
+  // arrow, saw: one of each; bounce: the share of its charge that a bolt of
+  // plasma leaves where it comes off a wall.
+  const WALL = { round: 0.3, pierce: 0.8, radius: 1.5, stream: 35, arrow: 25, saw: 45, bounce: 0.6 };
   function hitWall(x, y, z, amount, radius = WALL.radius) {
     if (!(amount > 0)) return;
     state.wallHits = (state.wallHits || 0) + 1;
@@ -960,6 +948,9 @@ async function main() {
     if (hit.kind !== 'wall') return;
     hitWall(hit.x, hit.y, hit.z, b.spec.arrow ? WALL.arrow : WALL.saw);
   };
+  projectiles.onBounce = (b, hit) => {
+    if (hit.kind === 'wall' && b.spec.bounces && b.splash) hitWall(hit.x, hit.y, hit.z, b.splash.damage * WALL.bounce);
+  };
 
   /**
    * A blast, wherever it came from. Everything inside the radius takes damage
@@ -968,6 +959,7 @@ async function main() {
    */
   function explode(x, y, z, splash, body) {
     const dist = Math.hypot(player.x - x, player.y + PLAYER.eye - y, player.z - z);
+    let punch = 0;      // how wide a hole it cuts into a wall that holds
     // Heard a great deal further than a rifle, and run from accordingly.
     soldiers.scare(x, z, Math.max(90, splash.radius * 3));
     if (tactics.enabled) {
@@ -1052,31 +1044,11 @@ async function main() {
       // it leaves a wreck. Giving it a punch took the wreck away again, and
       // the lamp post beside it with it.
       // A weapon built to open a building says how far, in its own row.
-      const punch = splash.punch === false ? 0
+      punch = splash.punch === false ? 0
         : typeof splash.punch === 'number' ? splash.punch
           : (splash.damage >= 90 ? Math.min(3.0, splash.radius * 0.21) : 0);
       renderer.addScar(x, y, z, splash.radius * 1.5,
         Math.min(1, splash.damage / 180), punch);
-      // A hole has to have something behind it. The tiles round a blast are
-      // drawn a second time inside out, which is what fills a hole with the
-      // inside of the building instead of with the sky, and until now only a
-      // collapse asked for that.
-      if (punch > 0) scarTiles(x, z, splash.radius);
-      // And the hole is cut into the wall rather than only drawn over it. The
-      // shader's version is one of sixteen marks and goes when the ring comes
-      // round again; this one is in the buffers and in the collision, so what
-      // you can see through you can also shoot and walk through, and it is
-      // still there an hour later.
-      // With the buildings switch off the city stays standing, and that
-      // includes not having holes cut in it.
-      if (punch > 0 && demolition.buildings) {
-        const opened = holeInWall(world, x, y, z, punch);
-        if (opened.length) {
-          tiles.refresh(opened);
-          for (const i of opened) renderer.scarredTiles.add(i);
-        }
-        demolition.punch(x, y, z, punch);
-      }
       debris(x, y, z, splash.radius);
     }
     const big = splash.nuke || splash.fusion;
@@ -1197,7 +1169,7 @@ async function main() {
     // people: the void cannon kills across a square and opens a frontage,
     // and bringing the whole block down on top of the hole was not the idea.
     const wreck = splash.wreck || splash;
-    demolition.blast(x, y, z, wreck.radius, wreck.damage, splash.crater !== false);
+    demolition.blast(x, y, z, wreck.radius, wreck.damage, splash.crater !== false, punch);
     // Anything that leaves a mark sets light to the trees in it. The radius
     // is wider than the blast, because fire spreads and a blast does not.
     fires.ignite(x, y, z, splash.radius * (splash.nuke || splash.fusion ? 1.15 : 1.9),
@@ -1281,8 +1253,9 @@ async function main() {
     // the one parked in front of it, which is a street you can take apart one
     // bonnet at a time.
     for (const car of cars.near(x, z, splash.radius * 0.9)) {
-      const r = Math.hypot(car.x - x, car.z - z);
-      cars.hurt(car, splash.damage * (1 - r / (splash.radius * 0.9)));
+      const r = Math.hypot(car.x - x, car.z - z), hurt = splash.damage * (1 - r / (splash.radius * 0.9));
+      breaks(car, hullOf(car.sort), cars.buffet(car, hurt, x, z));
+      cars.hurt(car, hurt);
     }
     // And you, unless you are inside something, in which case the thing you
     // are inside has already taken it above and taking it twice would mean a
@@ -1484,10 +1457,10 @@ async function main() {
   }
 
   /**
-   * What the frontage you are aiming at has taken, and what it has left. The
-   * damage is kept on a grid of cells about one Berlin block frontage
-   * across, which is the unit that comes down, so what this answers is the
-   * cell your shot would land in rather than some notion of a building.
+   * What the house you are aiming at has left where you are aiming. A house
+   * is kept as rooms, four metres by four by a storey, and what comes down is
+   * what those that are left cannot hold any more, so what this answers is
+   * the rooms over each other at that place, from the street to the roof.
    *
    * Only while the menu asks for it, and only on a wall: the ground and the
    * sky have nothing to say here.
@@ -1506,10 +1479,10 @@ async function main() {
     const d = demolition.damageAt(x, z);
     const tall = world.tallestNear(x, z, 10);
     el.buildInfo.classList.remove('hidden');
-    el.buildInfo.innerHTML = tall < 2.5
+    el.buildInfo.innerHTML = tall < 2.5 || !d.stages
       ? `<i>nothing standing here</i>`
-      : `<b>${d.left}</b> left of <b>${d.whole}</b> <i>stage ${d.stage} of ${d.stages}, `
-        + `${Math.round(tall)} m standing, ${Math.round(hit.t)} m away</i>`;
+      : `<b>${d.left}</b> left of <b>${d.whole}</b> <i>${d.house}, ${d.stages - d.stage} of `
+        + `${d.stages} storeys, ${Math.round(tall)} m standing, ${Math.round(hit.t)} m away</i>`;
   }
 
   /**
@@ -1649,6 +1622,10 @@ async function main() {
    * rather than the middle of its chest.
    */
   function machineMuzzle(s) {
+    // Whoever draws it knows how it holds the thing. This is for the one that
+    // is a machine of boxes yet, with the rifle where that has it.
+    const m = renderer.actors.crowd.muzzleOf(s, theirMuzzle);
+    if (m) return { x: m[0], y: m[1], z: m[2] };
     const [mx, my, mz] = MACHINE_MUZZLE;
     const c = Math.cos(s.yaw), sn = Math.sin(s.yaw);
     // The body's own axes in the world. A model's negative z is the way the
@@ -1666,9 +1643,8 @@ async function main() {
   // A machine's beam: one bright red line that arrives all at once, a crack
   // rather than a bang, and a scorch where it lands.
   soldiers.onBeam = (s, damage) => {
-    const from = machineMuzzle(s);
-    const to = { x: camera.position[0], y: camera.position[1], z: camera.position[2] };
-    effects.lance(from.x, from.y, from.z, to.x, to.y, to.z, 1.0, 0.1, 0.08);
+    const from = machineMuzzle(s), to = pastYou(from.x, from.y, from.z, damage > 0);
+    effects.lance(from.x, from.y, from.z, to[0], to[1], to[2], 1.0, 0.1, 0.08);
     audio.laser(Math.hypot(player.x - s.x, player.z - s.z));
     effects.flash(from.x, from.y, from.z, 2.4, 1.0, 0.15, 0.1, 0.07);
     if (damage > 0 && combat.health > 0) combat.hurt(damage, s.x, s.z, player.x, player.z);
@@ -1846,7 +1822,6 @@ async function main() {
         if (hit) {
           effects.impact(end.x, end.y, end.z, hit.nx || 0, hit.ny || 1, hit.nz || 0, 'wall');
           demolition.blast(end.x, end.y, end.z, 2.4, arm.damage * 0.5);
-          scarTiles(end.x, end.z, 3);
         }
         mechHit(from, d, reach, arm.damage);
       }
@@ -1917,7 +1892,6 @@ async function main() {
         effects.flash(end.x, end.y, end.z, 2.0, 1.0, 0.55, 0.2, 0.07);
         effects.impact(end.x, end.y, end.z, hit.nx || 0, hit.ny || 1, hit.nz || 0, 'wall');
         demolition.blast(end.x, end.y, end.z, 3.0, arm.damage);
-        scarTiles(end.x, end.z, 4);
         hitCar(end.x, end.y, end.z, arm.damage);
         // It cuts, and what it cuts smoulders. Not every shot, or a held
         // trigger would set a street alight in a second and a half.
@@ -2092,8 +2066,8 @@ async function main() {
   // did to it back. It used to be put back by hand at the two places that
   // waited for a fetch; the streamer fetches without waiting for anything, so
   // the record is restored where the bytes arrive instead.
-  world.onDistrict = (d) => { restoreScars(d.id); cars.add(d); trains.gather(); };
-  world.onDrop = (d) => { cars.drop(d); };
+  world.onDistrict = (d) => { restoreScars(d); cars.add(d); trains.gather(); };
+  world.onDrop = (d) => { demolition.drop(d.indices); cars.drop(d); };
   // Anything already in memory by the time this is wired up, which is the
   // district the game boots into.
   for (const d of world.districts.values()) cars.add(d);
@@ -2102,41 +2076,11 @@ async function main() {
   trains.onPass = (away) => audio.jetPass ? audio.jetPass(away) : null;
 
   // --- the parked cars ------------------------------------------------------
-  // A car is four boxes baked into a tile with a collision box beside it, so
-  // what is left of one that has gone up has to be written back into the same
-  // bytes: the geometry onto the road and the collision box down with it.
-  cars.onFlatten = (car) => {
-    const { tiles: changed } = bakeCrush(world, car.x, car.z, 3.1, 2.2);
-    if (changed.length) {
-      tiles.refresh(changed);
-      for (const i of changed) renderer.scarredTiles.add(i);
-    }
-    // And nothing to walk into any more. The segments inside the footprint
-    // are cut to the road, which is what the collapse of a frontage does to
-    // its walls, through the same per tile split so the whole street does not
-    // come down with the car.
-    const base = world.groundHeight(car.x, car.z);
-    const seen = new Set();
-    world.forEachSegmentTile(car.x - 3, car.z - 3, car.x + 3, car.z + 3,
-      (segs, count, index) => { seen.add(index); });
-    for (const index of seen) {
-      const segs = demolition.splitTile(index);
-      const count = segs.length / 6;
-      for (let i = 0; i < count; i++) {
-        const o = i * 6;
-        const mx = (segs[o] + segs[o + 2]) * 0.5;
-        const mz = (segs[o + 1] + segs[o + 3]) * 0.5;
-        if (Math.hypot(mx - car.x, mz - car.z) > 2.9) continue;
-        // Only what is car sized. A frontage that happens to run past the
-        // kerb is metres tall and is left exactly where it is.
-        if (segs[o + 5] - segs[o + 4] > 2.4) continue;
-        // Still something to bump into: a burnt out shell is knee high and
-        // solid, not a mark on the road.
-        if (segs[o + 5] > base + 0.72) { segs[o + 5] = base + 0.72; }
-      }
-    }
-    world.heightCache.clear();
-  };
+  // What one bumps into are four walls in the tile it stands in, so what is
+  // left of one that has gone up is a thing that has happened to that tile:
+  // the walls come down to where the doors end, or to one's knees if
+  // something has driven over it.
+  cars.onFlatten = (car) => { demolition.crush(car.x, car.z, 3.1, 2.4, car.flat ? 0.6 : hullOf(car.sort).glass - 0.06); };
 
   // What setting one off looks like. The blast itself goes through the same
   // explode() everything else uses, so it hurts what is standing next to it,
@@ -2149,11 +2093,15 @@ async function main() {
     // other is a chain, and a chain that fires inside its own blast is not a
     // thousand deep stack of them.
     const burn = CAR_FIRE.burn[0] + Math.random() * (CAR_FIRE.burn[1] - CAR_FIRE.burn[0]);
-    carBlasts.push({ x: car.x, z: car.z, at: state.time + burn, burn, flame: 0 });
+    carBlasts.push({ car, x: car.x, z: car.z, at: state.time + burn, burn, flame: 0 });
     const y = world.groundHeight(car.x, car.z);
     effects.flame(car.x, y + 0.7, car.z, 1.8, 1);
     feed('<i>car</i> on fire');
   };
+
+  // Whole again means not on fire either: what was burning when the street was
+  // put back used to go up all the same, out of a car with nothing wrong with it.
+  cars.onReset = () => { carBlasts.length = 0; hurtCars.clear(); carpark.clear(); };
 
   function updateCarBlasts(dt = 1 / 60) {
     for (let i = carBlasts.length - 1; i >= 0; i--) {
@@ -2171,8 +2119,11 @@ async function main() {
       }
       carBlasts.splice(i, 1);
       const y = world.groundHeight(b.x, b.z);
+      const whole = 255 & ~b.car.broke;
+      cars.blow(b.car);
+      breaks(b.car, hullOf(b.car.sort), whole);
       explode(b.x, y + 0.8, b.z, CAR_BLAST, { weapon: 'car' });
-      gibs.rubble(b.x, y + 1.1, b.z, 6, 16, 2);
+      fliesOff(b.car, hullOf(b.car.sort), 16, 1);
       for (let k = 0; k < CAR_FIRE.fireballs; k++) {
         const a = (k / CAR_FIRE.fireballs) * Math.PI * 2 + Math.random() * 0.6;
         const r = 1 + Math.random() * 4;
@@ -2202,23 +2153,25 @@ async function main() {
    * @returns {boolean} whether that was the one that set it off
    */
   // The parked cars that have been hit and are still standing, for their
-  // smoke. A parked car is part of the street it is baked into, so what
-  // shows of a hit on it is the glass that comes off and the smoke after.
+  // smoke.
   const hurtCars = new Set();
   function hitCar(x, y, z, damage) {
-    const car = cars.at(x, z, 2.4);
+    const car = cars.touched(x, y, z);
     if (!car) return false;
-    const g = world.groundHeight(x, z);
-    if (y > g + 2.2) return false;
-    if (y > g + 0.9 && !car.dead) {
-      for (let k = 0; k < 8; k++) {
-        effects.spark(x + (Math.random() - 0.5) * 0.5, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.5, 0.75, 0.85, 0.95);
-      }
-    }
+    breaks(car, hullOf(car.sort), cars.strike(car, x, y, z, damage));
+    leaveHole(car, x, y, z);
+    if (car.dead) return false;
     const gone = cars.hurt(car, damage);
     if (!car.dead) hurtCars.add(car);
     return gone;
   }
+
+  /** The hole a round has made in a car, where it met the metal or the glass and not where the box round it is. */
+  function leaveHole(car, x, y, z) {
+    const at = holeIn(car, carOf(car).sort, camera.position, [x, y, z], carpark.stands(car));
+    if (at) carpark.mark(car, at.side, at.a, at.y, 0.0055 + Math.random() * 0.002);
+  }
+  vehicles.onRound = (v, x, y, z) => { if (v.type === 'car') leaveHole(v, x, y, z); };
 
   mechs.onEject = () => { if (state.inMech) leaveMech(false); };
 
@@ -2234,7 +2187,7 @@ async function main() {
     // a shower of parts now, so a kill still reads as a kill, and the real
     // one when the containment goes.
     explode(m.x, m.y + 3.0, m.z, { radius: 12, damage: 160, crater: false }, { weapon: 'mech' });
-    gibs.rubble(m.x, m.y + 2.0, m.z, 9, 16, 2.4);
+    gibs.scrap(m.x, m.y + m.spec.height * 0.55, m.z, sheetOf(null), 22, 1.25);
     const own = state.inMech === m;
     reactors.push({ m, left: own ? FUSION.fuseOwn : FUSION.fuse, spark: 0, chord: false });
     feed(`<b>${m.spec.name.toLowerCase()} down</b>, reactor critical`);
@@ -2428,171 +2381,186 @@ async function main() {
       s.z + (Math.random() - 0.5), 0.5, 0.75, 1.0);
   };
 
+  const theirMuzzle = [0, 0, 0];
+
+  /**
+   * Where a round goes that was meant for you and left from there. What hits
+   * you ends in you, below the eye; what does not goes past your head on one
+   * side or the other and on into whatever is behind you.
+   */
+  function pastYou(x, y, z, hit) {
+    const [ex, ey, ez] = camera.position, dx = ex - x, dz = ez - z, l = Math.hypot(dx, dz) || 1;
+    if (hit) return [ex, ey - 0.35, ez];
+    const off = (0.45 + Math.random() * 0.9) * (Math.random() < 0.5 ? -1 : 1), on = 1 + 12 / l;
+    return [x + (dx - dz / l * off) * on, y + (ey + Math.random() * 0.9 - 0.35 - y) * on, z + (dz + dx / l * off) * on];
+  }
+  const incoming = (x, y, z, hit) => effects.tracer(x, y, z, ...pastYou(x, y, z, hit), false);
+
   soldiers.onShot = (s, damage) => {
     audio.gunshot('rifle');
-    effects.tracer(s.x, s.y + 1.45, s.z,
-      camera.position[0], camera.position[1], camera.position[2], false);
+    // Out of the end of what he holds, if there is somebody drawing him who
+    // knows where that is.
+    const m = renderer.actors.crowd.muzzleOf(s, theirMuzzle), x = m ? m[0] : s.x, y = m ? m[1] : s.y + 1.45, z = m ? m[2] : s.z;
+    incoming(x, y, z, damage > 0);
+    if (m) effects.flash(x, y, z, 0.34, ...(s.look === 5 ? [0.30, 0.95, 1.4] : [1.0, 0.70, 0.32]), 0.05);
     if (damage > 0 && combat.health > 0) combat.hurt(damage, s.x, s.z, player.x, player.z);
   };
-  // Coming apart. The soldier is already off the active list by the time this
-  // runs, so everything here is about what is left behind.
-  // Each stage of a building coming apart: the dust and the pieces come off
-  // the line it has been cut back to, not out of the ground, so a top storey
-  // going is a top storey going and not a puff at your feet.
-  /**
-   * Marks the tiles a blast has taken a bite out of, so the renderer can draw
-   * them inside out afterwards and a hole shows the inside of the world
-   * instead of the sky behind it. Costs one pass over a handful of tiles, and
-   * nothing at all in a city nobody has hit yet.
-   */
-  function scarTiles(x, z, radius) {
-    const w = world;
-    const r = radius + 6;
-    const tx0 = Math.max(0, Math.floor((x - r - w.minX) / w.tileSize));
-    const tx1 = Math.min(w.nx - 1, Math.floor((x + r - w.minX) / w.tileSize));
-    const tz0 = Math.max(0, Math.floor((z - r - w.minZ) / w.tileSize));
-    const tz1 = Math.min(w.nz - 1, Math.floor((z + r - w.minZ) / w.tileSize));
-    for (let tz = tz0; tz <= tz1; tz++) {
-      for (let tx = tx0; tx <= tx1; tx++) renderer.scarredTiles.add(tz * w.nx + tx);
+  // --- what comes down --------------------------------------------------------
+  // The demolition says what breaks, what gives, what falls and what lands.
+  // This is what that looks and sounds like, and what it does to whoever
+  // stands under it.
+  const BRUISE = {
+    // Harm for each metre a second it comes down with and each metre across
+    // it is: a slab of wall off the third floor is most of a life, a room of
+    // a house all of it.
+    perSpeed: 9, most: 600, you: 0.45,
+  };
+
+  /** Whoever is where a piece of a house comes down. */
+  function underneath(x, y, z, wide, speed, volume) {
+    if (speed < 3) return;
+    const hurt = Math.min(BRUISE.most, BRUISE.perSpeed * speed * Math.max(0.6, Math.cbrt(volume)));
+    const under = (o, extra) => Math.hypot(o.x - x, o.z - z) < wide + extra && Math.abs(o.y - y) < 3.5;
+    for (const sd of [...soldiers.active]) {
+      if (!sd.alive || sd.health <= 0 || sd.state === 5 || !under(sd, 0.3)) continue;
+      const l = Math.hypot(sd.x - x, sd.z - z) || 1;
+      if (soldiers.damage(sd, hurt, { x: (sd.x - x) / l, y: 0, z: (sd.z - z) / l })) creditTarget(sd, false, 'soldier');
+    }
+    for (const mk of [...mechs.active]) {
+      if (mk.health > 0 && under(mk, 1.2) && mechs.damage(mk, hurt * 0.5)) creditTarget(mk, false, 'mech');
+    }
+    for (const v of [...vehicles.active]) {
+      if (v.health > 0 && under(v, 1.6)) vehicles.blast(v, hurt * 0.8, x, z);
+    }
+    for (const car of cars.near(x, z, wide + 1.2)) { breaks(car, hullOf(car.sort), cars.buffet(car, hurt * 0.4, x, z)); cars.hurt(car, hurt * 0.4); }
+    if (!state.inMech && !state.inVehicle && combat.health > 0 && under(player, 0.35)) {
+      combat.hurt(hurt * BRUISE.you, x, z, player.x, player.z);
+      effects.shake = Math.min(1.6, effects.shake + 0.5);
     }
   }
 
-  /**
-   * Which walls a collapse site actually has, and where. Ten rays out from
-   * the middle just above the pavement, keeping the first point on each
-   * separate face.
-   *
-   * A site is a damage cell about a Berlin block frontage across, and its
-   * middle is usually in the road. Rubble was being dropped in a disc around
-   * that middle, so half of it came down in the carriageway with nothing
-   * above it. What comes off a building comes off its frontage.
-   *
-   * @returns {{x: number, z: number, t: number}[]} points a step off each face
-   */
-  function facesAround(x, y, z, radius, most = 6) {
-    const out = [];
-    const start = Math.random() * Math.PI * 2;
-    for (let i = 0; i < 10 && out.length < most; i++) {
-      const a = start + (i / 10) * Math.PI * 2;
-      const hit = world.raycast(x, y, z, Math.cos(a), 0, Math.sin(a), radius * 1.15);
-      if (!hit || hit.kind === 'ground') continue;
-      if (out.some((p) => Math.hypot(p.x - hit.x, p.z - hit.z) < 4)) continue;
-      out.push({ x: hit.x + hit.nx * 0.5, z: hit.z + hit.nz * 0.5, t: hit.t });
+  // A room knocked out of a front: the wall goes out into the street in
+  // front of the dust of it.
+  demolition.onBreak = (x, y, z, nx, nz, kind, size) => {
+    if (kind === 'rubble') { gibs.rubble(x, y, z, size, 6, 1.5); effects.crush(x, y, z, size, 5, 4); return; }
+    if (kind === 'thing') { gibs.spall(x, y, z, nx, 0.4, nz, 6, 0.8, 22); effects.impact(x, y, z, nx, 0.3, nz, 'wall'); return; }
+    effects.breach(x, y, z, nx, nz, size);
+    gibs.spall(x, y, z, nx, nx || nz ? 0.15 : 1, nz, kind === 'glass' ? 6 : 10, 0.6 + size * 0.16);
+  };
+
+  // Something is about to give: it says so, and lets go of its plaster.
+  demolition.onCreak = (x, y, z, rooms) => {
+    const away = Math.hypot(player.x - x, player.z - z);
+    if (away < 220) audio.creak(away, Math.min(1, 0.3 + rooms * 0.06));
+    for (let i = 0; i < 3; i++) effects.crumble(x + (Math.random() - 0.5) * 6, y + 3 + Math.random() * 8, z + (Math.random() - 0.5) * 6, 1.2, -2);
+  };
+
+  // And it comes down.
+  demolition.onCollapse = (c) => {
+    const away = Math.round(Math.hypot(player.x - c.x, player.z - c.z));
+    const size = Math.cbrt(c.rooms);
+    audio.collapse(away, Math.min(80, 6 + size * 9));
+    effects.shake = Math.min(1.4, effects.shake + Math.max(0, 1 - away / (40 + size * 30)) * Math.min(1, size * 0.22));
+    state.collapses = (state.collapses || 0) + 1;
+    if (c.rooms < 2) return;
+    // It breaks along the top of what is left, and the dust starts there.
+    const n = Math.min(12, 3 + Math.round(size * 2));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * c.radius * 0.7;
+      effects.crumble(c.x + Math.cos(a) * r, c.y + Math.random() * c.height, c.z + Math.sin(a) * r, 2.4, -1);
     }
-    return out;
+    feed(c.over ? `<i>going over</i> ${Math.round(c.height)} m of house, ${away} m away`
+      : c.rooms > 9 ? `<i>collapsed</i> ${Math.round(c.radius * 2)} m across, ${away} m away`
+        : `<i>caving in</i> ${c.rooms} rooms, ${away} m away`);
+  };
+
+  // A piece of it meets the street. What was in its walls goes out from under
+  // it along the ground at the height of a man, and hangs there.
+  const landed = { left: 0, at: 0, sound: 0 };
+  demolition.onLand = (x, y, z, volume, speed, body) => {
+    const away = Math.hypot(player.x - x, player.z - z), size = Math.cbrt(volume);
+    underneath(x, y, z, Math.max(body.hx, body.hz), speed, volume);
+    if (away > 900) return;
+    if (landed.at !== state.time) { landed.at = state.time; landed.left = Math.min(60, landed.left + 14); }
+    if (body.kind === 'slab') {
+      if (speed > 2.5 && landed.left > 0) { landed.left -= 1; effects.crush(x, y, z, 0.8, speed * 0.4, 2); }
+      if (speed > 4 && away < 60) gibs.spall(x, y + 0.2, z, 0, 1, 0, 2, 0.4);
+    } else {
+      const n = Math.min(landed.left, 3 + Math.round(size * 1.6));
+      landed.left -= n;
+      effects.crush(x, y, z, size, speed, n);
+      if (away < 160) gibs.rubble(x, y + 1.5, z, size * 0.9, 3 + Math.round(size), 1);
+      if (size > 2) flattenTrees(x, z, Math.max(body.hx, body.hz));
+      effects.shake = Math.min(1.5, effects.shake + Math.max(0, 1 - away / 70) * Math.min(0.5, size * speed * 0.006));
+    }
+    // A hundred of these in two seconds is one roar and a few blows on top.
+    if (speed > 3 && state.time - landed.sound > 0.07 && away < 260) {
+      landed.sound = state.time;
+      audio.crash(away, Math.min(1, 0.12 + size * speed * 0.016));
+    }
+  };
+  demolition.onOver = (x, y, z, height) => {
+    const away = Math.hypot(player.x - x, player.z - z);
+    effects.impact(x, y + 0.2, z, 0, 1, 0, 'wall');
+    if (away < 160) audio.crash(away, 0.3, true);
+    underneath(x, y, z, 1.2, height * 1.4, 0.3);
+  };
+
+  // Whoever is still there where a big piece comes to lie is not walled in.
+  demolition.falling.taken = (x, z, r) => {
+    const near = (o) => Math.hypot(o.x - x, o.z - z) < r;
+    return near(player) || soldiers.active.some((sd) => sd.alive && near(sd)) || mechs.active.some(near) || vehicles.active.some(near);
+  };
+
+  // Smoke and dust lie on the street and go round the houses, as far as those
+  // have been read: which they are where something has been going on.
+  effects.air.ground = (x, z) => world.groundHeight(x, z);
+  effects.air.house = (x, y, z) => {
+    const c = demolition.lattice.columnAt(x, z);
+    return !!c && c.n > 0 && y < c.ys[c.n] && c.stands(c.storey(y));
+  };
+  renderer.smoke.source = effects.air;
+  /** What the air is told once a frame: who is looking, where the sun is, and the wind. */
+  function stepAir() {
+    const air = effects.air, blow = 1.4 + 11 * ((renderer.weather && renderer.weather.wind) || 0);
+    air.most = renderer.q.puffs;
+    air.eye.x = camera.position[0]; air.eye.y = camera.position[1]; air.eye.z = camera.position[2];
+    air.sun = renderer.keyDir;
+    air.wind.x = Math.sin(renderer.windYaw) * blow; air.wind.z = Math.cos(renderer.windYaw) * blow;
   }
 
-  /**
-   * Cuts the buildings in a site into pieces before it starts to fall, once
-   * per site, so it has columns and storeys to break along. Past seventy
-   * metres everything in it comes down to the ground anyway, and cutting a
-   * district that size into storeys is a second's work for nothing.
-   */
-  function refineSite(site) {
-    if (site.walls === false) return;
-    // Cut as far out as the site now reaches. A site grows when the next
-    // shell lands beside it, and it used to be cut only the first time: the
-    // ring it grew into was left in whole pieces, a roof or a wall whose
-    // corners stood in different columns, and where one column came down
-    // and the next stood the piece hung between them as a slab in the air.
-    // So each time it grows, the new ring is cut as well.
-    const want = site.radius * 1.05;
-    const done = site.finedRadius || 0;
-    if (want <= done + 0.5) return;
-    const edge = Math.max(2.5, Math.min(4.5, site.radius / 7));
-    // A warhead's site is cut as well, coarser. It was never cut at all, for
-    // the cost, and even its middle does not come down whole: some columns
-    // stand to a storey or two while their neighbours go, and an uncut roof
-    // across them hung from the ones still standing. A third of a second
-    // once, against the warhead itself.
-    const inner = done > 0 ? done : 0;
-    site.finedRadius = want;
-    if (site.radius > 70) {
-      // A warhead's worth is cut a tile at a time over the next frames, so
-      // the third of a second it takes does not land in one of them. It
-      // falls over seconds, so the cut is done well before much has moved.
-      const job = fineWallsByTile(world, site.x, site.z, want, 4.5, inner);
-      refineJobs.push({ ...job, at: 0 });
+  /** What a motor leaves in the air behind it. A bomb has none. */
+  function wakeStep(dt) {
+    for (const b of projectiles.active) {
+      if (b.alive && b.spec.wake && b.weapon !== 'bomb') effects.air.wake(b, b.spec.wake[0], b.spec.wake[1], dt);
+    }
+  }
+
+  /** The dust that comes off whatever is in the air, a puff or two a frame. */
+  function fallingStep() {
+    demolition.eye.x = camera.position[0]; demolition.eye.z = camera.position[2];
+    demolition.falling.most = renderer.q.pieces; demolition.detail = renderer.q.rubble;
+    const list = demolition.falling.list;
+    if (!list.length) {
+      // While nothing is going on, the houses round here are read, and then
+      // the ones that are looked at however far away, so that the first shell
+      // at one of them does not have to do it.
+      if (state.mode === 'walk' && !demolition.busy && loop.frame - (state.warmed || 0) > 30) {
+        state.warmed = loop.frame;
+        if (!demolition.warm(player.x, player.z)) {
+          const e = camera.position, f = camera.forward, hit = world.raycast(e[0], e[1], e[2], f[0], f[1], f[2], 500);
+          if (hit && hit.kind === 'wall') demolition.warm(hit.x, hit.z, 45);
+        }
+      }
       return;
     }
-    const t0 = performance.now();
-    const changed = fineWalls(world, site.x, site.z, want, edge, inner);
-    state.refineMs = performance.now() - t0;
-    if (changed.length) tiles.refresh(changed);
+    for (let i = 0, n = Math.min(3, 1 + (list.length >> 4)); i < n; i++) {
+      const b = list[(Math.random() * list.length) | 0];
+      if (b.kind !== 'chunk' || b.vy > -2) continue;
+      if (Math.hypot(b.x - player.x, b.z - player.z) > 500) continue;
+      effects.crumble(b.x + (Math.random() - 0.5) * b.hx * 1.6, b.y + b.hy * 0.7, b.z + (Math.random() - 0.5) * b.hz * 1.6, Math.min(3.2, Math.cbrt(b.volume) * 0.7), b.vy * 0.4);
+    }
   }
-
-  // The big cuts in progress, and a few milliseconds of them a frame.
-  const refineJobs = [];
-  const REFINE_BUDGET_MS = 8;
-  function refineStep() {
-    if (!refineJobs.length) return;
-    const t0 = performance.now();
-    const changed = [];
-    while (refineJobs.length && performance.now() - t0 < REFINE_BUDGET_MS) {
-      const job = refineJobs[0];
-      if (job.at >= job.tiles.length) { refineJobs.shift(); continue; }
-      const index = job.tiles[job.at++];
-      if (job.cut(index)) changed.push(index);
-    }
-    state.refineMs = (state.refineMs || 0) + (performance.now() - t0);
-    if (changed.length) tiles.refresh(changed);
-  }
-
-  demolition.onRefine = refineSite;
-
-  demolition.onStage = (site, level, was) => {
-    scarTiles(site.x, site.z, site.radius);
-    const share = level - was;
-    const chunks = Math.min(40, 6 + Math.round(site.radius * share * 1.4));
-    const faces = facesAround(site.x, site.y + 2.5, site.z, site.radius);
-    // Each face breaks at its own height. The break line used to be the
-    // tallest wall anywhere in the site, and the chunks went down every
-    // face the rays found at that height: a rocket between a six storey
-    // block and the two storey house beside it dropped stone out of empty
-    // air twelve metres over the house. Measured, two chunks in five came
-    // from more than two metres above anything that was standing under them.
-    const broken = [];
-    for (const f of faces) {
-      const tall = world.tallestNear(f.x, f.z, 1.5);
-      if (tall < 2) continue;
-      broken.push({ ...f, tall, at: site.y + tall * (1 - was) });
-    }
-    let dustAt = site.y + 2;
-    if (broken.length) {
-      // Down the front of the building, a share of the chunks to each face,
-      // and a cloud at the foot of the nearest two: a facade coming down puts
-      // as much dust into the street as it does at the break.
-      const each = Math.max(2, Math.round(chunks / broken.length));
-      broken.sort((a, b) => a.t - b.t);
-      for (let i = 0; i < broken.length; i++) {
-        const f = broken[i];
-        gibs.rubble(f.x, f.at, f.z, Math.min(5, Math.max(2, site.radius * 0.3)),
-          each, f.tall * share);
-        if (i < 2) effects.dust(f.x, site.y + 3, f.z, site.radius * 0.3);
-        dustAt = Math.max(dustAt, f.at);
-      }
-    } else {
-      // Nothing found standing round the middle. Whatever is there comes off
-      // whatever is under the middle itself, and if that is nothing the
-      // chunks are kicked up off the ground rather than dropped out of the sky.
-      const tall = world.tallestNear(site.x, site.z, 4);
-      const at = site.y + Math.max(1, tall * (1 - was));
-      gibs.rubble(site.x, at, site.z, Math.min(site.radius, 6), Math.min(chunks, 12),
-        Math.max(1, tall * share));
-      dustAt = at;
-    }
-    effects.dust(site.x, dustAt, site.z, site.radius * (0.5 + share * 0.6));
-    // And the cloud a building makes coming down, which is most of what you
-    // see of it: it rolls out along the street at the height of a man and
-    // hangs there, grey and thick enough to hide the street behind it.
-    effects.collapseDust(site.x, site.y, site.z, site.radius * (0.4 + share * 0.8),
-      Math.max(6, dustAt - site.y));
-    const away = Math.round(Math.hypot(player.x - site.x, player.z - site.z));
-    audio.collapse(away, site.radius * (0.4 + share));
-    feed(level >= 1
-      ? `<i>collapsed</i> ${Math.round(site.radius * 2)} m across, ${away} m away`
-      : `<i>caving in</i> ${Math.round(level * 100)}%, ${away} m away`);
-  };
 
   fires.onFlame = (tree, strength) => effects.flame(tree.x, tree.y, tree.z, tree.height, strength);
   fires.onBurst = (tree) => {
@@ -2849,14 +2817,17 @@ async function main() {
     // The flame on a wall eats into it, slowly.
     if (hit && hit.kind === 'wall') hitWall(hit.x, hit.y, hit.z, WALL.stream * dt);
     const far = hit ? Math.max(1.5, hit.t - 0.6) : reach;
-    // Flame along the cone, thicker and slower the further it has gone.
+    // Out of the mouth of it to where you are looking.
+    const mouth = muzzlePoint(eye), wx = eye.x + dir.x * far - mouth.x, wy = eye.y + dir.y * far - mouth.y, wz = eye.z + dir.z * far - mouth.z;
+    const way = Math.hypot(wx, wy, wz) || 1;
+    effects.jet(mouth, { x: wx / way, y: wy / way, z: wz / way }, way, spec.stream.cone, dt);
+    if (Math.random() < dt * 14) effects.flame(eye.x + dir.x * far, eye.y + dir.y * far - 0.4, eye.z + dir.z * far, 1.6 + far * 0.03, 0.85);
     for (let i = 0; i < 3; i++) {
       const t = 2 + Math.random() * (far - 2);
       const spread = spec.stream.cone * t * 0.5;
       const x = eye.x + dir.x * t + (Math.random() - 0.5) * spread;
       const y = eye.y + dir.y * t + (Math.random() - 0.5) * spread * 0.6;
       const z = eye.z + dir.z * t + (Math.random() - 0.5) * spread;
-      effects.flame(x, y - 0.4, z, 1.1 + t * 0.07, 0.55 + 0.4 * (t / far));
       burnAt(x, y, z, 1.6 + t * spec.stream.cone, dt,
         spec.stream.damagePerSecond, spec.stream.burnPerSecond);
     }
@@ -2867,9 +2838,7 @@ async function main() {
       renderer.addScar(x, y, z, 3.4, 0.5);
     }
     audio.flameLoop(true);
-    state.muzzle = Math.max(state.muzzle, 0.5);
-    effects.flash(eye.x + dir.x * 1.2, eye.y + dir.y * 1.2, eye.z + dir.z * 1.2,
-      2.2, 1.0, 0.55, 0.2, 0.05);
+    state.muzzle = Math.max(state.muzzle, 0.12);
   };
   weapon.onStreamEnd = () => audio.flameLoop(false);
 
@@ -2951,19 +2920,23 @@ async function main() {
   // the same projectiles everything else uses; the only thing a vehicle gun
   // has that a rifle does not is a muzzle that is four metres in front of
   // your face.
+  /** How an aircraft's gun reads: how far it reaches and how it is drawn. */
+  const AIR_GUN = {
+    reach: 1500,
+    streak: 60, width: 0.2, life: 0.09, colour: [3.2, 2.1, 0.9],
+    muzzle: 1.3, burst: 2.4,
+  };
   vehicles.onFire = (v, gun) => {
     const m = vehicles.muzzle(v);
     if (tactics.enabled) soldiers.hear(m.x, m.z, TACTICS.noise.explosion);
     // A tank fires where its gun is pointing, which is where the turret has
     // got to rather than where you are looking.
-    const dir = v.spec.turret ? vehicles.gunDirection(v, camera.pitch) : {
-      x: camera.forward[0], y: camera.forward[1], z: camera.forward[2],
-    };
+    const dir = v.spec.turret ? vehicles.gunDirection(v, camera.pitch) : vehicles.aimOf(v, camera.forward);
     if (gun.kind === 'shell') {
       projectiles.launch('rocket', {
         x: m.x, y: m.y, z: m.z,
         vx: dir.x * gun.speed, vy: dir.y * gun.speed, vz: dir.z * gun.speed,
-        splash: gun.splash, weapon: 'tank',
+        splash: gun.splash, weapon: 'tank', from: v,
       });
       audio.gunshot('launcher');
       effects.shake = Math.min(1.4, effects.shake + 0.45);
@@ -2978,12 +2951,37 @@ async function main() {
     };
     const l = Math.hypot(d.x, d.y, d.z) || 1;
     d.x /= l; d.y /= l; d.z /= l;
-    const wall = world.raycast(m.x, m.y, m.z, d.x, d.y, d.z, 420);
+    // From the air the ground is further off than a street is long: a
+    // fighter at 150 m looking twelve degrees down sees it 700 m ahead, and
+    // a cannon that stopped at 420 hit nothing and showed nothing.
+    const air = v.spec.kind === 'air';
+    const reach = air ? AIR_GUN.reach : 420;
+    const wall = world.raycast(m.x, m.y, m.z, d.x, d.y, d.z, reach);
     const actor = projectiles.hitActors(m.x, m.y, m.z, d.x, d.y, d.z,
-      wall ? wall.t : 420);
-    const t = actor ? actor.t : (wall ? wall.t : 420);
+      wall ? wall.t : reach, v);
+    const t = actor ? actor.t : (wall ? wall.t : reach);
     const end = { x: m.x + d.x * t, y: m.y + d.y * t, z: m.z + d.z * t };
-    effects.tracer(m.x, m.y, m.z, end.x, end.y, end.z, true);
+    if (air) {
+      // Seen from the chase camera, tens of metres back. A tracer is drawn
+      // brightest at its far end, which here is a kilometre off and under a
+      // pixel, so the whole of what showed was its dim tail. The rounds are
+      // drawn as what they are: short bright streaks, one leaving the nose
+      // and one further out along the way, with a flash at the nose and one
+      // where they land big enough to see from where you are flying.
+      const A = AIR_GUN;
+      const streak = (from) => {
+        const a = Math.min(t, from), b = Math.min(t, from + A.streak);
+        if (b - a < 1) return;
+        effects.bolt(m.x + d.x * a, m.y + d.y * a, m.z + d.z * a, m.x + d.x * b, m.y + d.y * b, m.z + d.z * b,
+          A.width, A.life, A.colour[0], A.colour[1], A.colour[2]);
+      };
+      streak(4);
+      streak(t * (0.3 + Math.random() * 0.4));
+      effects.flash(m.x, m.y, m.z, A.muzzle, 1.0, 0.78, 0.4, 0.05);
+      if (actor || wall) effects.flash(end.x, end.y, end.z, A.burst, 1.0, 0.7, 0.32, 0.12);
+    } else {
+      effects.tracer(m.x, m.y, m.z, end.x, end.y, end.z, true);
+    }
     if (actor) {
       const target = actor.target;
       if (actor.kind === 'soldier') {
@@ -3009,13 +3007,19 @@ async function main() {
   };
 
   vehicles.onLaunch = (v, rocket) => {
-    const m = vehicles.muzzle(v);
-    const dir = { x: camera.forward[0], y: camera.forward[1], z: camera.forward[2] };
+    const m = vehicles.muzzle(v), dir = vehicles.aimOf(v, camera.forward);
+    // A rocket leaves with the speed of what it is fired from as well as its
+    // own. Without it a fighter at full throttle, 180 m/s, flew along beside
+    // its own 190 m/s rockets.
+    const c = Math.cos(v.pitch || 0) * v.speed;
+    const carry = v.spec.kind === 'air'
+      ? { x: -Math.sin(v.yaw) * c, y: v.vy || 0, z: -Math.cos(v.yaw) * c } : { x: 0, y: 0, z: 0 };
     projectiles.launch('rocket', {
       x: m.x, y: m.y - 0.6, z: m.z,
-      vx: dir.x * rocket.speed, vy: dir.y * rocket.speed, vz: dir.z * rocket.speed,
-      splash: rocket.splash, weapon: v.type,
+      vx: carry.x + dir.x * rocket.speed, vy: carry.y + dir.y * rocket.speed, vz: carry.z + dir.z * rocket.speed,
+      splash: rocket.splash, weapon: v.type, from: v,
     });
+    effects.flash(m.x, m.y - 0.6, m.z, 1.6, 1.0, 0.7, 0.35, 0.08);
     audio.gunshot('launcher');
     effects.shake = Math.min(1.2, effects.shake + 0.2);
   };
@@ -3071,7 +3075,8 @@ async function main() {
     const g = world.groundHeight(v.x, v.z);
     fires.ignite(v.x, g, v.z, WRECK.ground.radius + 3, 1);
     burning.push({ x: v.x, y: g, z: v.z, radius: WRECK.ground.radius, left: WRECK.ground.seconds, damagePerSecond: WRECK.ground.damagePerSecond });
-    gibs.rubble(v.x, y, v.z, 8, 20, 2.4);
+    v.blown = true;
+    fliesOff(v, vehicles.hull(v), 20, 1.15);
     const crew = convoys.find((c) => c.v === v);
     if (crew && crew.crew) {
       feed(`<i>${v.spec.name.toLowerCase()} went up</i> with ${crew.crew} aboard`);
@@ -3085,9 +3090,9 @@ async function main() {
   // What breaks off a vehicle, as it breaks: the windscreen crazes with a
   // crack and a glitter, a side or rear window goes into the road in small
   // pieces, a light goes out with a pop, and a bumper falls off.
-  vehicles.onBreak = (v, broke) => {
-    const H = vehicles.hull(v);
-    if (!H) return;
+  vehicles.onBreak = (v, broke) => breaks(v, vehicles.hull(v), broke);
+  function breaks(v, H, broke) {
+    if (!H || !broke) return;
     const c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
     const at = (lx, ly, lz) => ({ x: v.x + c * lx + sn * lz, y: v.y + ly, z: v.z - sn * lx + c * lz });
     const out = (lx, lz) => ({ x: c * lx + sn * lz, z: -sn * lx + c * lz });
@@ -3118,11 +3123,25 @@ async function main() {
       if (!(broke & bit)) continue;
       const p = at(0, 0.45, lz);
       const n = out(0, Math.sign(lz));
-      gibs.spall(p.x, p.y, p.z, n.x, 0.2, n.z, 3, 0.5, 2, 1.8);
+      gibs.bumper(p.x, p.y, p.z, sheetOf(v), n, v.yaw);
       for (let k = 0; k < 10; k++) effects.spark(p.x + (Math.random() - 0.5) * 1.6, p.y, p.z + (Math.random() - 0.5) * 1.6, 1.0, 0.8, 0.45);
       state.bumpersLost = (state.bumpersLost || 0) + 1;
     }
-  };
+  }
+  /**
+   * What is thrown about when something on wheels goes up: its own bodywork,
+   * in its own paint, and with a car the wheel it is found without afterwards.
+   */
+  function fliesOff(v, H, count, force) {
+    gibs.scrap(v.x, v.y + 0.9, v.z, sheetOf(v), count, force);
+    if (v.sort === undefined && v.type !== 'car') return;
+    const { lost } = carOf(v);
+    if (lost < 0) return;
+    const c = Math.cos(v.yaw), s = Math.sin(v.yaw), lx = (lost & 1 ? -0.5 : 0.5) * H.W, lz = (lost < 2 ? -0.3 : 0.3) * H.L;
+    // Outwards, and more or less the way its axle does not point.
+    const a = Math.atan2(-s * lx + c * lz, c * lx + s * lz) + (Math.random() - 0.5) * 0.9, fast = 5 + Math.random() * 6;
+    gibs.wheel(v.x + c * lx + s * lz, v.y + 0.5, v.z - s * lx + c * lz, Math.cos(a) * fast, 4 + Math.random() * 5, Math.sin(a) * fast);
+  }
   /**
    * A vehicle that has taken enough smokes from under its bonnet, grey and
    * then black, and below that it is on fire and burning down to the point
@@ -3136,8 +3155,9 @@ async function main() {
       if (Math.abs(car.x - player.x) > 260 || Math.abs(car.z - player.z) > 260) continue;
       car.smokeAt = (car.smokeAt || 0) - dt;
       if (car.smokeAt > 0) continue;
-      const y = world.groundHeight(car.x, car.z) + 1.1;
-      effects.smoke(car.x, y, car.z, share < DENTS.black ? 0.9 : 0.1, 1);
+      // From under its bonnet, like the ones that drive.
+      const e = hullOf(car.sort).engine;
+      effects.smoke(car.x + Math.sin(car.yaw) * e[2], car.y + e[1] + 0.35, car.z + Math.cos(car.yaw) * e[2], share < DENTS.black ? 0.9 : 0.1, 1);
       car.smokeAt = share < DENTS.black ? 0.08 : 0.14;
     }
     for (const v of vehicles.active) {
@@ -3212,9 +3232,10 @@ async function main() {
     }
     // A parked car.
     if (top - base < 2.5) {
-      const car = cars.at(hx, hz, 4);
+      const car = cars.at(hx, hz, 4) || cars.at(hx, hz, 4, true);
       if (car) {
-        cars.destroy(car);
+        // Over it, whole or burnt out.
+        if (!cars.destroy(car, true)) cars.flatten(car);
         effects.shake = Math.min(1.4, effects.shake + 0.4);
         return true;
       }
@@ -3365,7 +3386,7 @@ async function main() {
     el.vehiclePanel.classList.remove('hidden');
     el.vehicleName.textContent = near.spec.name;
     el.vehicleKeys.textContent = near.spec.kind === 'air'
-      ? 'it flies where you look; W S throttle, A D turn, Space up, right mouse down, left mouse fires'
+      ? flightKeys(near.spec)
       : (near.spec.turret
         ? 'W forward, S back, A D steer, mouse lays the turret, Shift brake, left mouse fires'
         : 'W forward, S back, A D steer, Shift brake, left mouse fires');
@@ -3389,6 +3410,17 @@ async function main() {
    * Everything here is read off the entity rather than tracked separately, so
    * the numbers on the screen are the numbers the simulation is using.
    */
+  /**
+   * The keys in something that flies. Both carry rockets on the right mouse,
+   * as a mech carries its pod; the helicopter climbs on Space and comes down
+   * on Shift, and a fighter has neither, because it goes where its nose is.
+   */
+  function flightKeys(spec) {
+    return spec.stall !== undefined
+      ? 'it flies where you look; W S throttle, A D turn, left mouse the cannon, right mouse rockets'
+      : 'it flies where you look; W S throttle, A D turn, Space up, Shift down, left mouse the gun, right mouse rockets';
+  }
+
   function rideHud() {
     const ride = state.inMech || state.inVehicle;
     if (!ride) return;
@@ -4027,8 +4059,7 @@ async function main() {
         el.hud.classList.add('driving');
         el.vehiclePanel.classList.remove('hidden');
         el.vehicleName.textContent = v.spec.name;
-        el.vehicleKeys.textContent =
-          'it flies where you look; W S throttle, A D turn, Space up, right mouse down, left mouse fires';
+        el.vehicleKeys.textContent = flightKeys(v.spec);
         camera.yaw = v.yaw;
         audio.swap();
       }
@@ -4044,7 +4075,7 @@ async function main() {
           boxed = true; break;
         }
       }
-      if (boxed) continue;
+      if (boxed || world.indoors(x, z)) continue;
       const v = vehicles.spawn(type, x, z, a + Math.PI);
       if (v) return v;
     }
@@ -4188,7 +4219,8 @@ async function main() {
   /**
    * Somewhere near you with room for eight metres of machine: loaded ground,
    * nothing within seven metres in any of the four directions, so it is not
-   * dropped into a courtyard it cannot walk out of.
+   * dropped into a courtyard it cannot walk out of, and not in a house: there
+   * is room enough in the middle of a big one, and no way out either.
    *
    * @param {number} away how far out to look
    * @returns {{x,z,a}|null}
@@ -4220,7 +4252,7 @@ async function main() {
               boxed = true; break;
             }
           }
-          if (boxed) continue;
+          if (boxed || world.indoors(x, z)) continue;
           return { x, z, a };
         }
       }
@@ -4273,7 +4305,7 @@ async function main() {
             boxed = true; break;
           }
         }
-        if (boxed) continue;
+        if (boxed || world.indoors(x, z)) continue;
         const air = kinds[i] === 'heli' || kinds[i] === 'jet';
         if (vehicles.spawn(kinds[i], x, z, a, air ? 0 : 0)) { placed++; break; }
       }
@@ -4697,7 +4729,7 @@ async function main() {
     if (combat.health <= 0) return;
     // A gazer does not shoot: it spits fire, which you can see coming.
     if (d.demon) { demonFire(d.x, d.y - 0.2, d.z, GAZER.fire, 1, 1.5); return; }
-    effects.tracer(d.x, d.y - 0.2, d.z, camera.position[0], camera.position[1], camera.position[2], false);
+    incoming(d.x, d.y - 0.2, d.z, damage > 0);
     combat.hurt(damage, d.x, d.z, player.x, player.z);
   };
 
@@ -5189,14 +5221,12 @@ async function main() {
   function cityShelters() {
     const idx = trafficRoads();
     if (shelterIdx !== idx) {
-      const was = shelterList;
-      shelterList = sheltersOf(idx, trafficJunctions(), (cx, cz, x, z, bx, bz) => {
-        if (world.isLoaded && !world.isLoaded(x, z)) return false;
-        const gc = world.groundHeight(cx, cz), g = world.groundHeight(x, z);
-        return world.lineOfSight(cx, gc + 1, cz, x, g + 1, z) && Math.abs(g - gc) < 1.2
-          && world.lineOfSight(x, g + 1.2, z, bx, world.groundHeight(bx, bz) + 1.2, bz);
+      const was = shelterList, now = sheltersOf(idx, trafficJunctions(), (sh, cx, cz) => {
+        if (world.isLoaded && !world.isLoaded(sh.x, sh.z)) return false;
+        const gc = world.groundHeight(cx, cz), g = world.groundHeight(sh.x, sh.z);
+        return Math.abs(g - gc) < 1.2 && world.surfaceAt(sh.x, sh.z) !== SURFACE.WATER && roomFor(world, sh) && world.lineOfSight(cx, gc + 1, cz, sh.x, g + 1, sh.z);
       });
-      carryOver(was, shelterList, ['health', 'broken']);
+      shelterList = carryOver(was, now, ['health', 'broken']);
       shelterIdx = idx;
     }
     return shelterList;
@@ -5254,24 +5284,6 @@ async function main() {
     }
     return roofList;
   }
-  /**
-   * Where the k-th one to arrive stands. Under a roof with room for many,
-   * the nearest spot nobody has taken that can be walked to in a straight
-   * line from where they are: a spot in the next passage over is the other
-   * side of a cross wall, and they would stand against it in the rain.
-   */
-  function placeIn(sh, k, sd, taken) {
-    if (!sh.spots) return standIn(sh, k);
-    const g = world.groundHeight(sd.x, sd.z);
-    const free = sh.spots.filter((p) => !taken.has(p))
-      .map((p) => ({ p, d: Math.hypot(p.x - sd.x, p.z - sd.z) })).sort((a, b) => a.d - b.d);
-    const seen = free.slice(0, 40).find(({ p }) =>
-      world.lineOfSight(sd.x, g + 1, sd.z, p.x, world.groundHeight(p.x, p.z) + 1, p.z));
-    const p = (seen || free[0] || { p: sh.spots[0] }).p;
-    taken.add(p);
-    return p;
-  }
-  const roomIn = (sh) => (sh.spots ? Math.min(60, sh.spots.length) : 3);
   /** You: under a roof, or in something with one. */
   function youSheltered() {
     if (state.inVehicle || state.inMech) return true;
@@ -5339,46 +5351,35 @@ async function main() {
   };
 
   /**
-   * Everybody who lives here and has a shelter near enough runs for it,
-   * three to a bus shelter or a kiosk and as many as fit under the Gate;
-   * the rest run away from where they are. When it is all over they go back
-   * to what they were doing.
+   * Whether somebody's feet take them to a place in a straight line: the ray at
+   * chest height that stops them, first all the way at the height they start at,
+   * which rules most places out, and then over the ground as it goes.
    */
-  /**
-   * Whether somebody can walk to a shelter in a straight line from where he
-   * is: the same ray at chest height that stops him when he walks, so what
-   * this lets through is what his feet will.
-   */
-  function walkable(sd, sh) {
-    if (sh.spots) return true;
-    const p = standIn(sh, 1);
-    const dx = p.x - sd.x, dz = p.z - sd.z;
-    const l = Math.hypot(dx, dz);
+  function canWalk(sd, p) {
+    const l = Math.hypot(p.x - sd.x, p.z - sd.z), step = 4;
     if (l < 0.5) return true;
-    return !world.raycast(sd.x, sd.y + 1.1, sd.z, dx / l, 0, dz / l, l);
+    const dx = (p.x - sd.x) / l, dz = (p.z - sd.z) / l;
+    if (world.raycast(sd.x, sd.y + 1.1, sd.z, dx, 0, dz, l)) return false;
+    for (let d = step; d < l; d += step) {
+      const x = sd.x + dx * d, z = sd.z + dz * d;
+      if (world.raycast(x, world.groundHeight(x, z) + 1.1, z, dx, 0, dz, Math.min(step, l - d))) return false;
+    }
+    return true;
   }
+  /**
+   * Everybody who lives here and has a shelter near enough runs for it,
+   * three to a bus shelter or a kiosk and one to every spot under the Gate.
+   * When it is all over they go back to what they were doing.
+   */
   function shelterCivilians(go) {
-    const room = new Map();
-    const taken = new Set();
-    const places = go ? [...cityShelters(), ...roofShelters()] : [];
-    for (const sd of soldiers.active) {
-      if (!sd.civilian || sd.health <= 0 || !sd.alive) continue;
-      if (!go) {
-        if (sd.directed && sd.directed.shelter) sd.directed = null;
-        continue;
-      }
-      if (Math.hypot(sd.x - player.x, sd.z - player.z) > 160) continue;
-      if (sd.directed && !sd.directed.shelter) continue;
-      // The nearest with room that he can walk to in a straight line, since
-      // that is how he walks; a full one sends him on to the next, and with
-      // nothing in a clear line he tries the nearest anyway.
-      const open = sheltersNearest(places, sd.x, sd.z, 90).filter((o) => (room.get(o) || 0) < roomIn(o));
-      const sh = open.find((o) => walkable(sd, o)) || open[0];
-      if (!sh) continue;
-      const k = room.get(sh) || 0;
-      room.set(sh, k + 1);
-      const p = placeIn(sh, k, sd, taken);
-      sd.directed = { x: p.x, z: p.z, speed: 3.6, bold: true, shelter: sh };
+    if (!go) {
+      for (const sd of soldiers.active) if (sd.directed && sd.directed.shelter) sd.directed = null;
+      return;
+    }
+    const people = soldiers.active.filter((sd) => sd.civilian && sd.alive && sd.health > 0
+      && Math.hypot(sd.x - player.x, sd.z - player.z) <= 160 && (!sd.directed || sd.directed.shelter));
+    for (const [sd, p] of placesFor(people, [...cityShelters(), ...roofShelters()], canWalk)) {
+      sd.directed = { ...p, speed: 3.6, bold: true };
     }
   }
 
@@ -5633,25 +5634,10 @@ async function main() {
     const K = EXTREME.kinds.tornado;
     if (S <= 0) return;
     const g = world.groundHeight(e.fx, e.fz);
-    e.spin = (e.spin || 0) + dt * 2.6;
     // The funnel: dark puffs going round, narrow at the street and wide up
-    // in the cloud, and dust and grit at its foot. Each lives under a second
-    // and goes with the funnel and round it, so the funnel holds together
-    // as it moves instead of leaving a trail; the puffs are as big as the
-    // funnel is wide there, so they close up into a body.
-    const n = Math.round(22 * S);
-    for (let k = 0; k < n; k++) {
-      const h = Math.pow(Math.random(), 1.3) * 130;
-      const r = K.core * (0.25 + h / 50) * (0.55 + Math.random() * 0.45);
-      const a = e.spin * 3 + Math.random() * Math.PI * 2;
-      const p = effects.smoke(e.fx + Math.cos(a) * r, g + h, e.fz + Math.sin(a) * r, 0.7 + Math.random() * 0.2, 1);
-      const turn = 14 + h * 0.1;
-      p.vx = e.path.dx * K.speed - Math.sin(a) * turn;
-      p.vz = e.path.dz * K.speed + Math.cos(a) * turn;
-      p.vy = 2 + Math.random() * 4;
-      p.maxLife = p.life = 0.5 + Math.random() * 0.6;
-      p.size = 1.6 + r * 0.55;
-    }
+    // in the cloud, and dust and grit at its foot. They are held to where it
+    // is now, so it holds together as it moves instead of leaving a trail.
+    effects.air.funnel(e, g, K.core, S, dt);
     if (Math.random() < dt * 6) effects.dust(e.fx, g + 0.5, e.fz, K.core * 0.7);
     for (const sd of [...soldiers.active]) {
       if (!sd.alive || sd.health <= 0 || sd.state === 5 || sd.held) continue;
@@ -7541,12 +7527,6 @@ async function main() {
     }
     return out;
   }
-  /** A number plate, from the car's own seed: B for Berlin, letters and digits. */
-  function plateOf(v) {
-    const r = Math.floor((v.seed || 0.5) * 1e9);
-    const L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
-    return `B-${L[r % 23]}${L[Math.floor(r / 23) % 23]} ${1000 + (Math.floor(r / 529) % 9000)}`;
-  }
   /** The two hacks a target offers, on Q and on E. */
   function hacksFor(t) {
     if (t.kind === 'signal') {
@@ -7617,7 +7597,7 @@ async function main() {
     } else if (job.kind === 'stall') {
       const v = t.ref;
       if (v.traffic) v.traffic.stalled = BACKDOOR.hacks.stall.effect;
-      feed(`<b>engine stalled</b> ${v.type === 'bus' ? 'a bus' : plateOf(v)}`);
+      feed(`<b>engine stalled</b> ${v.type === 'bus' ? 'a bus' : plateOf(v.seed).text}`);
     } else if (job.kind === 'ram') {
       const v = t.ref;
       if (v.traffic) {
@@ -7625,7 +7605,7 @@ async function main() {
         v.traffic.wild = BACKDOOR.hacks.ram.effect;
         v.traffic.ramAt = ramTarget(v);
       }
-      feed(`<b>throttle taken</b> ${plateOf(v)}`);
+      feed(`<b>throttle taken</b> ${plateOf(v.seed).text}`);
     } else if (job.kind === 'doors') {
       const v = t.ref;
       if (v.traffic) { v.traffic.opened = true; v.traffic.stalled = Math.max(v.traffic.stalled || 0, 6); }
@@ -7758,7 +7738,7 @@ async function main() {
     } else if (found.kind === 'car') {
       const v = found.ref;
       const owner = profileFor(v.seed || 0.5);
-      el.hcName.textContent = `${v.paint === 5 ? 'Taxi' : 'Car'} ${plateOf(v)}`;
+      el.hcName.textContent = `${carOf(v).taxi ? 'Taxi' : 'Car'} ${plateOf(v.seed).text}`;
       el.hcJob.textContent = `Registered to ${owner.name}, ${owner.job.toLowerCase()}`;
       el.hcFact.textContent = `${Math.round(Math.abs(v.speed) * 3.6)} km/h${v.traffic && v.traffic.stalled > 0 ? ', engine dead' : ''}`;
       el.hcRec.textContent = '';
@@ -7839,7 +7819,7 @@ async function main() {
   function trafficJunctions() {
     const idx = trafficRoads();
     if (junctionIdx !== idx) {
-      junctionList = junctionsOf(idx);
+      junctionList = carryJunctions(junctionList, junctionsOf(idx));
       for (const j of junctionList) j.masts = mastsOf(j);
       junctionIdx = idx;
     }
@@ -7883,7 +7863,7 @@ async function main() {
   function cityFurniture() {
     const idx = trafficRoads();
     if (furnitureIdx !== idx) {
-      const was = furniture.boxes.concat(furniture.atms);
+      const was = furniture;
       furniture = furnitureOf(idx, trafficJunctions(), (cx, cz, x, z) => {
         if (world.isLoaded && !world.isLoaded(x, z)) return false;
         const gc = world.groundHeight(cx, cz), g = world.groundHeight(x, z);
@@ -7895,27 +7875,16 @@ async function main() {
       });
       // The roads are worked out again as the city streams round you, and a
       // box set as a trap, or one about to go, must still be one after.
-      carryOver(was, furniture.boxes.concat(furniture.atms), ['fuse', 'spent', 'trap', 'empty', 'spray']);
+      furniture.boxes = carryOver(was.boxes, furniture.boxes, ['fuse', 'spent', 'trap']);
+      furniture.atms = carryOver(was.atms, furniture.atms, ['empty', 'spray']);
       furnitureIdx = idx;
     }
     return furniture;
   }
-  /** What the old ones were doing, onto the new ones standing in the same place. */
-  function carryOver(old, now, keys) {
-    if (!old.length) return;
-    const at = new Map();
-    for (const o of old) at.set(`${Math.round(o.x * 2)},${Math.round(o.z * 2)}`, o);
-    for (const n of now) {
-      const o = at.get(`${Math.round(n.x * 2)},${Math.round(n.z * 2)}`);
-      if (o) for (const k of keys) if (o[k] !== undefined) n[k] = o[k];
-    }
-  }
   function cityBollards() {
     const js = trafficJunctions();
     if (bollardJunctions !== js) {
-      const was = bollardRows;
-      bollardRows = bollardsOf(js);
-      carryOver(was, bollardRows, ['up', 'left']);
+      bollardRows = carryOver(bollardRows, bollardsOf(js), ['up', 'left']);
       bollardJunctions = js;
     }
     return bollardRows;
@@ -7949,7 +7918,7 @@ async function main() {
   function cityPipes() {
     const idx = trafficRoads();
     if (pipeIdx !== idx) {
-      pipeList = pipesOf(idx, trafficJunctions());
+      pipeList = carryOver(pipeList, pipesOf(idx, trafficJunctions()), ['vent', 'fuse', 'spent']);
       pipeIdx = idx;
     }
     return pipeList;
@@ -8234,7 +8203,7 @@ async function main() {
     const v = vehicles.spawn(type, at.x, at.z, at.yaw);
     if (!v) return null;
     v.traffic = { li: at.li, i: at.i, dir: at.dir, stalled: 0, waiting: 0, since: Math.random() * 200 };
-    v.paint = Math.floor(Math.random() * TRAFFIC.paints);
+    v.paint = Math.random() < TRAFFIC.taxis ? TAXI_PAINT : 0;
     v.seed = Math.random();
     v.speed = type === 'bus' ? 6 : 9;
     if (type === 'bus') {
@@ -8286,7 +8255,7 @@ async function main() {
     }
     v.traffic = null;
     v.ai = null;
-    feed(`<b>car taken</b> ${plateOf(v)}`);
+    feed(`<b>car taken</b> ${plateOf(v.seed).text}`);
   }
   /** Whether two ground vehicles' footprints overlap, by separating axes. */
   function boxesMeet(A, B) {
@@ -9251,7 +9220,7 @@ async function main() {
     const top = m.y + m.spec.height;
     effects.blast(m.x, top, m.z, 4);
     for (let i = 0; i < 3; i++) effects.explode(m.x + (Math.random() - 0.5) * 2, top - 1 - i, m.z + (Math.random() - 0.5) * 2);
-    gibs.rubble(m.x, top - 1, m.z, 4, 10, 1.6);
+    gibs.scrap(m.x, top - 1, m.z, sheetOf(null), 12, 0.8);
     effects.shake = Math.min(1.4, effects.shake + 0.9);
     state.flash = Math.max(state.flash, 0.35);
     audio.explosion && audio.explosion();
@@ -10249,54 +10218,6 @@ async function main() {
     }
   }
 
-  // How a swing, a punch, a kick or a blow with the butt moves what is in
-  // view: out and back over the move's own time, in the shape of what is
-  // being swung. side mirrors a shape for the left hand.
-  const SWING_SHAPES = {
-    knife: { x: -0.07, y: 0.03, z: -0.18, pitch: -0.25, yaw: 0.05, roll: 0 },
-    baton: { x: -0.10, y: 0.02, z: -0.10, pitch: -0.85, yaw: 0.15, roll: 0 },
-    bat: { x: -0.30, y: 0.10, z: -0.10, pitch: -1.00, yaw: 1.80, roll: -0.30 },
-    jab: { x: -0.06, y: 0.06, z: -0.20, pitch: -0.40, yaw: 0, roll: 0 },
-    wire: { x: 0, y: 0.08, z: 0.10, pitch: 0.25, yaw: 0, roll: 0 },
-    hook: { x: -0.16, y: 0.06, z: -0.10, pitch: -0.30, yaw: -0.80, roll: -0.60 },
-    bash: { x: -0.10, y: 0.03, z: -0.14, pitch: 0.15, yaw: 0.50, roll: -0.60 },
-  };
-  function shaped(pose, shape, f, side = 1) {
-    pose.x += shape.x * f * side; pose.y += shape.y * f; pose.z += shape.z * f;
-    pose.pitch += shape.pitch * f; pose.yaw += shape.yaw * f * side; pose.roll += shape.roll * f * side;
-  }
-  /** The moves on top of the pose of the weapon in your hands, and the left fist and the boot. */
-  function meleePose(pose) {
-    const extras = [];
-    const swing = state.swingId === weapon.id ? moveCurve(state.swingT, state.swingDur) : 0;
-    if (weapon.id === 'fists') {
-      const left = { ...pose, weapon: 'fistL', x: -pose.x, yaw: -pose.yaw, roll: -pose.roll, muzzle: 0 };
-      const shape = state.punchHook ? SWING_SHAPES.hook : SWING_SHAPES.jab;
-      if (state.punchHand) shaped(pose, shape, swing);
-      else shaped(left, shape, swing, -1);
-      extras.push(left);
-    } else if (SWING_SHAPES[weapon.id]) {
-      shaped(pose, SWING_SHAPES[weapon.id], swing);
-    }
-    if (weapon.spec.akimbo) {
-      const flash = pose.muzzle;
-      extras.push({ ...pose, x: -pose.x, yaw: -pose.yaw, roll: -pose.roll,
-        muzzle: state.akimboLeft ? flash : 0 });
-      pose.muzzle = state.akimboLeft ? 0 : flash;
-    }
-    const b = moveCurve(state.bashT, MOVES.bash.seconds);
-    if (b > 0) shaped(pose, SWING_SHAPES.bash, b);
-    const k = moveCurve(state.kickT, MOVES.kick.seconds);
-    if (k > 0) {
-      // The weapon goes down and out of the way of the leg coming up.
-      pose.y -= 0.10 * k;
-      pose.x += 0.06 * k;
-      extras.push({ weapon: 'boot', x: -0.03, y: -0.50 + 0.30 * k, z: -0.25 - 0.40 * k,
-        pitch: -0.25 + 0.40 * k, yaw: 0.10, roll: 0, muzzle: 0 });
-    }
-    pose.extras = extras;
-  }
-
   // A bolt or a cling charge has taken hold. The bolt does some harm going
   // in; either way you hear it catch.
   projectiles.onCling = (b, hit) => {
@@ -10561,6 +10482,30 @@ async function main() {
     beginWalk(true);
     toast(modeLabel(mode));
   }
+  // The graphics page lies where the menu was that it was opened from, and
+  // the city beside it is the one that is being drawn.
+  const gfx = new GraphicsPage(el.gfx, graphics, {
+    tier(name) {
+      if (name) { setQuality(name); return; }
+      // Measured again from the top, by the first seconds from here on.
+      graphics.pick(null);
+      state.autoQualityDone = false;
+      state.frameSamples.length = 0;
+      state.frameWatch = 0;
+      const first = firstTier();
+      if (first !== renderer.quality) setQuality(first, false);
+    },
+    change() { graphics.tell(renderer); resize(); },
+    close() { (state.mode === 'title' ? el.titleGfx : el.pauseGfx).focus(); },
+    now: () => ({
+      tier: renderer.quality, q: renderer.q, nextFailed: renderer.nextFailed,
+      width: renderer.width, height: renderer.height, wide: el.canvas.width, high: el.canvas.height,
+      fps: loop.stats.fps,
+    }),
+  });
+  el.titleGfx.addEventListener('click', () => gfx.enter());
+  el.pauseGfx.addEventListener('click', () => gfx.enter());
+
   el.pauseResume.addEventListener('click', () => closePause(true));
   el.pauseMenu.addEventListener('click', () => { location.reload(); });
   for (const b of pauseItems) b.addEventListener('click', () => switchGame(b.dataset.mode));
@@ -10633,7 +10578,11 @@ async function main() {
   }
   el.newGame.addEventListener('click', () => titlePage('tpmodes'));
   for (const b of document.querySelectorAll('#title .tback')) b.addEventListener('click', () => titlePage(b.dataset.to));
-  loadBuildLine().then((line) => { el.buildLine.textContent = line; });
+  loadBuild().then((v) => {
+    el.buildLine.textContent = buildLine(v);
+    // Version 1 lies beside this one on the site, and here if somebody has made it.
+    if (v && v.v1) addSwitch(2);
+  });
 
   // The hour a game starts at. Rise of the Machines keeps its own, the hour
   // it really is unless moved; the rest start at whatever was last picked on
@@ -10680,6 +10629,7 @@ async function main() {
         ? 'Nothing is hunting you. The whole of Berlin to walk about in, and the cheat menu to bring anything out by hand if you change your mind.'
         : 'The real city to walk and to photograph: twelve landmarks to find, P for the camera and a link to the view, and the real fight in it.';
     el.modeName.textContent = modeLabel(now);
+    renderer.actors.crowd.expected = CAST[now] || CAST.play;
     // Nobody is shooting at you in these two, so there is nothing to set.
     el.diffBlock.classList.toggle('hidden', now === 'walk' || now === 'backdoor');
     // The hour it starts at, for every game; the city behind the title shows it.
@@ -10973,6 +10923,12 @@ async function main() {
       if (code === 'Digit2') { choose('remote'); return; }
       if (code === 'Digit3' || code === 'Escape') { choose(null); return; }
     }
+    // On the graphics page Esc goes back to where it was opened, and of the
+    // rest of the keys only those of the tiers do anything.
+    if (gfx.open) {
+      if (code === 'Escape') gfx.hide();
+      if (!['F1', 'F2', 'F3', 'F8'].includes(code)) return;
+    }
     if (code === 'Escape') {
       // The pause: Esc again carries on, and Esc with nothing else up opens it.
       if (state.paused) { closePause(false); return; }
@@ -10999,7 +10955,11 @@ async function main() {
       releaseNuke();
       return;
     }
-    if (state.mode === 'title') { if (code === 'Enter' || code === 'Space') beginWalk(); return; }
+    if (state.mode === 'title' && !gfx.open) {
+      // On the button to the graphics page Enter is that button's.
+      if ((code === 'Enter' || code === 'Space') && document.activeElement !== el.titleGfx) beginWalk();
+      return;
+    }
     if (state.mode === 'intro') { skipIntro(); return; }
     // In a mech of your own, some of these keys belong to the mech. The
     // number row chooses out of its loadout rather than out of what the pilot
@@ -11122,6 +11082,8 @@ async function main() {
       case 'F5': combat.setDifficulty('easy'); break;
       case 'F6': combat.setDifficulty('normal'); break;
       case 'F7': combat.setDifficulty('hard'); break;
+      // F4 was taken long before there was a fourth tier.
+      case 'F8': setQuality('ultra'); break;
       default: break;
     }
   };
@@ -11143,10 +11105,12 @@ async function main() {
     state.recoilApplied.yaw = weapon.recoilYaw;
   }
 
-  function setQuality(name) {
+  /** @param {boolean} [byHand] picked, so nothing takes it back, and it is so the next time too. */
+  function setQuality(name, byHand = true) {
+    if (byHand) { state.autoQualityDone = true; graphics.pick(name); }
     renderer.setQuality(name);
     resize();
-    toast(`quality: ${name}`);
+    if (gfx.open) gfx.show(); else toast(`quality: ${name}`);
   }
 
   function showCompletion(seconds, metres) {
@@ -11160,6 +11124,9 @@ async function main() {
 
   // --- simulation ----------------------------------------------------------
   const basis = new Float32Array(4);
+  // The flash of what is in your hands, for the lamps.
+  const flashLight = { amount: 0, weapon: '' };
+  let signalsNow = [];
   let urlTimer = 0;
 
   function fixed(dt) {
@@ -11249,6 +11216,7 @@ async function main() {
       const eye = { x: player.x, y: player.y + PLAYER.eye, z: player.z, alive: combat.health > 0 };
       combat.update(worldDt);
       projectiles.update(worldDt);
+      wakeStep(worldDt);
       voidTick(worldDt);
       glowTick();
       gibs.update(worldDt);
@@ -11261,7 +11229,7 @@ async function main() {
       updateReactors(worldDt);
       warlordStep(worldDt);
       memorialStep();
-      refineStep();
+      fallingStep();
       bombStep(worldDt);
       runawayStep(worldDt);
       convoyStep(worldDt);
@@ -11347,10 +11315,13 @@ async function main() {
         aimPitch: air && !photo.active ? camera.pitch : undefined,
         pitch: 0,
         roll: 0,
-        lift: air && !photo.active ? (input.run ? 1 : (input.jumpHeld ? 1 : (input.secondary ? -1 : 0))) : 0,
+        // Space climbs and Shift comes down. The right mouse was the way down
+        // and nothing ever fired the rockets both aircraft carry, so a fighter,
+        // which ignores lift altogether, had a cannon and nothing else.
+        lift: air && !photo.active ? (input.jumpHeld ? 1 : (input.run ? -1 : 0)) : 0,
         brake: !air && input.run,
         fire: input.fire && !photo.active,
-        secondary: false,
+        secondary: input.secondary && !photo.active,
       };
       // The view turns with the hull. Steering a vehicle turns the thing you
       // are sitting in, and a camera that ignored that would leave you
@@ -11509,6 +11480,7 @@ async function main() {
     // walking over one in the slow still picks it up.
     pickups.update(worldDt, { x: player.x, y: player.y, z: player.z });
     projectiles.update(worldDt);
+    wakeStep(worldDt);
     voidTick(worldDt);
     glowTick();
     footprintStep(worldDt);
@@ -11523,7 +11495,7 @@ async function main() {
     updateReactors(worldDt);
     warlordStep(worldDt);
     memorialStep();
-    refineStep();
+    fallingStep();
     bombStep(worldDt);
     runawayStep(worldDt);
     convoyStep(worldDt);
@@ -11770,6 +11742,7 @@ async function main() {
 
     // Screen shake from firing and from explosions, applied to the eye rather
     // than to the aim, so it never moves where your shots go.
+    stepAir();
     effects.update(elapsed);
     // After the effects have aged, so a stroke of lightning struck this frame
     // is drawn at least once however long the frame took.
@@ -11829,6 +11802,7 @@ async function main() {
 
     camera.update(w / Math.max(1, h));
 
+    pavement.work();
     // --- the weapon in your hands ---
     if (state.mode === 'walk' && !photo.active && !state.inVehicle && !state.inMech && !state.death) {
       const speed = Math.hypot(player.vx || 0, player.vz || 0);
@@ -11840,65 +11814,39 @@ async function main() {
       let dYaw = lookX - (state.lastYaw ?? lookX);
       if (dYaw > Math.PI) dYaw -= Math.PI * 2;
       if (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const dPitch = lookY - (state.lastPitch ?? lookY);
       state.sway.x += dYaw;
-      state.sway.y += lookY - (state.lastPitch ?? lookY);
+      state.sway.y += dPitch;
       state.lastYaw = lookX;
       state.lastPitch = lookY;
       state.sway.x *= Math.max(0, 1 - 7 * elapsed);
       state.sway.y *= Math.max(0, 1 - 7 * elapsed);
 
       const aim = weapon.aimBlend;
-      const hol = weapon.holsterBlend;
       const bobX = Math.sin(state.bob) * 0.009 * (1 - aim) * Math.min(1, speed / 2.6);
       const bobY = Math.abs(Math.cos(state.bob)) * -0.007 * (1 - aim) * Math.min(1, speed / 2.6);
-      const kick = weapon.kick;
-      // Hip fire holds the weapon down and to the right. Aiming brings the
-      // sight onto the centre line, which is what the narrowed field of view
-      // is actually for.
-      // Each weapon may sit differently in the hand; the aim pose is shared,
-      // because aiming means putting the sight on the centre line whatever you
-      // are holding. Except a bow, which is not aimed down a sight but along
-      // the arrow, and has an aim pose of its own.
-      // A bow held flat has a pair of its own.
-      const flat = weapon.spec.flatHold && cheats.bowHold === 'flat';
-      const hipHold = flat ? weapon.spec.flatHold : weapon.spec.hold;
-      const aimHold = flat ? weapon.spec.flatAim : weapon.spec.aimHold;
-      const hip = hipHold ? { ...VM_HIP, ...hipHold } : VM_HIP;
-      const aimed = aimHold ? { ...VM_AIM, ...aimHold } : VM_AIM;
-      const mix = (a, b) => a + (b - a) * aim;
-      // A weight left behind by the turn keeps its own orientation, so in view
-      // space it rotates against the look: the translation follows the sway and
-      // the rotation opposes it. Recoil lifts the muzzle and pushes the weapon
-      // back towards the eye. Holstering drops it and turns the muzzle down and
-      // away, so it leaves the frame at the bottom rather than across it.
+      // The bow is drawn as whichever of the two is in your hands, and held
+      // flat it is held in another way altogether.
+      const bow = cheats.bowFor(campaign.mode) === 'tech' ? 'bowTech' : 'bowTactic', level = cheats.bowHold === 'flat';
+      const name = weapon.id === 'bow' ? bow : weapon.id, flat = weapon.id === 'bow' && level;
       // A new shape for every shot: the flash going up again is a new shot.
       if (state.muzzle > (state.muzzleWas || 0) + 0.25) state.muzzleSeed = Math.random();
       state.muzzleWas = state.muzzle;
-      renderer.viewmodel = {
-        x: mix(hip.x, aimed.x) + bobX + state.sway.x * 0.30,
-        y: mix(hip.y, aimed.y) + bobY - state.sway.y * 0.26 - hol * 0.34,
-        z: mix(hip.z, aimed.z) + kick * 0.030,
-        pitch: mix(hip.pitch, aimed.pitch) + kick * 0.075 - state.sway.y * 0.5 - hol * 0.95,
-        yaw: mix(hip.yaw, aimed.yaw) - state.sway.x * 0.8,
-        roll: mix(hip.roll, aimed.roll) + state.sway.x * 0.45 + hol * 0.5,
-        muzzle: state.muzzle * (1 - hol),
-        seed: state.muzzleSeed || 0,
-        // The bow is drawn as whichever of the two is in your hands.
-        weapon: weapon.id === 'bow' ? (cheats.bowFor(campaign.mode) === 'tech' ? 'bowTech' : 'bowTactic') : weapon.id,
-      };
-      meleePose(renderer.viewmodel);
+      renderer.viewmodel = inHands.pose({ weapon, name, flat, bow: level ? bow + 'Flat' : bow, state, time: state.time, dt: elapsed, pitch: lookY,
+        turned: [dYaw, dPitch], bob: [bobX, bobY], away: weapon.id === 'shieldsaw' && sawOut(), suit: suited() ? suit : null });
       renderer.actors.updateDrones(drones.active);
-      renderer.actors.updateSoldiers(soldiers.active);
+      renderer.actors.updateSoldiers(soldiers.active, camera, state.time);
       renderer.actors.updateJets(jets.active);
       renderer.actors.updateProjectiles(projectiles.active);
       renderer.actors.updateSparks(effects.list);
       renderer.actors.updatePickups(pickups.live, camera.position);
       renderer.actors.updateGibs(gibs.active);
-      renderer.actors.updateVehicles([...vehicles.active, ...trains.cars]);
+      renderer.actors.updateVehicles([...vehicles.active, ...trains.cars], camera, state.time);
       renderer.actors.updateMechs(mechs.active);
       renderer.actors.updateCamps(tactics.enabled ? tactics.drawList(player.x, player.z) : []);
       renderer.actors.updateNests(slayer.enabled ? slayer.drawList(player.x, player.z) : []);
-      renderer.actors.updateSignals(signalMasts());
+      signalsNow = signalMasts();
+      renderer.actors.updateSignals(signalsNow);
       renderer.actors.updateCovers(coversNear());
       renderer.actors.updateBoxes(boxesNear());
       renderer.actors.updateAtms(atmsNear());
@@ -11913,13 +11861,13 @@ async function main() {
       const live = state.mode === 'walk' || state.mode === 'travel'
         || state.mode === 'cinema';
       renderer.actors.updateDrones(live ? drones.active : []);
-      renderer.actors.updateSoldiers(live ? soldiers.active : []);
+      renderer.actors.updateSoldiers(live ? soldiers.active : [], camera, state.time);
       renderer.actors.updateJets(live ? jets.active : []);
       renderer.actors.updateProjectiles(live ? projectiles.active : []);
       renderer.actors.updateSparks(live ? effects.list : []);
       renderer.actors.updatePickups(live ? pickups.live : [], camera.position);
       renderer.actors.updateGibs(live ? gibs.active : []);
-      renderer.actors.updateVehicles(live ? [...vehicles.active, ...trains.cars] : []);
+      renderer.actors.updateVehicles(live ? [...vehicles.active, ...trains.cars] : [], camera, state.time);
       // From the canopy your own machine is not drawn: it is all round the
       // camera, and the only thing it ever did from in here was get in the way.
       renderer.actors.updateMechs(!live ? []
@@ -11928,7 +11876,8 @@ async function main() {
         ? tactics.drawList(camera.position[0], camera.position[2], 1600) : []);
       renderer.actors.updateNests(live && slayer.enabled
         ? slayer.drawList(camera.position[0], camera.position[2], 1600) : []);
-      renderer.actors.updateSignals(live ? signalMasts() : []);
+      signalsNow = live ? signalMasts() : [];
+      renderer.actors.updateSignals(signalsNow);
       renderer.actors.updateCovers(live ? coversNear() : []);
       renderer.actors.updateBoxes(live ? boxesNear() : []);
       renderer.actors.updateAtms(live ? atmsNear() : []);
@@ -11952,6 +11901,18 @@ async function main() {
     // interface never change.
     renderer.setCollapses(demolition.sites);
     renderer.setFires(fires.sites);
+    // And whatever of all that shines lights the street round it.
+    const shines = renderer.lamps.sources;
+    const there = renderer.drawActors;
+    shines.effects = there ? effects.list : null;
+    shines.air = there ? effects.air : null;
+    shines.shots = there ? projectiles.active : null;
+    shines.vehicles = there ? vehicles.active : null;
+    shines.pads = there ? pickups.live : null;
+    shines.signals = there ? signalsNow : null;
+    flashLight.amount = there && state.mode === 'walk' ? state.muzzle * (1 - weapon.holsterBlend) : 0;
+    flashLight.weapon = weapon.id;
+    shines.muzzle = flashLight;
     if (renderer.updateDynamicScale(loop.stats.intervalMs)) resize();
     // Through a scope there is no rifle in the way of the picture.
     if (renderer.viewmodel && weapon.spec.scope && weapon.aimBlend > 0.85) renderer.viewmodel = null;
@@ -12075,15 +12036,21 @@ async function main() {
       document.body.classList.toggle('ingame', state.mode === 'walk' || state.mode === 'cinema');
     }
 
-    // Automatic quality tier from the first three seconds of real frames.
+    // The quality tier, from the first seconds of real frames: down a tier
+    // or two if they are slow, and looked at again after that, until one of
+    // them holds or there is none left.
     if (!state.autoQualityDone && state.mode !== 'title') {
       state.frameSamples.push(elapsed);
-      if (state.frameSamples.length > 20 && state.time > 3.2) {
-        const sorted = state.frameSamples.slice(-90).sort((a, b) => a - b);
-        const median = sorted[Math.floor(sorted.length / 2)] * 1000;
-        state.autoQualityDone = true;
-        if (median > 26) { setQuality('low'); }
-        else if (median > 17) { setQuality('medium'); }
+      state.frameWatch += elapsed;
+      if (state.frameSamples.length > JUDGE.frames && state.frameWatch > JUDGE.seconds) {
+        const to = afterFrames(renderer.quality, medianMs(state.frameSamples));
+        state.frameSamples.length = 0;
+        state.frameWatch = 0;
+        if (to === renderer.quality) {
+          state.autoQualityDone = true;
+          // And the next visit starts there, on the same card, for a while.
+          graphics.measured(to, caps.renderer);
+        } else setQuality(to, false);
       }
     }
 
@@ -12092,7 +12059,7 @@ async function main() {
       const ts = tiles.stats;
       el.debug.textContent =
         `fps        ${loop.stats.fps.toFixed(1)}\n`
-        + `frame      ${loop.stats.frameMs.toFixed(2)} ms cpu, ${loop.stats.intervalMs.toFixed(1)} ms wall\n`
+        + `frame      ${loop.stats.frameMs.toFixed(2)} ms cpu, ${loop.stats.intervalMs.toFixed(1)} ms wall, ${gate.waiting.length} waiting\n`
         + `draw calls ${s.drawCalls} (+${s.shadowDraws} shadow)\n`
         + `triangles  ${s.triangles.toLocaleString()}\n`
         + `tiles      ${ts.visible} visible, ${ts.resident} resident\n`
@@ -12113,14 +12080,31 @@ async function main() {
   }
 
   // Paused, the world does not move; a check's own steps still do.
-  const loop = new Loop({ hz: 60, onFixed: (dt) => { if (!state.paused) fixed(dt); }, onRender: render });
+  // And no more than three frames are ever waiting for the card.
+  const gate = new FrameGate(gl);
+  const loop = new Loop({
+    hz: 60,
+    onFixed: (dt) => { if (!state.paused) fixed(dt); },
+    onRender: (alpha, elapsed) => { render(alpha, elapsed); gate.mark(); },
+  });
+  loop.hold = () => gate.full();
 
+  rehearse(world, player.x, player.z);
   el.loading.classList.add('hidden');
   el.title.classList.remove('hidden');
   loop.start();
 
   // Expose a small handle for the headless checks and for the curious.
   window.spreefall = {
+    /** Settles once the game has drawn n more frames of its own. */
+    frames(n = 1) {
+      const until = loop.frame + n;
+      return new Promise((done) => {
+        const look = () => { if (loop.frame >= until) done(); else requestAnimationFrame(look); };
+        requestAnimationFrame(look);
+      });
+    },
+    gate,
     weather,
     weatherNow: () => weather.now(),
     extreme, extremeStep: (dt) => extremeStep(dt), ionStrike: (x, z) => ionStrike(x, z),
@@ -12133,7 +12117,7 @@ async function main() {
     world, renderer, tiles, camera, player, loop, state, landmarks, audio, input, minimap,
     combat, drones, weapon, effects, projectiles, reflex, jets, pickups, cheats, gibs, cars,
     trains, trainSpec: TRAIN,
-    demolition, demoSpec: DEMO, demoBite: bite, demoCrater: craterAt, travelSpec: TRAVEL,
+    demolition, demoSpec: DEMO, demoCrater: craterAt, travelSpec: TRAVEL,
     fires,
     explode(x, y, z, splash, body) { return explode(x, y, z, splash, body || null); },
     pickupSpecs: PICKUP,
@@ -12201,7 +12185,6 @@ async function main() {
     convoys, sendConvoy: (site, run, count) => sendConvoy(site, run, count), convoySpec: CONVOY,
     rigVehicle: (v, kind) => rig(v, kind), blowRemote: () => blowRemote(), rigging: () => rigging,
     leaveVehicle: (thrown) => leaveVehicle(!!thrown),
-    refineJobs, refineStep: () => refineStep(),
     bloodRain, gushes,
     poisonClouds, burningCount: () => burning.length,
     vehicles, vehicleSpec: VEHICLE,
@@ -12387,7 +12370,7 @@ async function main() {
     setTime(t) { renderer.timeOfDay = t; el.tod.value = String(t); },
     debugMode(n) { renderer.debugMode = n | 0; },
     setQuality(name) { setQuality(name); },
-    viewmodelPose: { hip: VM_HIP, aim: VM_AIM },
+    heldAt,
     applyRecoil() { applyRecoil(); },
     loadout: LOADOUT,
     weapons: WEAPONS,

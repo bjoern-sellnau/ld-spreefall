@@ -109,10 +109,14 @@ function main() {
   console.log(`overflight         ${(loGz / 1e6).toFixed(2)} MB of download, `
     + `${(loRaw / 1e6).toFixed(2)} MB deployed`);
   // GitHub Pages will not serve a published site over a gigabyte, and the
-  // site is the fine city plus the overflight bundles plus the code. This is
-  // the number that decides whether a deploy is possible at all, so it is
-  // printed whether or not anything else is over a budget.
-  const site = deployed + loRaw + codeRaw + fs.statSync(INDEX).size;
+  // site is the fine city plus the overflight bundles plus the code, and all of
+  // version 1 beside them. This is the number that decides whether a deploy is
+  // possible at all, so it is printed whether or not anything else is over a
+  // budget.
+  const beside = path.join(ROOT, 'v1');
+  const old = fs.existsSync(beside) ? walk(beside).reduce((n, f) => n + fs.statSync(f).size, 0) : 0;
+  if (old) console.log(`version 1          ${(old / 1e6).toFixed(2)} MB deployed beside it`);
+  const site = deployed + loRaw + codeRaw + fs.statSync(INDEX).size + old;
   console.log(`published site     ${(site / 1e6).toFixed(2)} MB of 1000 MB`
     + `${site > 1000e6 ? '   OVER, the host will not serve it' : ''}`);
 

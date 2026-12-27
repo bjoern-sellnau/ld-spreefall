@@ -89,7 +89,7 @@ async function run() {
   });
   await page.waitForTimeout(4000);
 
-  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const frame = () => page.evaluate(() => window.spreefall.frames(2));
   const set = (kind) => page.evaluate((k) => {
     const s = window.spreefall;
     s.weather.setOff(false);
@@ -103,7 +103,8 @@ async function run() {
     const w = s.weatherNow();
     const c = s.renderer.cam;
     return { kind: w.kind, rain: w.rain, snow: w.snow, visibility: w.visibility, extinction: w.extinction,
-      drawn: s.precipDrawn(), uWeather: [...c.slice(c.length - 4)],
+      // Where uWeather is in the camera block of src/shaders/common.js.
+      drawn: s.precipDrawn(), uWeather: [...c.slice(112, 116)],
       sight: s.soldiers.sightScale, wet: s.weather.wet, cover: s.weather.cover };
   });
   const fogUniform = () => page.evaluate(() => {
@@ -141,6 +142,51 @@ async function run() {
     snow.kind === 'snow' && snow.snow > snow.rain && snow.drawn > 1000 && snow.cover === 1 && snow.uWeather[3] === 1,
     `${snow.drawn} flakes, cover ${snow.cover}`);
   await page.screenshot({ path: path.join(SHOTS, 'weather-03-snow.png') });
+  // Two black cars, one that stands there and one that drives, in turn in the
+  // same place: the wind and the wipers have had what lay on the second. So
+  // that is where the first is white and the second is not, and nowhere is it
+  // the other way about.
+  const onCars = await page.evaluate(async () => {
+    const s = window.spreefall, actors = s.renderer.actors, park = actors.carpark, gl = s.renderer.gl;
+    const { dress, PAINTS } = await import('/src/game/coaches.js');
+    const { freshDamage } = await import('/src/game/dents.js');
+    const frame = async (n = 2) => {
+      await s.frames(n);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, buf = new Uint8Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      return buf;
+    };
+    for (let i = 0; i < 900 && park.left; i++) { await s.frames(1); await new Promise((r) => setTimeout(r, 20)); }
+    const { x, z } = s.player, yaw = s.camera.yaw ?? 0, f = [s.camera.forward[0], s.camera.forward[2]], l = Math.hypot(...f);
+    const at = [x + f[0] / l * 5, z + f[1] / l * 5], look = { ...dress(0.31, false), sort: 'saloon', paint: PAINTS.find((p) => p.name === 'black') };
+    // Without what is falling, or every flake would be counted for the car.
+    const kept = s.cars.list, seen = [], hand = s.state.holstered;
+    s.renderer.precip.draw = () => 0; s.state.holstered = true;
+    for (const drives of [false, true]) {
+      let car;
+      if (drives) { car = s.vehicles.spawn('car', at[0], at[1], yaw + 2.2); car.seed = look.seed; car.paint = 0; car.dressed = look; }
+      else { car = freshDamage({ x: at[0], z: at[1], a: yaw + 2.2, yaw: yaw + 2.2, y: s.world.groundHeight(...at), ...look, district: 'none', index: 0, health: 70, maxHealth: 70, dead: false, blown: false, flat: false, knock: null }); s.cars.list = [car]; }
+      const there = await frame(4), draw = Object.getPrototypeOf(actors).drawCars;
+      actors.drawCars = () => 0;
+      const bare = await frame();
+      actors.drawCars = draw;
+      seen.push([there, bare]);
+      if (drives) s.vehicles.reset(); else s.cars.list = [];
+    }
+    s.cars.list = kept; delete s.renderer.precip.draw; s.state.holstered = hand;
+    const [[stood, none], [drove, empty]] = seen, out = { of: 0, whiter: 0, darker: 0 };
+    const other = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24;
+    for (let i = 0; i < stood.length; i += 4) {
+      if (!other(stood, none, i) && !other(drove, empty, i)) continue;
+      out.of++;
+      const d = stood[i + 1] - drove[i + 1];
+      if (d > 40) out.whiter++; else if (d < -40) out.darker++;
+    }
+    return out;
+  });
+  check('it lies on a car that stands there and not on one that drives',
+    onCars.of > 5000 && onCars.whiter > onCars.of * 0.15 && onCars.darker < onCars.whiter * 0.5, JSON.stringify(onCars));
 
   // --- a storm ------------------------------------------------------------------
   await set('storm');
@@ -155,21 +201,29 @@ async function run() {
     const orig = s.weather.onStrike;
     let told = 0;
     s.weather.onStrike = (e) => { s.weather.onStrike = orig; told = e.strokes; orig({ ...e, bearing: fwd, distance: 1500, delay: 1500 / 343 }); };
+    // How bright it gets, whichever picture that is in: it fades in under
+    // half a second, which on a slow machine is the time one picture takes.
+    let bright = 0;
+    const step = s.weather.update;
+    s.weather.update = function (...a) { const r = step.apply(this, a); bright = Math.max(bright, s.weather.flash); return r; };
     s.weather.strikeIn = 0;
-    await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames();
+    delete s.weather.update;
     const bolt = s.effects.list.filter((p) => p.alive && p.kind === 0 && p.size > 1);
     // Held still for the picture: the strokes are gone in a quarter second.
     s.effects._update = s.effects.update;
     s.effects.update = () => {};
     return { strikes: (s.state.strikes || 0) - before, strokesBefore, told, bolt: bolt.length,
-      top: Math.max(...bolt.map((p) => Math.max(p.ay, p.by))), thunder: s.audio.lastThunder, flash: s.weather.flash };
+      top: Math.max(...bolt.map((p) => Math.max(p.ay, p.by))), thunder: s.audio.lastThunder, flash: Math.max(bright, s.weather.flash) };
   });
   await page.screenshot({ path: path.join(SHOTS, 'weather-04-storm.png') });
   const after = await page.evaluate(async () => {
     const s = window.spreefall;
     s.effects.update = s.effects._update;
     s.weather.strikeIn = 99;
-    await new Promise((r) => setTimeout(r, 1200));
+    // Until the last of them is down. One picture has one stroke at the most,
+    // so how long that takes is up to whoever draws it.
+    for (let i = 0; i < 120 && s.weather.restrokes > 0; i++) await s.frames(1);
     return { strokes: s.state.strokes || 0 };
   });
   check('a storm strikes: the bolt stands hundreds of metres tall on the skyline, and the sky flashes',
@@ -179,11 +233,12 @@ async function run() {
     storm.thunder && storm.thunder.distance === 1500 && Math.abs(storm.thunder.delay - 1500 / 343) < 1e-6,
     storm.thunder && `${storm.thunder.delay.toFixed(2)} s for ${storm.thunder.distance} m`);
   // What it sounds like, made the way the game makes it but into a buffer
-  // instead of the speakers: a strike 300 m off and one 3.5 km off.
+  // instead of the speakers: strikes 300 m off and 3.5 km off, five of each,
+  // because no two of them sound alike, and the middle one of everything.
   const heard = await page.evaluate(async () => {
     const { Audio } = await import('/src/game/audio.js');
-    const out = {};
-    for (const d of [300, 3500]) {
+    const out = {}, all = { 300: [], 3500: [] };
+    for (const d of [300, 3500, 300, 3500, 300, 3500, 300, 3500, 300, 3500]) {
       const sr = 8000, secs = d / 343 + 30;
       const ctx = new OfflineAudioContext(1, Math.ceil(sr * secs), sr);
       const a = new Audio();
@@ -202,8 +257,11 @@ async function run() {
       const at = Math.floor((d / 343) * sr);
       let zc = 0;
       for (let i = at + 1; i < at + sr * 0.2; i++) if ((x[i] > 0) !== (x[i - 1] > 0)) zc++;
-      out[d] = { onset: on / 2, heard: (off - on) / 2, peak: +Math.max(...env).toFixed(3), bright: Math.round(zc / 0.2),
-        crack: a.lastThunder.shape.crack };
+      all[d].push({ onset: on / 2, heard: (off - on) / 2, peak: +Math.max(...env).toFixed(3), bright: Math.round(zc / 0.2),
+        crack: a.lastThunder.shape.crack });
+    }
+    for (const d of [300, 3500]) {
+      out[d] = Object.fromEntries(Object.keys(all[d][0]).map((k) => [k, all[d].map((e) => e[k]).sort((p, q) => p - q)[2]]));
     }
     return out;
   });
@@ -242,7 +300,7 @@ async function run() {
     out.lightning = s.weather.lightning;
     s.weather.strikeIn = 0;
     const before = s.state.strikes || 0;
-    for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(10);
     out.struck = (s.state.strikes || 0) - before;
     document.querySelector('#cheatweathervalues button[data-wx=lightning]').click();
     chip('random').click();
@@ -281,8 +339,19 @@ async function run() {
     s.combat.godmode = false; s.combat.revive();
     s.state.mode = 'walk';
     for (const o of s.shelters()) { o.broken = false; o.health = 100; }
-    const sh = s.shelters().filter((o) => o.kind === 'stop')
-      .sort((a, b) => Math.hypot(a.x - 81, a.z) - Math.hypot(b.x - 81, b.z))[0];
+    // The nearest with a few trees about it: the weather is to take one of them.
+    const w = s.world, trees = (o, r) => {
+      let n = 0;
+      for (let tz = Math.floor((o.z - r - w.minZ) / w.tileSize); tz <= Math.floor((o.z + r - w.minZ) / w.tileSize); tz++) {
+        for (let tx = Math.floor((o.x - r - w.minX) / w.tileSize); tx <= Math.floor((o.x + r - w.minX) / w.tileSize); tx++) {
+          const data = tx >= 0 && tz >= 0 && tx < w.nx && tz < w.nz ? w.trees(tz * w.nx + tx) : null;
+          for (let i = 0; data && i < data.length; i += 5) if (Math.hypot(data[i] - o.x, data[i + 2] - o.z) < r) n++;
+        }
+      }
+      return n;
+    };
+    const stops = s.shelters().filter((o) => o.kind === 'stop').sort((a, b) => Math.hypot(a.x - 81, a.z) - Math.hypot(b.x - 81, b.z));
+    const sh = stops.find((o) => trees(o, 22) >= 4) || stops[0];
     const c = Math.cos(sh.yaw), sn = Math.sin(sh.yaw);
     // Its own minus z is to the road: under the roof is a little that way.
     const at = (lx, lz) => ({ x: sh.x + c * lx + sn * lz, z: sh.z - sn * lx + c * lz });
@@ -304,17 +373,26 @@ async function run() {
     const s = window.spreefall, sh = window.wx.sh;
     const dx = sh.x - s.player.x, dz = sh.z - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, pitch);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
   }, pitch);
 
   const shelters = await page.evaluate(() => {
     const s = window.spreefall;
     const all = s.shelters();
     const near = all.filter((o) => Math.hypot(o.x - 81, o.z) < 400);
-    return { all: all.length, near: near.length, kinds: [...new Set(near.map((o) => o.kind))].sort() };
+    // Lines along it and across it, which is not how the game looks for the room.
+    const full = all.filter((o) => {
+      const c = Math.cos(o.yaw), sn = Math.sin(o.yaw), y = s.world.groundHeight(o.x, o.z) + 1;
+      const at = (lx, lz) => [o.x + c * lx + sn * lz, o.z - sn * lx + c * lz];
+      return [[-2, -0.6, 2, -0.6], [-2, 0, 2, 0], [-2, 0.6, 2, 0.6], [-1.5, -0.8, -1.5, 0.8], [0, -0.8, 0, 0.8], [1.5, -0.8, 1.5, 0.8]].some(([a, b, d, e]) => {
+        const [x0, z0] = at(a, b), [x1, z1] = at(d, e);
+        return !s.world.lineOfSight(x0, y, z0, x1, y, z1);
+      });
+    }).length;
+    return { all: all.length, near: near.length, full, kinds: [...new Set(near.map((o) => o.kind))].sort() };
   });
-  check('bus shelters and kiosks stand along the pavements of the real streets',
-    shelters.near >= 4 && shelters.kinds.join() === 'kiosk,stop', JSON.stringify(shelters));
+  check('bus shelters and kiosks stand along the pavements of the real streets, and nothing of the city in any of them',
+    shelters.near >= 4 && shelters.kinds.join() === 'kiosk,stop' && shelters.full === 0, JSON.stringify(shelters));
 
   // The warning, word for word, twenty seconds ahead, counted down, and the
   // people who live here running for the shelters while it counts.
@@ -399,7 +477,7 @@ async function run() {
     const car = s.vehicles.spawn('car', window.wx.at(-8, -12).x, window.wx.at(-8, -12).z, sh.yaw);
     s.ionStrike(car.x, car.z);
     s.ionStrike(sh.x, sh.z);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     return { outside: outside.alive && outside.health > 0, charred: outside.charred, inside: inside.alive && inside.health > 0,
       broken: sh.broken, car: +(car.health / car.maxHealth).toFixed(2), strikes: s.state.ionStrikes || 0 };
   });
@@ -443,7 +521,7 @@ async function run() {
     for (let t = 0; t < 8 && Math.hypot(e.fx - s.player.x, e.fz - s.player.z) > 55; t += 1 / 30) s.fixedForTest(1 / 30);
     const dx = e.fx - s.player.x, dz = e.fz - s.player.z;
     s.look(Math.atan2(-dx, -dz) * 180 / Math.PI, 16);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
   });
   await page.screenshot({ path: path.join(SHOTS, 'extreme-03-tornado.png') });
   const twister = await page.evaluate(() => {
@@ -469,7 +547,7 @@ async function run() {
     s.extreme.announce('fire', sh.x, sh.z, Math.random, 0);
     const hp = s.combat.health + s.combat.shield, lit = s.state.treesLit || 0;
     for (let t = 0; t < 12; t += 1 / 30) s.fixedForTest(1 / 30);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     return { inside: inside.alive && inside.health > 0, outside: outside.alive && outside.health > 0, charred: outside.charred,
       lit: (s.state.treesLit || 0) - lit, drawn: s.precipDrawn(), lost: +(hp - s.combat.health - s.combat.shield).toFixed(1) };
   });
@@ -496,13 +574,21 @@ async function run() {
     s.fixedForTest(1 / 30);
     const underYou = s.youSheltered();
     const runners = [];
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 8; k++) {
       const sd = s.soldiers.spawnCivilianNear(roof.x, roof.z, 22, 45);
       if (sd) { sd.directed = null; runners.push(sd); }
     }
     const open = runners.filter((sd) => !s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
     const hp = s.combat.health + s.combat.shield;
     s.extreme.announce('acid', roof.x, roof.z);
+    // Those who have a straight way to where they are sent, by the ray that stops
+    // their feet, and one that can be run in the twenty seconds. Somebody put down
+    // in a yard has none, and does not count.
+    const way = runners.filter((sd) => {
+      if (!sd.directed) return false;
+      const dx = sd.directed.x - sd.x, dz = sd.directed.z - sd.z, l = Math.hypot(dx, dz) || 1;
+      return l < 70 && !s.world.raycast(sd.x, sd.y + 1.1, sd.z, dx / l, 0, dz / l, l);
+    });
     for (let t = 0; t < 21; t += 1 / 30) s.fixedForTest(1 / 30);
     let low = hp, out = 0;
     for (let t = 0; t < 8; t += 1 / 30) {
@@ -510,12 +596,12 @@ async function run() {
       low = Math.min(low, s.combat.health + s.combat.shield);
       if (!s.youSheltered()) out++;
     }
-    const under = runners.filter((sd) => sd.alive && sd.health > 0 && s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
+    const under = way.filter((sd) => sd.alive && sd.health > 0 && s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
     // Where each one ended up, for when it fails: how far from the middle
-    // of the Gate, and how far short of where they were sent.
+    // of the Gate, how far short of where they were sent, and to what.
     const where = runners.map((sd) => [Math.round(sd.x - roof.x), Math.round(sd.z - roof.z),
-      sd.directed ? +Math.hypot(sd.directed.x - sd.x, sd.directed.z - sd.z).toFixed(1) : null]);
-    return { found: true, name: roof.name, spots: roof.spots.length, underYou, out, runners: runners.length, open, under, where,
+      sd.directed ? +Math.hypot(sd.directed.x - sd.x, sd.directed.z - sd.z).toFixed(1) : null, sd.directed ? sd.directed.shelter.kind : '', way.includes(sd)]);
+    return { found: true, name: roof.name, spots: roof.spots.length, underYou, out, runners: runners.length, open, way: way.length, under, where,
       lost: +(hp - low).toFixed(1), acid: s.extreme.now().acid };
   });
   // From the carriageway out east to Pariser Platz, in the acid rain, with
@@ -523,7 +609,7 @@ async function run() {
   const gateDry = await page.evaluate(async () => {
     const s = window.spreefall;
     s.look(-62, 24);
-    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    await window.spreefall.frames(3);
     const dry = s.renderer.weather && s.renderer.weather.dry;
     const tag = document.getElementById('wxcover');
     return { dry: dry ? dry.map((v) => +v.toFixed(1)) : null, ground: +s.world.groundHeight(s.player.x, s.player.z).toFixed(1),
@@ -536,7 +622,7 @@ async function run() {
   check('the Brandenburg Gate is a roof: in a passage you are out of the acid rain',
     gate.found && gate.underYou && gate.out === 0 && gate.lost <= 0 && gate.acid === 1, JSON.stringify(gate));
   check('and the people round it run in under it when the warning comes',
-    gate.found && gate.spots > 20 && gate.runners >= 3 && gate.under >= Math.min(3, gate.runners - 1), JSON.stringify(gate));
+    gate.found && gate.spots > 20 && gate.way >= 3 && gate.under === gate.way, JSON.stringify(gate));
   await page.evaluate(() => window.spreefall.extreme.clear());
 
   const together = await page.evaluate(() => {

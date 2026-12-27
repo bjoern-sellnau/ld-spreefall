@@ -80,16 +80,30 @@ jobs:
         run: |
           timeout 420 node --max-old-space-size=6144 tools/fetch-osm.mjs --all --live-only || true
           ls data/raw/*.osm 2>/dev/null | wc -l
-      - name: Build every district that has an extract
-        run: node --max-old-space-size=6144 tools/build-world.mjs --all
+      - name: Build every district that has an extract, for version 2 and for version 1
+        # Version 1 is the commit that was on the site before version 2, and it
+        # stays on it, in v1/ (tools/version1.mjs). Each has a city of its own,
+        # built with its own tools from the same extracts, both at once because
+        # either takes one of the four processors for minutes. What version 1
+        # says comes after what version 2 says. If either fails nothing is
+        # deployed, and the site stays as it is.
+        run: |
+          node tools/version1.mjs --pages > "$RUNNER_TEMP/version1.log" 2>&1 & old=$!
+          new=0; node --max-old-space-size=6144 tools/build-world.mjs --all || new=$?
+          one=0; wait "$old" || one=$?
+          cat "$RUNNER_TEMP/version1.log"
+          exit $(( new || one ))
       - name: Move as much of it up to tier 0 as Pages will publish
         # Pages will not publish a site over a gigabyte, and the whole city
-        # at tier 0 is five times that. This rebuilds districts at tier 0 from
+        # at tier 0 was five times that. This rebuilds districts at tier 0 from
         # the middle outward, weighs the site after each, and builds back the
-        # one that takes it over. A district fetched with the short list of
-        # tags is fetched again with the long one first, which is why the
-        # cache is saved after this rather than before.
-        run: node tools/fit-pages.mjs --ceiling=950 --minutes=8
+        # one that takes it over. Since a district travels packed that is no
+        # longer what stops it: the eight minutes are, and what a phone has to
+        # hold, so none goes up that takes over 64 MB in memory. Version 1 is on
+        # the scales as well. A district fetched with the short list of tags is
+        # fetched again with the long one first, which is why the cache is saved
+        # after this rather than before.
+        run: node tools/fit-pages.mjs --ceiling=950 --heaviest=64 --minutes=8
       - name: Keep what was fetched for the next deploy
         # The restore above is shared with the weekly city job; this is the
         # other half of it, and it comes after the move to tier 0 so the

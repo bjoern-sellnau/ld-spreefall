@@ -1016,6 +1016,74 @@ export class Audio {
   }
 
   /**
+   * A house that carries more than it was built for: a groan that gives way
+   * under itself, and the cracks that go through it.
+   */
+  creak(distance = 0, size = 0.5) {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled) return;
+    const t = ctx.currentTime + Math.min(0.6, distance / 340);
+    const near = Math.max(0, 1 - distance / 220) * size;
+    if (near < 0.05) return;
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    const hz = 62 + Math.random() * 34;
+    o.frequency.setValueAtTime(hz, t);
+    o.frequency.linearRampToValueAtTime(hz * 0.82, t + 0.35);
+    o.frequency.linearRampToValueAtTime(hz * 0.95, t + 0.5);
+    o.frequency.exponentialRampToValueAtTime(hz * 0.5, t + 1.1);
+    f.type = 'bandpass'; f.frequency.value = 340 + Math.random() * 200; f.Q.value = 6;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.10 * near, t + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+    o.connect(f).connect(g).connect(this.master);
+    o.start(t); o.stop(t + 1.2);
+    for (let i = 0; i < 3; i++) {
+      const at = t + 0.08 + Math.random() * 0.95, src = ctx.createBufferSource(), hp = ctx.createBiquadFilter(), cg = ctx.createGain();
+      src.buffer = this._noiseBuffer;
+      hp.type = 'bandpass'; hp.frequency.value = 900 + Math.random() * 1900; hp.Q.value = 1.4;
+      cg.gain.setValueAtTime(0.0001, at);
+      cg.gain.exponentialRampToValueAtTime(0.24 * near * (0.4 + Math.random() * 0.6), at + 0.002);
+      cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.05 + Math.random() * 0.05);
+      src.connect(hp).connect(cg).connect(this.master);
+      src.start(at, Math.random() * 3, 0.12); src.stop(at + 0.13);
+    }
+  }
+
+  /**
+   * One piece of a house on the street: a blow, and what is left of it
+   * running down after. A post rings instead of crumbling.
+   */
+  crash(distance = 0, size = 0.5, metal = false) {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled) return;
+    const t = ctx.currentTime + Math.min(1, distance / 340);
+    const near = Math.max(0, 1 - distance / 260) * size;
+    if (near < 0.03) return;
+    const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), tail = 0.35 + size * 0.7;
+    src.buffer = this._noiseBuffer;
+    src.loop = true;
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(700 + 1500 * near + (metal ? 1200 : 0), t);
+    f.frequency.exponentialRampToValueAtTime(180, t + tail);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.34 * near, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.08 * near, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + tail);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random() * 3, tail + 0.05); src.stop(t + tail + 0.05);
+    const o = ctx.createOscillator(), og = ctx.createGain(), end = metal ? 0.9 : 0.3;
+    o.type = metal ? 'triangle' : 'sine';
+    o.frequency.setValueAtTime(metal ? 420 + Math.random() * 180 : 92 - size * 34, t);
+    o.frequency.exponentialRampToValueAtTime(metal ? 390 : 30, t + end);
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime((metal ? 0.09 : 0.36) * near, t + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + end);
+    o.connect(og).connect(this.master);
+    o.start(t); o.stop(t + end + 0.02);
+  }
+
+  /**
    * A building coming down. Not an explosion: there is no crack at the front
    * of it. What you hear is a long tearing rumble that builds over about a
    * second and then falls away over four, with the top end filtered off by

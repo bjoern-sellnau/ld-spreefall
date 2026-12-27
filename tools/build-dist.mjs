@@ -10,6 +10,7 @@ import { execSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
+const OLD = path.join(ROOT, 'v1');
 
 const COPY = [
   'index.html',
@@ -130,7 +131,8 @@ function minifyCss(src) {
     .trim();
 }
 
-function copyInto(src, dest) {
+/** Copies a file or a folder as the browser is to have it: code without its comments, styles without their air. */
+export function copyInto(src, dest) {
   const st = fs.statSync(src);
   if (st.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
@@ -166,12 +168,17 @@ function main() {
     if (!fs.existsSync(src)) { console.error(`missing ${rel}`); process.exit(1); }
     copyInto(src, path.join(DIST, rel));
   }
+  // Version 1 beside it, if tools/version1.mjs has made one. That is finished
+  // already and goes along as it is.
+  const old = fs.existsSync(path.join(OLD, 'version.json'));
+  if (old) fs.cpSync(OLD, path.join(DIST, 'v1'), { recursive: true });
   // GitHub Pages runs Jekyll by default, which drops folders starting with an
   // underscore and can rewrite things. This turns it off.
   fs.writeFileSync(path.join(DIST, '.nojekyll'), '');
   fs.writeFileSync(path.join(DIST, 'robots.txt'), 'User-agent: *\nAllow: /\n');
   // Which build this is, for the line under the title: the workflow's run
-  // number on the Pages build, the commit, and when it was made.
+  // number on the Pages build, the commit, and when it was made. And whether
+  // there is a version 1 to switch to.
   let commit = (process.env.GITHUB_SHA || '').slice(0, 7);
   if (!commit) {
     try { commit = execSync('git rev-parse --short HEAD', { cwd: ROOT }).toString().trim(); } catch { commit = ''; }
@@ -180,9 +187,13 @@ function main() {
     build: process.env.GITHUB_RUN_NUMBER || 'local',
     commit,
     time: new Date().toISOString(),
+    v1: old,
   }));
 
-  const files = walk(DIST);
+  // What somebody waits for is version 2 or version 1 and never both, so this
+  // counts the one that is at the address and says of the other what it adds.
+  const beside = old ? walk(path.join(DIST, 'v1')) : [];
+  const files = walk(DIST).filter((f) => !beside.includes(f));
   let raw = 0, gz = 0;
   const rows = [];
   for (const f of files) {
@@ -209,6 +220,10 @@ function main() {
   // Here the whole of what is deployed is simply reported: it is the other
   // honest number and for all of Berlin it is hundreds of megabytes.
   console.log(`the whole city ${(gz / 1e6).toFixed(2)} MB of download if you visited every district`);
+  if (old) {
+    const bytes = beside.reduce((n, f) => n + fs.statSync(f).size, 0);
+    console.log(`version 1      ${(bytes / 1e6).toFixed(2)} MB beside it in v1/, ${((raw + bytes) / 1e6).toFixed(2)} MB together`);
+  }
 }
 
-main();
+if (import.meta.url === `file://${process.argv[1]}`) main();

@@ -6,12 +6,23 @@ import { createProgram } from '../engine/gl.js';
 import { CHASSIS, WARLORD } from '../game/chassis.js';
 import { MECH_BUILDERS } from './mechmeshes.js';
 import { HULLS, packHoles } from '../game/dents.js';
+import { SHEETS } from '../game/coaches.js';
+import { SCRAP, WHEEL } from '../game/gibs.js';
+import { isDust } from './lights.js';
 import { mat4 } from '../engine/math.js';
 import {
   DRONE_VS, DRONE_FS, BODY_FS, DRONE_SHADOW_VS, DRONE_SHADOW_FS,
-  SPARK_VS, SPARK_FS, VIEWMODEL_VS, VIEWMODEL_FS, SOLDIER_VS, SOLDIER_FS, SOLDIER_SHADOW_VS,
-  PICKUP_VS, GIB_VS, MECH_VS,
+  SPARK_VS, SPARK_FS, SOLDIER_VS, SOLDIER_FS, SOLDIER_SHADOW_VS,
+  PICKUP_VS, GIB_VS, MECH_VS, BODY_SHADOW_VS,
 } from '../shaders/actors.js';
+import { HELD_VS, HELD_FS, HELD_MOVES } from '../shaders/held.js';
+import { PEOPLE_VS, PEOPLE_FS, PEOPLE_SHADOW_VS, PEOPLE_SHADOW_FS } from '../shaders/people.js';
+import { HELD_LENS } from '../shaders/gbuffer.js';
+import { MeshBuild } from './meshbuild.js';
+import { Rack } from './rack.js';
+import { Crowd, BONE_UNIT, PAST_UNIT } from './crowd.js';
+import { Carpark, MARK_UNIT, GLYPH_UNIT } from './carpark.js';
+import { CARS_VS, CARS_FS, CARS_SHADOW_VS, CARS_DARK_VS, CARS_DARK_FS } from '../shaders/cars.js';
 
 const MAX_DRONES = 48;
 const MAX_SPARKS = 3072;
@@ -30,6 +41,11 @@ const MAX_POSTS = 320;
 const MAX_MECHS = 8;
 const MAX_PICKUPS = 16;
 const MAX_GIBS = 1536;
+// Pieces of sheet metal, of the last dozen things that went up, and their wheels.
+const MAX_SCRAP = 128, MAX_WHEELS = 24;
+// What a wheel is made of where it is not rubber, the back of a piece of
+// bodywork too, and what one sees through it.
+const STEEL = SCRAP + SHEETS.findIndex((q) => q.name === 'steel'), BLACK = 113;
 // Ultra plasma's balls in the air at once, which is its own ceiling.
 const MAX_ULTRA = 480;
 // And the void storm's balls, which VOID_STORM.maxLive holds to 48.
@@ -39,162 +55,9 @@ const PICKUP_RANGE = 260;
 
 // --- mesh building ---------------------------------------------------------
 
-/** True when the triangle's own normal agrees with the one it declares. */
-function facesForward(a, b, c, n) {
-  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-  const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
-  return gx * n[0] + gy * n[1] + gz * n[2] >= 0;
-}
-
-export class MeshBuild {
-  // flag rides along in the second info component. Everything ignores it
-  // except the pickups, where it says which parts of the mesh float.
-  constructor() { this.v = []; this.i = []; this.n = 0; this.flag = 0; }
-
-  /** A box from its centre, with a part id carried through to the shader. */
-  box(cx, cy, cz, w, h, d, part, rotY = 0) {
-    const hw = w / 2, hh = h / 2, hd = d / 2;
-    const c = Math.cos(rotY), s = Math.sin(rotY);
-    const P = (x, y, z) => [cx + x * c - z * s, cy + y, cz + x * s + z * c];
-    const N = (x, y, z) => [x * c - z * s, y, x * s + z * c];
-    const faces = [
-      { n: N(1, 0, 0), p: [P(hw, -hh, -hd), P(hw, -hh, hd), P(hw, hh, hd), P(hw, hh, -hd)] },
-      { n: N(-1, 0, 0), p: [P(-hw, -hh, hd), P(-hw, -hh, -hd), P(-hw, hh, -hd), P(-hw, hh, hd)] },
-      { n: N(0, 0, 1), p: [P(hw, -hh, hd), P(-hw, -hh, hd), P(-hw, hh, hd), P(hw, hh, hd)] },
-      { n: N(0, 0, -1), p: [P(-hw, -hh, -hd), P(hw, -hh, -hd), P(hw, hh, -hd), P(-hw, hh, -hd)] },
-      { n: [0, 1, 0], p: [P(-hw, hh, -hd), P(hw, hh, -hd), P(hw, hh, hd), P(-hw, hh, hd)] },
-      { n: [0, -1, 0], p: [P(-hw, -hh, hd), P(hw, -hh, hd), P(hw, -hh, -hd), P(-hw, -hh, -hd)] },
-    ];
-    for (const f of faces) this.quad(f.p, f.n, part);
-  }
-
-  // Faces are wound to agree with the normal they declare rather than trusting
-  // the order they were written in. Getting this wrong means back face culling
-  // eats the whole model, which is a silent and very confusing failure.
-  quad(p, n, part) {
-    const base = this.n;
-    for (const q of p) this.vertex(q, n, part);
-    if (facesForward(p[0], p[1], p[2], n)) {
-      this.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    } else {
-      this.i.push(base + 2, base + 1, base, base + 3, base + 2, base);
-    }
-  }
-
-  tri(p, n, part) {
-    const base = this.n;
-    for (const q of p) this.vertex(q, n, part);
-    if (facesForward(p[0], p[1], p[2], n)) this.i.push(base, base + 1, base + 2);
-    else this.i.push(base + 2, base + 1, base);
-  }
-
-  vertex(p, n, part) {
-    this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], part, this.flag);
-    this.n++;
-  }
-
-  cylinder(cx, cy, cz, rBottom, rTop, h, seg, part, axis = 'y') {
-    for (let i = 0; i < seg; i++) {
-      const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const at = (c, s, r, t) => (axis === 'y'
-        ? [cx + c * r, cy + t, cz + s * r]
-        : axis === 'x' ? [cx + t, cy + s * r, cz + c * r]
-          : [cx + c * r, cy + s * r, cz + t]);
-      const nAt = (c, s) => (axis === 'y' ? [c, 0, s] : axis === 'x' ? [0, s, c] : [c, s, 0]);
-      this.quad(
-        [at(c0, s0, rBottom, 0), at(c1, s1, rBottom, 0), at(c1, s1, rTop, h), at(c0, s0, rTop, h)],
-        nAt((c0 + c1) / 2, (s0 + s1) / 2), part,
-      );
-    }
-    // Caps.
-    // An x axis is what a wheel needs: the first wheels here were y
-    // cylinders, which is a wheel lying flat on the road like a coin.
-    const capN = axis === 'y' ? [0, 1, 0] : axis === 'x' ? [1, 0, 0] : [0, 0, 1];
-    for (const [r, t, sign] of [[rTop, h, 1], [rBottom, 0, -1]]) {
-      if (r < 0.001) continue;
-      for (let i = 0; i < seg; i++) {
-        const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-        const at = (a, rr) => (axis === 'y'
-          ? [cx + Math.cos(a) * rr, cy + t, cz + Math.sin(a) * rr]
-          : axis === 'x' ? [cx + t, cy + Math.sin(a) * rr, cz + Math.cos(a) * rr]
-            : [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, cz + t]);
-        const centre = axis === 'y' ? [cx, cy + t, cz] : axis === 'x' ? [cx + t, cy, cz] : [cx, cy, cz + t];
-        const n = capN.map((c) => c * sign);
-        const p = sign > 0 ? [centre, at(a0, r), at(a1, r)] : [centre, at(a1, r), at(a0, r)];
-        this.tri(p, n, part);
-      }
-    }
-  }
-
-  icosphere(cx, cy, cz, r, seg, rings, part) {
-    for (let j = 0; j < rings; j++) {
-      for (let i = 0; i < seg; i++) {
-        const at = (ii, jj) => {
-          const phi = (jj / rings) * Math.PI - Math.PI / 2;
-          const th = (ii / seg) * Math.PI * 2;
-          return [
-            cx + Math.cos(phi) * Math.cos(th) * r,
-            cy + Math.sin(phi) * r,
-            cz + Math.cos(phi) * Math.sin(th) * r,
-          ];
-        };
-        const p = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
-        const n = p.map((q) => [(q[0] - cx) / r, (q[1] - cy) / r, (q[2] - cz) / r]);
-        const base = this.n;
-        for (let k = 0; k < 4; k++) this.vertex(p[k], n[k], part);
-        if (facesForward(p[0], p[1], p[2], n[0])) {
-          this.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
-        } else {
-          this.i.push(base + 2, base + 1, base, base + 3, base + 2, base);
-        }
-      }
-    }
-  }
-
-  /**
-   * A flat four cornered panel with a thickness: a wing, a fin, a sloped
-   * armour plate. The corners go round the outline in order, the panel is
-   * pushed half its thickness either way along its own normal, and the four
-   * edges are closed.
-   */
-  plate(pts, thick, part) {
-    const [a, b, c] = pts;
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-    const l = Math.hypot(n[0], n[1], n[2]) || 1;
-    n = n.map((k) => k / l);
-    const h = thick / 2;
-    const top = pts.map((q) => [q[0] + n[0] * h, q[1] + n[1] * h, q[2] + n[2] * h]);
-    const bot = pts.map((q) => [q[0] - n[0] * h, q[1] - n[1] * h, q[2] - n[2] * h]);
-    this.quad(top, n, part);
-    this.quad([bot[3], bot[2], bot[1], bot[0]], n.map((k) => -k), part);
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      const e = [pts[j][0] - pts[i][0], pts[j][1] - pts[i][1], pts[j][2] - pts[i][2]];
-      let o = [e[1] * n[2] - e[2] * n[1], e[2] * n[0] - e[0] * n[2], e[0] * n[1] - e[1] * n[0]];
-      const ol = Math.hypot(o[0], o[1], o[2]) || 1;
-      o = o.map((k) => k / ol);
-      // Which way is out: away from the middle of the panel.
-      const mid = [0, 1, 2].map((k) => (pts[0][k] + pts[1][k] + pts[2][k] + pts[3][k]) / 4);
-      const em = [0, 1, 2].map((k) => (pts[i][k] + pts[j][k]) / 2 - mid[k]);
-      if (o[0] * em[0] + o[1] * em[1] + o[2] * em[2] < 0) o = o.map((k) => -k);
-      this.quad([bot[i], bot[j], top[j], top[i]], o, part);
-    }
-  }
-
-  /** A flat ring, used for the blurred rotor discs. */
-  ring(cx, cy, cz, rInner, rOuter, seg, part) {
-    for (let i = 0; i < seg; i++) {
-      const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-      const at = (a, r) => [cx + Math.cos(a) * r, cy, cz + Math.sin(a) * r];
-      this.quad([at(a0, rInner), at(a1, rInner), at(a1, rOuter), at(a0, rOuter)], [0, 1, 0], part);
-      this.quad([at(a0, rOuter), at(a1, rOuter), at(a1, rInner), at(a0, rInner)], [0, -1, 0], part);
-    }
-  }
-}
+// The parts that things are put together from are in a file of their own, and
+// what one holds in the hand is made in src/render/held.js.
+export { MeshBuild };
 
 /**
  * A quadrotor about 1.6 m across: a flat hull, a glowing core, four arms and
@@ -211,127 +74,6 @@ export function buildDroneMesh() {
     m.cylinder(sx * 0.62, -0.06, sz * 0.62, 0.075, 0.065, 0.16, 8, 2);
     m.ring(sx * 0.62, 0.11, sz * 0.62, 0.10, 0.44, 14, 3);
   }
-  return m;
-}
-
-/**
- * The flash at a muzzle, as two planes crossed along the barrel (part 7) and a
- * disc across the end of it (part 8), both drawn from either side. Neither
- * needs a normal, so the normal slot carries where on the flash a vertex is:
- * across the plume and along it for the planes, a position on the disc for the
- * disc. The shader cuts the shapes out of that, a different star each shot.
- */
-function muzzleFlash(m, cx, cy, z0, len, r) {
-  const both = (base) => m.i.push(base, base + 1, base + 2, base, base + 2, base + 3,
-    base + 2, base + 1, base, base + 3, base + 2, base);
-  for (const [ax, ay] of [[1, 0], [0, 1]]) {
-    const base = m.n;
-    for (const [v, u] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      m.vertex([cx + ax * v * r * 1.3, cy + ay * v * r * 1.3, z0 - u * len], [v, 0, u], 7);
-    }
-    both(base);
-  }
-  const base = m.n;
-  const d = r * 1.7;
-  for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    m.vertex([cx + x * d, cy + y * d, z0 - 0.006], [x, y, 0], 8);
-  }
-  both(base);
-}
-
-/**
- * The weapon, in view space: the eye is at the origin and the muzzle points
- * down -z. Laid out so the butt of the stock sits about ten centimetres in
- * front of the eye and the muzzle about ninety, which is what puts a rifle in
- * the lower right of the frame rather than across all of it.
- * Part ids: 0 receiver, 1 barrel, 2 polymer, 3 sight, 7 and 8 the muzzle flash.
- */
-export function buildWeaponMesh() {
-  const m = new MeshBuild();
-  //        cx    cy      cz     w      h      d     part
-  m.box(0, 0.000, -0.150, 0.052, 0.072, 0.115, 2);      // stock comb
-  m.box(0, -0.022, -0.225, 0.050, 0.086, 0.075, 2);     // stock wrist
-  m.box(0, 0.006, -0.360, 0.056, 0.092, 0.215, 0);      // receiver
-  m.box(0, 0.052, -0.375, 0.040, 0.016, 0.230, 0);      // top rail
-  m.box(0, 0.010, -0.560, 0.040, 0.050, 0.185, 1);      // handguard
-  m.cylinder(0, 0.012, -0.640, 0.013, 0.013, -0.220, 10, 1, 'z');   // barrel
-  m.box(0, 0.012, -0.868, 0.026, 0.026, 0.052, 1);      // muzzle device
-  m.box(0, -0.098, -0.300, 0.042, 0.115, 0.062, 2);     // pistol grip
-  m.box(0, -0.070, -0.395, 0.038, 0.105, 0.085, 2);     // magazine
-  m.box(0, 0.082, -0.400, 0.030, 0.038, 0.060, 3);      // sight body
-  m.box(0, 0.104, -0.400, 0.036, 0.006, 0.066, 3);      // sight hood
-  m.box(0, 0.088, -0.400, 0.006, 0.014, 0.004, 3);      // the post you aim with
-  // The flash at the muzzle. Invisible unless the shader is told otherwise.
-  muzzleFlash(m, 0, 0.012, -0.894, 0.170, 0.070);
-  return m;
-}
-
-/**
- * The rest of what you can carry. Same parts palette as the rifle: 0 receiver,
- * 1 barrel steel, 2 polymer, 3 sight, 7 and 8 the flash the shader hides
- * between shots. Everything is measured in metres from the eye, muzzle towards -z.
- */
-export function buildShotgunMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.170, 0.056, 0.080, 0.150, 2);      // stock
-  m.box(0, -0.028, -0.250, 0.050, 0.092, 0.075, 2);      // wrist
-  m.box(0, 0.004, -0.360, 0.062, 0.086, 0.200, 0);       // receiver
-  m.cylinder(0, 0.020, -0.470, 0.019, 0.019, -0.330, 10, 1, 'z');   // barrel
-  m.cylinder(0, -0.014, -0.470, 0.016, 0.016, -0.300, 10, 1, 'z');  // tube magazine
-  m.box(0, -0.008, -0.560, 0.046, 0.044, 0.130, 2);      // pump
-  m.box(0, -0.092, -0.300, 0.044, 0.110, 0.060, 2);      // grip
-  m.box(0, 0.040, -0.372, 0.010, 0.014, 0.010, 3);       // bead
-  muzzleFlash(m, 0, 0.020, -0.802, 0.200, 0.090);
-  return m;
-}
-
-export function buildRpgMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, 0.000, -0.520, 0.048, 0.048, -0.760, 14, 0, 'z');   // tube
-  m.cylinder(0, 0.000, -0.180, 0.060, 0.060, -0.110, 14, 0, 'z');   // blast cone
-  m.box(0, -0.080, -0.430, 0.040, 0.110, 0.062, 2);      // grip
-  m.box(0, -0.052, -0.620, 0.036, 0.070, 0.055, 2);      // forward grip
-  m.box(0, 0.062, -0.520, 0.028, 0.034, 0.240, 3);       // sight rail
-  // The warhead, sticking out of the front where you can see it.
-  m.cylinder(0, 0.000, -0.900, 0.052, 0.052, -0.120, 12, 1, 'z');
-  m.cylinder(0, 0.000, -1.020, 0.052, 0.006, -0.130, 12, 1, 'z');   // the nose
-  muzzleFlash(m, 0, 0.000, -0.902, 0.260, 0.130);
-  return m;
-}
-
-export function buildGrenadeMesh() {
-  const m = new MeshBuild();
-  // A fist, near enough: the body in your hand with the lever along it.
-  m.cylinder(0, -0.010, -0.300, 0.048, 0.048, -0.110, 12, 2, 'z');
-  m.cylinder(0, -0.010, -0.410, 0.030, 0.030, -0.030, 10, 0, 'z');
-  m.box(0.040, -0.010, -0.345, 0.014, 0.070, 0.090, 0);
-  m.box(0.052, 0.020, -0.410, 0.030, 0.006, 0.030, 3);   // the ring
-  return m;
-}
-
-export function buildC4Mesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.330, 0.150, 0.075, 0.110, 5);      // the brick
-  m.box(0, 0.024, -0.330, 0.090, 0.014, 0.060, 0);       // the taped detonator
-  m.box(0.030, 0.034, -0.330, 0.012, 0.010, 0.012, 3);   // the light
-  m.box(-0.086, -0.020, -0.300, 0.026, 0.060, 0.050, 0); // the trigger in your hand
-  return m;
-}
-
-export function buildBananaMesh() {
-  const m = new MeshBuild();
-  // Eight segments swept along an arc, which is all a banana is.
-  const R = 0.135;
-  for (let i = 0; i < 8; i++) {
-    const t = (i / 7) - 0.5;
-    const a = t * 1.5;
-    const x = Math.sin(a) * R * 0.5;
-    const z = -0.330 - Math.cos(a) * R * 0.45;
-    const y = -0.020 + Math.cos(a * 1.6) * 0.020 - 0.02;
-    const r = 0.030 * (1 - Math.abs(t) * 1.3);
-    if (r > 0.004) m.box(x, y, z, r * 2, r * 2, 0.040, 6);
-  }
-  m.box(Math.sin(-0.75) * R * 0.5, -0.048, -0.330 - Math.cos(-0.75) * R * 0.45, 0.014, 0.014, 0.030, 2);
   return m;
 }
 
@@ -496,644 +238,6 @@ export function buildProjectileMesh(kind) {
 }
 
 /** The arena four, in the hand. Same parts palette as the other viewmodels. */
-export function buildRailgunMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.008, -0.180, 0.050, 0.070, 0.170, 2);      // stock
-  m.box(0, 0.004, -0.380, 0.058, 0.090, 0.260, 0);       // body
-  m.box(0, 0.056, -0.400, 0.030, 0.026, 0.300, 3);       // scope
-  m.cylinder(0, 0.056, -0.250, 0.024, 0.024, -0.060, 10, 3, 'z');
-  // Twin rails with the gap between them, which is the whole look.
-  m.box(-0.022, 0.014, -0.700, 0.014, 0.030, 0.420, 1);
-  m.box(0.022, 0.014, -0.700, 0.014, 0.030, 0.420, 1);
-  m.box(0, 0.014, -0.520, 0.070, 0.016, 0.060, 0);
-  m.box(0, -0.094, -0.300, 0.042, 0.115, 0.060, 2);      // grip
-  muzzleFlash(m, 0, 0.014, -0.912, 0.150, 0.060);
-  return m;
-}
-
-export function buildPlasmaMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.006, -0.230, 0.062, 0.084, 0.230, 0);      // body
-  m.box(0, 0.050, -0.300, 0.034, 0.030, 0.180, 3);       // sight block
-  m.cylinder(0, 0.006, -0.520, 0.030, 0.030, -0.300, 12, 1, 'z');   // barrel
-  m.icosphere(0, 0.006, -0.360, 0.052, 10, 6, 5);        // the cell, glowing
-  m.box(0, -0.090, -0.250, 0.044, 0.110, 0.062, 2);      // grip
-  m.box(0, -0.030, -0.430, 0.040, 0.050, 0.090, 2);      // fore grip
-  muzzleFlash(m, 0, 0.006, -0.826, 0.170, 0.075);
-  return m;
-}
-
-export function buildVoidMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.012, -0.240, 0.090, 0.100, 0.260, 0);      // the housing
-  m.box(0, 0.060, -0.260, 0.040, 0.026, 0.180, 3);       // top rail
-  m.cylinder(0, 0.000, -0.370, 0.058, 0.058, -0.340, 14, 1, 'z');   // the barrel
-  // Three green rings down the barrel and the cell behind them, which is
-  // what tells you at a glance that this is not the plasma rifle.
-  for (const z of [-0.420, -0.520, -0.620]) {
-    m.cylinder(0, 0.000, z, 0.068, 0.068, -0.030, 14, 30, 'z');
-  }
-  m.cylinder(0, 0.000, -0.710, 0.072, 0.050, -0.040, 14, 1, 'z');   // muzzle lip
-  m.box(0, 0.000, -0.300, 0.096, 0.044, 0.070, 30);      // the cell window
-  m.box(0, -0.100, -0.250, 0.044, 0.110, 0.062, 2);      // grip
-  m.box(0, -0.056, -0.450, 0.050, 0.044, 0.110, 2);      // fore grip
-  return m;
-}
-
-export function buildFlakMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.004, -0.250, 0.070, 0.096, 0.260, 0);      // receiver
-  m.cylinder(0, 0.010, -0.560, 0.042, 0.052, -0.340, 12, 1, 'z');   // wide bore
-  m.cylinder(0, 0.010, -0.880, 0.056, 0.062, -0.060, 12, 0, 'z');   // muzzle ring
-  m.box(0, -0.092, -0.280, 0.046, 0.112, 0.064, 2);      // grip
-  m.box(0, -0.048, -0.470, 0.044, 0.070, 0.100, 2);      // pump
-  m.box(0, 0.058, -0.300, 0.026, 0.024, 0.090, 3);       // sight
-  muzzleFlash(m, 0, 0.010, -0.902, 0.220, 0.110);
-  return m;
-}
-
-/** A pistol with a suppressor on it: slide, frame, grip, the can, sights. */
-export function buildPistolMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.020, -0.300, 0.030, 0.034, 0.190, 0);       // slide
-  m.box(0, -0.008, -0.290, 0.028, 0.022, 0.170, 2);      // frame
-  m.box(0, -0.070, -0.230, 0.030, 0.110, 0.052, 2, 0);   // grip
-  m.box(0, -0.030, -0.250, 0.008, 0.026, 0.040, 0);      // trigger guard
-  m.cylinder(0, 0.020, -0.395, 0.017, 0.017, -0.150, 12, 1, 'z');   // suppressor
-  m.box(0, 0.042, -0.380, 0.004, 0.010, 0.006, 3);       // front sight
-  m.box(0, 0.042, -0.220, 0.018, 0.010, 0.008, 3);       // rear sight
-  muzzleFlash(m, 0, 0.020, -0.545, 0.05, 0.025);
-  return m;
-}
-
-/**
- * A recurve bow held across the body: the riser in the hand, two limbs that
- * sweep back, the string, and an arrow on the rest pointing down range.
- */
-export function buildBowMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.000, -0.400, 0.026, 0.150, 0.032, 0);       // riser
-  m.box(0, -0.008, -0.396, 0.030, 0.060, 0.038, 2);      // the grip in it
-  for (const sgn of [1, -1]) {
-    // Each limb in three pieces, swept back towards you.
-    m.box(0, sgn * 0.110, -0.394, 0.036, 0.080, 0.016, 2);
-    m.box(0, sgn * 0.180, -0.378, 0.030, 0.070, 0.014, 2);
-    m.box(0, sgn * 0.240, -0.356, 0.024, 0.060, 0.012, 2);
-  }
-  // The string, from tip to tip, pulled back a little to the nock.
-  m.box(0, 0.135, -0.300, 0.0025, 0.230, 0.0025, 3);
-  m.box(0, -0.135, -0.300, 0.0025, 0.230, 0.0025, 3);
-  // The arrow on the rest, nocked on the string.
-  m.cylinder(0.010, 0.008, -0.210, 0.0035, 0.0035, -0.560, 6, 1, 'z');
-  m.cylinder(0.010, 0.008, -0.770, 0.009, 0.0, -0.050, 6, 3, 'z');
-  m.box(0.010, 0.018, -0.240, 0.002, 0.018, 0.060, 2);
-  return m;
-}
-
-/**
- * The tech bow, after the hunter's compound bow of the nanosuit games: a
- * riser in black carbon with its middle cut away, split limbs short and
- * steep, a cam at each tip with the cables running back between them, a
- * stabiliser forward and a strip of light down the riser that is brighter
- * the moment after a shot. Ours, drawn from the descriptions: a compound
- * bow, utilitarian, for a man who fires it from the cloak.
- */
-export function buildTechBowMesh() {
-  const m = new MeshBuild();
-  // The riser: two rails with a gap between them, a grip and a shelf.
-  m.box(0, 0.075, -0.402, 0.024, 0.090, 0.030, 31);
-  m.box(0, -0.075, -0.402, 0.024, 0.090, 0.030, 31);
-  m.box(0, 0.000, -0.418, 0.020, 0.070, 0.012, 31);      // the spine behind the cut out
-  m.box(0, -0.010, -0.396, 0.030, 0.056, 0.040, 2);      // grip
-  m.box(0.012, 0.016, -0.410, 0.020, 0.008, 0.036, 31);  // the shelf the arrow rests on
-  // The light down the face of it.
-  m.box(-0.0135, 0.075, -0.402, 0.003, 0.070, 0.006, 32);
-  m.box(-0.0135, -0.075, -0.402, 0.003, 0.070, 0.006, 32);
-  for (const sgn of [1, -1]) {
-    // Split limbs: two thin blades side by side, steep and short.
-    for (const off of [-0.009, 0.009]) {
-      m.box(off, sgn * 0.150, -0.392, 0.008, 0.070, 0.014, 31);
-      m.box(off, sgn * 0.205, -0.372, 0.008, 0.050, 0.012, 31);
-    }
-    // The cam, a wheel on its side across the tip, with its axle.
-    m.cylinder(-0.011, sgn * 0.238, -0.356, 0.024, 0.024, 0.022, 14, 3, 'x');
-    m.box(0, sgn * 0.238, -0.356, 0.030, 0.006, 0.006, 3);
-    m.box(-0.0135, sgn * 0.238, -0.356, 0.002, 0.014, 0.014, 32);   // a point of light in the cam
-  }
-  // The string, tip to tip, pulled back to the nock, and the two cables
-  // running between the cams.
-  m.box(0, 0.135, -0.300, 0.0025, 0.230, 0.0025, 3);
-  m.box(0, -0.135, -0.300, 0.0025, 0.230, 0.0025, 3);
-  m.box(0.006, 0, -0.352, 0.002, 0.470, 0.002, 3);
-  m.box(-0.006, 0, -0.348, 0.002, 0.470, 0.002, 3);
-  // A stabiliser forward of the grip, a short sight on the riser.
-  m.cylinder(0, -0.040, -0.420, 0.007, 0.007, -0.170, 8, 31, 'z');
-  m.cylinder(0, -0.040, -0.590, 0.013, 0.013, -0.030, 10, 3, 'z');
-  m.box(0.020, 0.050, -0.420, 0.014, 0.024, 0.010, 3);
-  m.box(0.020, 0.050, -0.426, 0.004, 0.004, 0.002, 32);
-  // The arrow on the rest, nocked on the string: a black shaft and a
-  // broadhead.
-  m.cylinder(0.010, 0.008, -0.210, 0.0035, 0.0035, -0.560, 6, 31, 'z');
-  m.cylinder(0.010, 0.008, -0.770, 0.009, 0.0, -0.050, 6, 3, 'z');
-  m.box(0.010, 0.018, -0.240, 0.002, 0.018, 0.060, 32);
-  return m;
-}
-
-/**
- * The tactic bow, after the modern takedown recurve of the jungle shooters:
- * a machined riser in olive with windows cut in it, long black limbs that
- * sweep back and then curl forward at the tips, a pin sight with two
- * bright fibre pins on the left of the window, an arrow rest and a short
- * stabiliser. Ours too: a recurve with the stock two pin sight, which is
- * what the descriptions agree on.
- */
-export function buildTacticBowMesh() {
-  const m = new MeshBuild();
-  // The riser: a long olive bar with two windows cut out of it.
-  m.box(0, 0.060, -0.400, 0.024, 0.060, 0.034, 33);
-  m.box(0, -0.060, -0.400, 0.024, 0.060, 0.034, 33);
-  m.box(0, 0.000, -0.412, 0.024, 0.060, 0.010, 33);
-  m.box(0, -0.008, -0.394, 0.032, 0.060, 0.040, 2);      // grip, wrapped
-  for (const sgn of [1, -1]) {
-    // Limbs in four pieces: back, back, and then the tip curling forward.
-    m.box(0, sgn * 0.118, -0.396, 0.034, 0.060, 0.014, 2);
-    m.box(0, sgn * 0.180, -0.380, 0.030, 0.070, 0.012, 2);
-    m.box(0, sgn * 0.240, -0.360, 0.026, 0.060, 0.011, 2);
-    m.box(0, sgn * 0.282, -0.374, 0.022, 0.034, 0.010, 2);   // the recurve
-    m.box(0, sgn * 0.300, -0.390, 0.018, 0.018, 0.010, 3);   // tip and string groove
-    // Limb bolts.
-    m.cylinder(-0.013, sgn * 0.090, -0.400, 0.007, 0.007, 0.004, 8, 3, 'x');
-  }
-  // The string to the curled tips, pulled back to the nock.
-  m.box(0, 0.150, -0.340, 0.0025, 0.300, 0.0025, 3);
-  m.box(0, -0.150, -0.340, 0.0025, 0.300, 0.0025, 3);
-  // The sight: a bracket out to the left and two fibre pins in it.
-  m.box(-0.026, 0.030, -0.412, 0.030, 0.008, 0.010, 33);
-  m.box(-0.040, 0.034, -0.412, 0.004, 0.044, 0.016, 3);
-  for (const y of [0.044, 0.026]) {
-    m.box(-0.032, y, -0.412, 0.012, 0.003, 0.003, 3);
-    m.box(-0.026, y, -0.412, 0.003, 0.003, 0.003, 34);   // the bright end
-  }
-  // A rest, and a short stabiliser.
-  m.box(0.012, 0.016, -0.408, 0.016, 0.004, 0.020, 3);
-  m.cylinder(0, -0.050, -0.418, 0.009, 0.009, -0.120, 8, 33, 'z');
-  // The arrow on the rest: a carbon shaft, a field point and fletching.
-  m.cylinder(0.010, 0.008, -0.210, 0.0035, 0.0035, -0.560, 6, 1, 'z');
-  m.cylinder(0.010, 0.008, -0.770, 0.009, 0.0, -0.050, 6, 3, 'z');
-  m.box(0.010, 0.018, -0.240, 0.002, 0.018, 0.060, 2);
-  return m;
-}
-
-/** A marksman's rifle: a long receiver, a suppressor as long again, a scope. */
-export function buildMarksmanMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.170, 0.050, 0.080, 0.170, 2);      // stock
-  m.box(0, 0.004, -0.360, 0.054, 0.070, 0.240, 0);       // receiver
-  m.box(0, -0.004, -0.560, 0.044, 0.050, 0.180, 2);      // fore end
-  m.cylinder(0, 0.010, -0.480, 0.012, 0.012, -0.280, 10, 1, 'z');   // barrel
-  m.cylinder(0, 0.010, -0.760, 0.024, 0.024, -0.220, 12, 1, 'z');   // suppressor
-  m.box(0, -0.090, -0.290, 0.040, 0.110, 0.058, 2);      // grip
-  m.box(0, -0.060, -0.380, 0.034, 0.080, 0.070, 0);      // magazine
-  m.cylinder(0, 0.072, -0.250, 0.022, 0.022, -0.260, 12, 3, 'z');   // scope tube
-  m.cylinder(0, 0.072, -0.230, 0.028, 0.022, -0.030, 12, 3, 'z');   // eyepiece
-  m.cylinder(0, 0.072, -0.500, 0.022, 0.032, -0.040, 12, 3, 'z');   // objective
-  m.box(0, 0.046, -0.330, 0.020, 0.020, 0.030, 3);       // mount
-  m.box(0, 0.046, -0.440, 0.020, 0.020, 0.030, 3);
-  muzzleFlash(m, 0, 0.010, -0.980, 0.07, 0.03);
-  return m;
-}
-
-/** Two barrels side by side, a short stock and a fat fore end. */
-export function buildDoubleBarrelMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.180, 0.058, 0.085, 0.170, 2);      // stock
-  m.box(0, -0.004, -0.320, 0.064, 0.070, 0.120, 0);      // breech
-  for (const side of [-1, 1]) {
-    m.cylinder(side * 0.017, 0.012, -0.380, 0.016, 0.016, -0.380, 10, 1, 'z');
-  }
-  m.box(0, -0.020, -0.470, 0.060, 0.040, 0.160, 2);      // fore end
-  m.box(0, -0.090, -0.250, 0.044, 0.110, 0.060, 2);      // grip
-  m.box(0, 0.032, -0.740, 0.008, 0.010, 0.010, 3);       // bead
-  muzzleFlash(m, 0, 0.012, -0.760, 0.20, 0.10);
-  return m;
-}
-
-/** A chainsaw: engine, handles, and a long bar with its teeth. */
-export function buildChainsawMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.280, 0.110, 0.130, 0.220, 0);      // engine
-  m.box(0, 0.070, -0.250, 0.030, 0.050, 0.150, 2);       // top handle
-  m.box(0, -0.100, -0.200, 0.040, 0.080, 0.050, 2);      // rear grip
-  m.box(0, -0.020, -0.600, 0.022, 0.080, 0.460, 1);      // the bar
-  for (let i = 0; i < 12; i++) {
-    const z = -0.40 - i * 0.036;
-    m.box(0, 0.026, z, 0.026, 0.012, 0.014, 3);
-    m.box(0, -0.066, z - 0.018, 0.026, 0.012, 0.014, 3);
-  }
-  return m;
-}
-
-/** A round shield with a ring of teeth, held on the left. */
-export function buildShieldSawMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, 0, -0.330, 0.200, 0.200, -0.030, 20, 0, 'z');
-  m.cylinder(0, 0, -0.362, 0.060, 0.040, -0.020, 12, 3, 'z');   // boss
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    m.box(Math.cos(a) * 0.215, Math.sin(a) * 0.215, -0.345, 0.04, 0.04, 0.02, 3, 0);
-  }
-  m.box(0, 0, -0.300, 0.030, 0.120, 0.030, 2);           // the grip behind it
-  return m;
-}
-
-/** A revolver with a long barrel: a cylinder you can see, a heavy frame. */
-export function buildMagnumMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.090, -0.230, 0.036, 0.110, 0.056, 2);      // grip
-  m.box(0, 0.000, -0.300, 0.040, 0.050, 0.110, 0);       // frame
-  m.cylinder(0, 0.000, -0.270, 0.034, 0.034, -0.060, 6, 1, 'z');   // the cylinder
-  m.cylinder(0, 0.012, -0.340, 0.014, 0.014, -0.230, 10, 1, 'z');  // barrel
-  m.box(0, -0.008, -0.450, 0.020, 0.018, 0.200, 0);      // the lug under it
-  m.box(0, 0.034, -0.550, 0.006, 0.014, 0.010, 3);       // front sight
-  m.box(0, -0.040, -0.300, 0.010, 0.030, 0.030, 3);      // trigger guard
-  muzzleFlash(m, 0, 0.012, -0.572, 0.14, 0.07);
-  return m;
-}
-
-/** A shotgun with a drum under it: short, fat and boxy. */
-export function buildAutoShotgunMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.180, 0.054, 0.080, 0.160, 2);      // stock
-  m.box(0, 0.006, -0.360, 0.062, 0.084, 0.240, 0);       // receiver
-  m.cylinder(0, 0.020, -0.480, 0.020, 0.020, -0.300, 12, 1, 'z');  // barrel
-  m.cylinder(0, -0.080, -0.380, 0.080, 0.080, -0.090, 18, 2, 'z'); // the drum
-  m.box(0, -0.100, -0.250, 0.040, 0.100, 0.056, 2);      // grip
-  m.box(0, 0.056, -0.380, 0.016, 0.014, 0.200, 3);       // rail
-  muzzleFlash(m, 0, 0.020, -0.790, 0.20, 0.10);
-  return m;
-}
-
-/** Six barrels round a spindle, a motor housing and a carry handle. */
-export function buildMinigunMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.300, 0.110, 0.110, 0.220, 0);      // motor housing
-  m.box(0, 0.090, -0.300, 0.024, 0.050, 0.180, 2);       // carry handle
-  m.box(0, -0.110, -0.260, 0.040, 0.090, 0.060, 2);      // grip
-  m.box(0.080, -0.060, -0.280, 0.060, 0.090, 0.130, 2);  // the belt box
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    m.cylinder(Math.cos(a) * 0.034, Math.sin(a) * 0.034 - 0.010, -0.410, 0.011, 0.011, -0.420, 8, 1, 'z');
-  }
-  m.cylinder(0, -0.010, -0.420, 0.054, 0.054, -0.030, 14, 0, 'z');   // the clamps
-  m.cylinder(0, -0.010, -0.760, 0.054, 0.054, -0.030, 14, 0, 'z');
-  muzzleFlash(m, 0, -0.010, -0.830, 0.22, 0.12);
-  return m;
-}
-
-/** A fat tube on a stock, with a ladder sight for the long lob. */
-export function buildLauncherMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.180, 0.052, 0.080, 0.160, 2);      // stock
-  m.box(0, -0.004, -0.330, 0.070, 0.076, 0.150, 0);      // breech
-  m.cylinder(0, 0.004, -0.400, 0.040, 0.040, -0.330, 14, 1, 'z');  // tube
-  m.cylinder(0, 0.004, -0.720, 0.046, 0.046, -0.030, 14, 0, 'z');  // muzzle ring
-  m.box(0, -0.096, -0.280, 0.040, 0.100, 0.056, 2);      // grip
-  m.box(0, -0.060, -0.520, 0.034, 0.060, 0.060, 2);      // fore grip
-  m.box(0, 0.060, -0.420, 0.030, 0.050, 0.010, 3);       // ladder sight
-  muzzleFlash(m, 0, 0.004, -0.760, 0.18, 0.10);
-  return m;
-}
-
-/** Four tubes in a square box, on the shoulder like the rocket launcher. */
-export function buildSwarmMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.000, -0.560, 0.150, 0.150, 0.720, 0);       // the pod
-  for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    m.cylinder(x * 0.036, y * 0.036, -0.920, 0.026, 0.026, -0.020, 10, 3, 'z');
-  }
-  m.box(0, -0.120, -0.430, 0.040, 0.110, 0.062, 2);      // grip
-  m.box(0, 0.096, -0.520, 0.028, 0.040, 0.200, 3);       // sight
-  muzzleFlash(m, 0, 0.000, -0.930, 0.240, 0.150);
-  return m;
-}
-
-/** A flail: a haft, a short chain and a spiked head. */
-export function buildFlailMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, -0.080, -0.200, 0.018, 0.020, 0.260, 8, 2, 'y');  // haft
-  for (let i = 0; i < 4; i++) m.box(0.010 * i, 0.190 + i * 0.035, -0.205 - i * 0.02, 0.016, 0.03, 0.016, 1);
-  m.icosphere(0.05, 0.360, -0.290, 0.070, 10, 6, 0);
-  for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0.7, 0.7, 0], [-0.7, 0.7, 0]]) {
-    m.box(0.05 + dx * 0.085, 0.360 + dy * 0.085, -0.290 + dz * 0.085, 0.025, 0.025, 0.025, 3);
-  }
-  return m;
-}
-
-/** Eight short barrels stacked two by four in a block: Hailstorm. */
-export function buildHailstormMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.200, 0.056, 0.090, 0.170, 2);      // stock
-  m.box(0, 0.000, -0.400, 0.110, 0.120, 0.240, 0);       // the block
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 2; c++) {
-      m.cylinder(-0.026 + c * 0.052, -0.040 + r * 0.027, -0.520, 0.012, 0.012, -0.090, 8, 1, 'z');
-    }
-  }
-  m.box(0, -0.100, -0.320, 0.044, 0.100, 0.056, 2);      // grip
-  m.box(0, -0.075, -0.480, 0.040, 0.060, 0.070, 2);      // fore grip
-  m.box(0, 0.070, -0.380, 0.024, 0.024, 0.080, 3);       // sight
-  muzzleFlash(m, 0, 0.000, -0.612, 0.20, 0.09);
-  return m;
-}
-
-/** A stubby gun with coils down the barrel that crackle: the Volt caster. */
-export function buildVoltMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.000, -0.260, 0.060, 0.082, 0.240, 0);       // body
-  m.cylinder(0, 0.004, -0.380, 0.020, 0.020, -0.200, 10, 1, 'z');
-  for (let i = 0; i < 4; i++) m.cylinder(0, 0.004, -0.400 - i * 0.045, 0.034, 0.034, -0.016, 12, 36, 'z');
-  m.box(0, 0.052, -0.250, 0.030, 0.020, 0.110, 36);      // the cell on top
-  m.box(0, -0.090, -0.260, 0.042, 0.110, 0.056, 2);      // grip
-  muzzleFlash(m, 0, 0.004, -0.590, 0.10, 0.05);
-  return m;
-}
-
-/** A crossbow in steel with a bolt laid on it, its head glowing. */
-export function buildArbalestMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.200, 0.050, 0.080, 0.180, 2);      // stock
-  m.box(0, 0.000, -0.420, 0.060, 0.060, 0.300, 0);       // tiller
-  m.box(0, 0.010, -0.600, 0.340, 0.024, 0.030, 1);       // the prod
-  m.box(-0.170, 0.010, -0.580, 0.020, 0.030, 0.060, 3);
-  m.box(0.170, 0.010, -0.580, 0.020, 0.030, 0.060, 3);
-  m.cylinder(0, 0.040, -0.300, 0.006, 0.006, -0.330, 6, 3, 'z');   // the bolt
-  m.cylinder(0, 0.040, -0.630, 0.014, 0.0, -0.050, 8, 35, 'z');    // its head
-  m.box(0, -0.090, -0.300, 0.040, 0.100, 0.056, 2);      // grip
-  m.box(0, 0.074, -0.360, 0.030, 0.040, 0.090, 3);       // scope
-  return m;
-}
-
-/** A frame with a saw blade sitting in it, ready to go. */
-export function buildRipperMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.020, -0.200, 0.052, 0.080, 0.160, 2);      // stock
-  m.box(0, -0.010, -0.420, 0.070, 0.050, 0.300, 0);      // the rail
-  m.cylinder(0, 0.030, -0.480, 0.110, 0.110, 0.012, 20, 3, 'y');   // the blade
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    m.box(Math.cos(a) * 0.118, 0.036, -0.480 + Math.sin(a) * 0.118, 0.022, 0.012, 0.022, 1, a);
-  }
-  m.box(0, -0.096, -0.300, 0.040, 0.100, 0.056, 2);      // grip
-  return m;
-}
-
-/** A ball of blue light in a cage you can hold: the cling charge. */
-export function buildClingMesh() {
-  const m = new MeshBuild();
-  m.icosphere(0, 0, -0.16, 0.032, 10, 6, 32);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    m.box(Math.cos(a) * 0.034, 0, -0.16 + Math.sin(a) * 0.034, 0.008, 0.07, 0.008, 1, a);
-  }
-  return m;
-}
-
-/** A hilt and two prongs of light pointing forward: the lunge blade. */
-export function buildBladeMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.070, -0.120, 0.034, 0.110, 0.040, 2);      // the hilt
-  m.box(0, -0.005, -0.140, 0.070, 0.030, 0.050, 0);      // guard
-  m.box(-0.020, 0.000, -0.330, 0.010, 0.016, 0.340, 32); // two prongs
-  m.box(0.020, 0.000, -0.330, 0.010, 0.016, 0.340, 32);
-  m.box(-0.014, 0.000, -0.520, 0.006, 0.010, 0.050, 32);
-  m.box(0.014, 0.000, -0.520, 0.006, 0.010, 0.050, 32);
-  return m;
-}
-
-/** A fighting knife: a black grip, a small guard and a bright blade, point forward. */
-export function buildKnifeMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.008, -0.062, 0.026, 0.032, 0.110, 41);     // the grip
-  m.box(0, -0.004, -0.122, 0.034, 0.060, 0.012, 0);      // the guard
-  m.box(0, 0.000, -0.212, 0.007, 0.030, 0.170, 40);      // the blade
-  m.box(0, 0.006, -0.312, 0.007, 0.016, 0.034, 40);      // and its point
-  m.box(0, 0.016, -0.190, 0.009, 0.004, 0.120, 0);       // the spine
-  return m;
-}
-
-/** A telescopic baton run out: a foam grip and two steel sections, a tip on the end. */
-export function buildBatonMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, 0, -0.064, 0.019, 0.019, 0.014, 10, 0, 'z');     // the end cap
-  m.cylinder(0, 0, -0.200, 0.017, 0.017, 0.136, 10, 41, 'z');    // the grip
-  m.cylinder(0, 0, -0.340, 0.012, 0.012, 0.140, 10, 1, 'z');     // the first section
-  m.cylinder(0, 0, -0.470, 0.0095, 0.0095, 0.130, 10, 1, 'z');   // the second
-  m.cylinder(0, 0, -0.492, 0.013, 0.013, 0.022, 10, 3, 'z');     // the tip
-  return m;
-}
-
-/** A baseball bat in pale ash, its handle taped, a knob at the end. */
-export function buildBatMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, 0, -0.035, 0.022, 0.022, 0.015, 12, 39, 'z');    // the knob
-  m.cylinder(0, 0, -0.170, 0.0135, 0.0135, 0.135, 12, 41, 'z');  // the taped handle
-  m.cylinder(0, 0, -0.420, 0.027, 0.0135, 0.250, 12, 39, 'z');   // the taper
-  m.cylinder(0, 0, -0.800, 0.033, 0.027, 0.380, 14, 39, 'z');    // the barrel
-  return m;
-}
-
-/**
- * A fist, knuckles forward, with the wrist, the forearm and the cuff of a
- * sleeve behind it. side 1 is the right hand, -1 the left.
- */
-export function buildFistMesh(side = 1) {
-  const m = new MeshBuild();
-  const X = (x) => x * side;
-  m.box(0, 0, 0, 0.080, 0.064, 0.086, 38);                   // the back of the hand and the palm
-  for (let i = 0; i < 4; i++) {
-    const x = X(-0.029 + i * 0.0195);
-    m.box(x, 0.010, -0.050, 0.018, 0.030, 0.022, 38);        // the knuckles
-    m.box(x, -0.018, -0.042, 0.018, 0.026, 0.026, 38);       // the fingers folded under them
-  }
-  m.box(X(-0.044), -0.016, -0.026, 0.020, 0.022, 0.048, 38, side * 0.35);   // the thumb across
-  m.cylinder(0, -0.004, 0.040, 0.027, 0.031, 0.170, 10, 38, 'z');          // the wrist and forearm
-  m.cylinder(0, -0.004, 0.150, 0.037, 0.041, 0.200, 10, 41, 'z');          // the sleeve
-  return m;
-}
-
-/** A boot and the leg of a pair of trousers, for a kick: the toe forward, the leg going back from the ankle. */
-export function buildBootMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.040, -0.120, 0.105, 0.028, 0.300, 41);     // the sole
-  m.box(0, 0.020, -0.100, 0.095, 0.090, 0.240, 43);      // the upper
-  m.box(0, 0.002, -0.238, 0.090, 0.056, 0.060, 43);      // the toe cap
-  m.box(0, 0.068, -0.120, 0.070, 0.008, 0.120, 2);       // the laces
-  m.cylinder(0, 0.050, 0.010, 0.050, 0.062, 0.460, 10, 42, 'z');   // the trouser leg
-  return m;
-}
-
-/** A pistol with no suppressor, for the pair: slide, frame, grip, sights. */
-export function buildBerettaMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.020, -0.290, 0.030, 0.034, 0.180, 0);       // slide
-  m.box(0, -0.008, -0.285, 0.028, 0.022, 0.160, 2);      // frame
-  m.box(0, -0.070, -0.225, 0.030, 0.110, 0.052, 2);      // grip
-  m.box(0, -0.030, -0.245, 0.008, 0.026, 0.040, 0);      // trigger guard
-  m.cylinder(0, 0.020, -0.380, 0.010, 0.010, -0.012, 10, 1, 'z');
-  m.box(0, 0.042, -0.372, 0.004, 0.010, 0.006, 3);
-  m.box(0, 0.042, -0.215, 0.018, 0.010, 0.008, 3);
-  muzzleFlash(m, 0, 0.020, -0.395, 0.06, 0.03);
-  return m;
-}
-
-/** The dart phone: a slab of a phone, its screen lit, the dart's barrel along its top edge. */
-export function buildDartPhoneMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0, -0.240, 0.070, 0.012, 0.140, 0);
-  m.box(0, 0.0065, -0.240, 0.060, 0.002, 0.120, 32);
-  m.cylinder(0.030, 0.010, -0.180, 0.005, 0.005, -0.140, 8, 1, 'z');
-  return m;
-}
-
-/** A rubber duck in the hand, the light on its back. */
-export function buildDuckMesh() {
-  const m = new MeshBuild();
-  m.icosphere(0, 0, -0.200, 0.050, 8, 5, 6);
-  m.icosphere(0, 0.045, -0.235, 0.032, 8, 5, 6);
-  m.box(0, 0.042, -0.270, 0.028, 0.010, 0.026, 37);
-  m.box(0, 0.050, -0.185, 0.016, 0.008, 0.016, 5);
-  return m;
-}
-
-/** The fibre wire: two wooden grips, a hand on each, and the wire between them. */
-export function buildWireMesh() {
-  const m = new MeshBuild();
-  for (const s of [-1, 1]) {
-    m.box(s * 0.075, 0, 0, 0.020, 0.060, 0.020, 39);
-    m.box(s * 0.090, -0.004, 0.012, 0.050, 0.060, 0.060, 38);
-  }
-  m.box(0, 0.010, 0, 0.140, 0.003, 0.003, 40);
-  return m;
-}
-
-/** The fire ring's trigger: a grip, a red button, and a pilot flame. */
-export function buildRingMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.050, -0.220, 0.040, 0.100, 0.050, 2);
-  m.box(0, 0.010, -0.240, 0.050, 0.030, 0.090, 0);
-  m.box(0, 0.032, -0.250, 0.020, 0.010, 0.020, 37);
-  m.icosphere(0, 0.012, -0.300, 0.016, 8, 5, 35);
-  return m;
-}
-
-/** The particle rifle: a dark body, a long barrel, and a chamber lit blue. */
-export function buildParticleMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.200, 0.050, 0.070, 0.180, 2);
-  m.box(0, 0.004, -0.400, 0.062, 0.088, 0.240, 0);
-  m.box(0, 0.004, -0.400, 0.066, 0.030, 0.120, 32);
-  m.cylinder(0, 0.008, -0.520, 0.022, 0.022, -0.260, 12, 1, 'z');
-  m.box(0, 0.064, -0.380, 0.030, 0.030, 0.180, 3);
-  m.box(0, -0.085, -0.300, 0.040, 0.100, 0.055, 2);
-  muzzleFlash(m, 0, 0.008, -0.790, 0.12, 0.05);
-  return m;
-}
-
-/** The combo rifle: a pale body, a barrel with three violet rings, a cell on its side. */
-export function buildComboMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.200, 0.050, 0.070, 0.160, 2);       // stock
-  m.box(0, 0.006, -0.380, 0.066, 0.096, 0.240, 46);      // the pale body
-  m.box(0, -0.080, -0.300, 0.040, 0.090, 0.050, 2);      // grip
-  m.cylinder(0, 0.012, -0.500, 0.030, 0.030, -0.180, 12, 1, 'z');
-  for (const z of [-0.430, -0.470, -0.510]) m.cylinder(0, 0.012, z, 0.042, 0.042, -0.012, 14, 45, 'z');
-  m.box(0, 0.064, -0.360, 0.020, 0.020, 0.140, 3);        // sight rail
-  m.box(0.036, 0.010, -0.380, 0.006, 0.050, 0.120, 45);  // the cell
-  muzzleFlash(m, 0, 0.012, -0.690, 0.12, 0.05);
-  return m;
-}
-
-/** The storm beam: a short body and a rod wound with five coils that are alight. */
-export function buildStormMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.004, -0.300, 0.058, 0.080, 0.220, 0);       // body
-  m.box(0, -0.085, -0.270, 0.040, 0.100, 0.055, 2);       // grip
-  m.cylinder(0, 0.004, -0.410, 0.020, 0.020, -0.260, 10, 1, 'z');
-  for (let i = 0; i < 5; i++) m.cylinder(0, 0.004, -0.440 - i * 0.045, 0.034, 0.034, -0.016, 12, 36, 'z');
-  m.cylinder(0, 0.004, -0.672, 0.028, 0.012, -0.030, 10, 36, 'z');
-  return m;
-}
-
-/** The sludge gun: a body, a tank of green on top, and a flared nozzle. */
-export function buildSludgeMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.300, 0.060, 0.080, 0.240, 0);       // body
-  m.box(0, -0.090, -0.280, 0.040, 0.100, 0.055, 2);       // grip
-  m.cylinder(0, 0.070, -0.460, 0.040, 0.040, 0.200, 12, 30, 'z');   // the tank
-  m.cylinder(0, -0.004, -0.420, 0.028, 0.036, -0.120, 12, 1, 'z');  // the nozzle
-  m.cylinder(0, -0.004, -0.545, 0.038, 0.038, -0.010, 12, 30, 'z');
-  return m;
-}
-
-/** The translocator: a small launcher with the disc sitting flat on its front. */
-export function buildTranslocatorMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.010, -0.250, 0.050, 0.060, 0.160, 0);
-  m.box(0, -0.080, -0.230, 0.036, 0.090, 0.050, 2);
-  m.cylinder(0, 0.020, -0.360, 0.060, 0.060, 0.016, 18, 3, 'y');   // the disc
-  m.cylinder(0, 0.037, -0.360, 0.022, 0.022, 0.006, 12, 32, 'y');  // its light
-  return m;
-}
-
-/** The warhead launcher: a fat tube with a warning band, the nose of the round out of the end. */
-export function buildWarheadMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, 0.010, -0.120, 0.070, 0.070, -0.520, 16, 1, 'z');   // the tube
-  m.cylinder(0, 0.010, -0.640, 0.074, 0.074, -0.030, 16, 0, 'z');   // its lip
-  m.cylinder(0, 0.010, -0.380, 0.072, 0.072, -0.040, 16, 37, 'z');  // the band
-  m.cylinder(0, 0.010, -0.640, 0.050, 0.010, -0.090, 12, 37, 'z');  // the nose
-  m.box(0, -0.090, -0.300, 0.040, 0.100, 0.055, 2);                 // grip
-  m.box(0, 0.090, -0.320, 0.030, 0.030, 0.100, 3);                  // sight
-  return m;
-}
-
-/** A long haft and a head like a paving stone, its striking face hot. */
-export function buildHammerMesh() {
-  const m = new MeshBuild();
-  m.cylinder(0, -0.260, -0.300, 0.016, 0.016, 0.440, 8, 2, 'y');  // haft
-  m.box(0, 0.200, -0.300, 0.090, 0.100, 0.200, 0);       // head
-  m.box(0, 0.200, -0.405, 0.096, 0.106, 0.012, 35);      // the face
-  m.box(0, 0.200, -0.195, 0.070, 0.080, 0.012, 1);
-  for (const y of [0.155, 0.245]) m.box(0, y, -0.300, 0.094, 0.010, 0.204, 3);
-  return m;
-}
-
-/** A fat barrel in orange red plastic, and the flare in it glowing. */
-export function buildFlareMesh() {
-  const m = new MeshBuild();
-  m.box(0, -0.085, -0.230, 0.036, 0.110, 0.056, 37);     // grip
-  m.box(0, 0.000, -0.290, 0.044, 0.056, 0.100, 37);      // frame
-  m.cylinder(0, 0.008, -0.330, 0.030, 0.030, -0.170, 12, 37, 'z');
-  m.cylinder(0, 0.008, -0.497, 0.022, 0.022, -0.004, 12, 35, 'z');  // the flare in the barrel
-  m.box(0, -0.040, -0.290, 0.010, 0.030, 0.030, 0);      // trigger guard
-  muzzleFlash(m, 0, 0.008, -0.502, 0.12, 0.06);
-  return m;
-}
-
-export function buildSplinterMesh() {
-  const m = new MeshBuild();
-  m.box(0, 0.000, -0.260, 0.058, 0.080, 0.280, 0);       // body
-  // The magazine of darts sits on top, where you can see it.
-  for (let i = 0; i < 5; i++) {
-    m.box(-0.030 + i * 0.015, 0.058, -0.330, 0.008, 0.034, 0.150, 6);
-  }
-  m.cylinder(0, 0.004, -0.500, 0.022, 0.018, -0.260, 10, 1, 'z');
-  m.box(0, -0.088, -0.270, 0.042, 0.110, 0.060, 2);      // grip
-  m.box(0, 0.046, -0.240, 0.022, 0.020, 0.070, 3);       // sight
-  muzzleFlash(m, 0, 0.004, -0.762, 0.140, 0.055);
-  return m;
-}
-
 /**
  * What is lying in the street. Every pickup is a steel plate on the pavement
  * with the thing itself turning above it, which is the arena shooter shape and
@@ -1266,6 +370,93 @@ export function buildRubbleMesh() {
   lump(0.08, 0.03, -0.05, 0.08, 0.06, 0.07);
   // The slab: a piece of floor, thin and broad, at an angle.
   m.box(-0.07, -0.01, 0.06, 0.2, 0.035, 0.12, 0, 0.6);
+  return m;
+}
+
+/**
+ * Pieces of bodywork as an explosion leaves them, three of them: a skin with
+ * its folded edge, a strip of a bumper or a sill, and a panel folded in two.
+ * How long and how wide, how far it is arched, how sharply it is folded, how
+ * wide its edge is turned down and how badly its torn end is crumpled.
+ * Painted on the outside and bare on the inside.
+ */
+export const SCRAPS = [
+  { long: 0.54, wide: 0.34, arch: 0.075, fold: 0, edge: 0.034, crumple: 0.05, seed: 11 },
+  { long: 0.74, wide: 0.13, arch: 0.050, fold: 0.05, edge: 0.040, crumple: 0.03, seed: 29 },
+  { long: 0.46, wide: 0.36, arch: 0.020, fold: 0.34, edge: 0, crumple: 0.06, seed: 47 },
+];
+export function buildScrapMesh(shape) {
+  const m = new MeshBuild(), NX = 8, NZ = 4, { long, wide, arch, fold, edge, crumple } = SCRAPS[shape];
+  let seed = SCRAPS[shape].seed;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const at = [], rows = edge ? NZ + 1 : NZ;
+  let low = 0;
+  for (let i = 0; i <= NX; i++) {
+    const u = i / NX - 0.5, torn = Math.max(0, u * 2);
+    for (let k = 0; k <= rows; k++) {
+      // The last row, where there is one, is the edge that is turned down.
+      const down = k > NZ, w = Math.min(k, NZ) / NZ - 0.5, end = i === NX || (k === 0 && u > -0.2);
+      const x = u * long * (end ? 0.78 + rnd() * 0.42 : 1), z = w * wide * (end ? 0.85 + rnd() * 0.25 : 1);
+      const y = arch * (1 - 4 * w * w) - (down ? edge : 0) + fold * Math.abs(u * long + w * wide * 0.3) + (rnd() - 0.5) * crumple * torn;
+      at.push([x, y, z]);
+      low += y;
+    }
+  }
+  // About its own middle, which is what it turns round and lies on.
+  low /= at.length;
+  for (const q of at) q[1] -= low;
+  const faces = [], N = rows + 1;
+  const face = (...ids) => {
+    const [a, b, c] = ids.map((q) => at[q]), ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...n) || 1;
+    faces.push({ ids, n: n.map((q) => q / l) });
+  };
+  // Every one of them goes round the same way, so that up is up on all of it.
+  for (let i = 0; i < NX; i++) {
+    for (let k = 0; k < rows; k++) {
+      const a = i * N + k, b = a + N, c = a + 1, d = b + 1;
+      if ((i + k) & 1) { face(a, d, b); face(a, c, d); } else { face(a, c, b); face(b, c, d); }
+    }
+  }
+  // Round where it is arched, and sharp where it is creased.
+  for (const f of faces) {
+    const ns = f.ids.map((id) => {
+      const sum = [0, 0, 0];
+      for (const g of faces) if (g.ids.includes(id) && g.n[0] * f.n[0] + g.n[1] * f.n[1] + g.n[2] * f.n[2] > 0.82) for (let q = 0; q < 3; q++) sum[q] += g.n[q];
+      const l = Math.hypot(...sum) || 1;
+      return sum.map((q) => q / l);
+    });
+    for (const side of [1, -1]) {
+      const base = m.n;
+      f.ids.forEach((id, q) => m.vertex(at[id], ns[q].map((v) => v * side), side > 0 ? 0 : STEEL));
+      if (side > 0) m.i.push(base, base + 1, base + 2); else m.i.push(base + 2, base + 1, base);
+    }
+  }
+  return m;
+}
+
+/** A wheel that has come off, as large as it is: its axle stands up, so that it lies there flat. */
+export function buildWheelMesh() {
+  const m = new MeshBuild(), SEG = 16, line = [[0.205, -0.085], [0.290, -0.100], [0.318, -0.070], [0.318, 0.070], [0.290, 0.100], [0.205, 0.085]];
+  const at = (r, y, t) => [Math.cos(t) * r, y, Math.sin(t) * r];
+  for (let s = 0; s < SEG; s++) {
+    const a = s / SEG * Math.PI * 2, b = (s + 1) / SEG * Math.PI * 2, mid = (a + b) / 2, o = Math.cos(mid), q = Math.sin(mid);
+    for (let i = 1; i < line.length; i++) {
+      const [r0, y0] = line[i - 1], [r1, y1] = line[i], l = Math.hypot(r1 - r0, y1 - y0), nr = (y1 - y0) / l, ny = -(r1 - r0) / l;
+      m.quad([at(r0, y0, a), at(r1, y1, a), at(r1, y1, b), at(r0, y0, b)], [o * nr, ny, q * nr], 32);
+    }
+    // The rim: its lip, and the well of it, which is dark.
+    for (const side of [-1, 1]) {
+      m.quad([at(0.205, side * 0.085, a), at(0.180, side * 0.070, a), at(0.180, side * 0.070, b), at(0.205, side * 0.085, b)], [-o * 0.5, side * 0.866, -q * 0.5], STEEL);
+      m.tri([at(0.182, side * 0.02, a), [0, side * 0.02, 0], at(0.182, side * 0.02, b)], [0, side, 0], BLACK);
+    }
+  }
+  // Five spokes, further in when one looks at it from behind, and the hub.
+  for (let i = 0; i < 5; i++) {
+    const t = i / 5 * Math.PI * 2;
+    m.box(Math.cos(t) * 0.105, 0.012, Math.sin(t) * 0.105, 0.165, 0.092, 0.046, STEEL, t);
+  }
+  m.box(0, 0.015, 0, 0.082, 0.110, 0.082, STEEL);
   return m;
 }
 
@@ -1440,10 +631,9 @@ export function buildNestMesh() {
 }
 
 /**
- * A city car: a saloon of no make in particular. The paint is part 90,
- * which the shader turns into one of six colours by the instance, so a
- * street of them is not one car twenty times; one of the six is the ivory
- * of a Berlin taxi, which also gets the sign on the roof.
+ * The box a city car is for the first moments, until the bodies have been made
+ * that src/render/carpark.js draws. The paint is part 90, which the shader
+ * turns into white or the ivory of a taxi by the instance.
  */
 export function buildCarMesh() {
   const m = new MeshBuild();
@@ -1945,6 +1135,11 @@ export const MECH_MUZZLE = {
 
 // --- renderer --------------------------------------------------------------
 
+/** The units the two shadow maps are on. */
+const onShadows = (p) => p.int('uShadow0', 4).int('uShadow1', 5);
+/** And those of the cars: what has hit them, and the letters on their plates. */
+const onCars = (p) => p.int('uMarks', MARK_UNIT).int('uGlyphs', GLYPH_UNIT);
+
 export class Actors {
   constructor(gl, caps) {
     this.gl = gl;
@@ -1953,23 +1148,46 @@ export class Actors {
     this.progDrone = createProgram(gl, DRONE_VS, DRONE_FS, 'drone');
     this.progDroneShadow = createProgram(gl, DRONE_SHADOW_VS, DRONE_SHADOW_FS, 'droneShadow');
     this.progSpark = createProgram(gl, SPARK_VS, SPARK_FS, 'spark');
-    this.progViewmodel = createProgram(gl, VIEWMODEL_VS, VIEWMODEL_FS, 'viewmodel');
+    this.progViewmodel = createProgram(gl, HELD_VS, HELD_FS, 'viewmodel');
 
     // The drone shader samples the shadow cascades, so it has to be told which
     // texture units they are on. Left at the default of zero it samples a
     // sampler2DShadow from a unit holding an ordinary texture, and every draw
     // fails with INVALID_OPERATION and renders nothing at all.
-    this.progDrone.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progDrone.first(onShadows);
     this.progSoldier = createProgram(gl, SOLDIER_VS, SOLDIER_FS, 'soldier');
     this.progSoldierShadow = createProgram(gl, SOLDIER_SHADOW_VS, DRONE_SHADOW_FS, 'soldierShadow');
-    this.progSoldier.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progSoldier.first(onShadows);
+    // The same people with bodies: src/render/crowd.js.
+    const onBones = (p) => p.int('uBones', BONE_UNIT);
+    this.progPeople = createProgram(gl, PEOPLE_VS, PEOPLE_FS, 'people');
+    this.progPeople.first((p) => onBones(onShadows(p)));
+    this.progPeopleShadow = createProgram(gl, PEOPLE_SHADOW_VS, PEOPLE_SHADOW_FS, 'peopleShadow');
+    this.progPeopleShadow.first(onBones);
+    this.crowd = new Crowd(gl);
+    // Every car, parked or driving: src/render/carpark.js.
+    this.progCars = createProgram(gl, CARS_VS, CARS_FS, 'cars');
+    this.progCars.first((p) => onCars(onShadows(p)));
+    this.progCarsShadow = createProgram(gl, CARS_SHADOW_VS, DRONE_SHADOW_FS, 'carsShadow');
+    this.progCarsShadow.first((p) => p.int('uMarks', MARK_UNIT));
+    this.progCarsDark = createProgram(gl, CARS_DARK_VS, CARS_DARK_FS, 'carsDark');
+    this.carpark = new Carpark(gl);
     // A mech rides the shared body shader with a transform of its own.
     this.progMech = createProgram(gl, MECH_VS, BODY_FS, 'mech');
-    this.progMech.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progMech.first(onShadows);
     this.progPickup = createProgram(gl, PICKUP_VS, BODY_FS, 'pickup');
-    this.progPickup.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progPickup.first(onShadows);
     this.progGib = createProgram(gl, GIB_VS, BODY_FS, 'gib');
-    this.progGib.use().int('uShadow0', 4).int('uShadow1', 5);
+    this.progGib.first(onShadows);
+
+    // The bodies are drawn by one of two sets of programs: these, which light
+    // what they draw, or the ones useSet is given, which write it down for
+    // the second renderer to light (src/render/next/pipeline.js).
+    this.lit = {
+      drone: this.progDrone, soldier: this.progSoldier, people: this.progPeople, mech: this.progMech,
+      pickup: this.progPickup, gib: this.progGib, viewmodel: this.progViewmodel,
+      spark: this.progSpark, cars: this.progCars, carsDark: this.progCarsDark,
+    };
 
     this.drone = this._uploadMesh(buildDroneMesh(), MAX_DRONES, 2);
     this.gazer = this._uploadMesh(buildGazerMesh(), MAX_DRONES, 2);
@@ -2015,68 +1233,20 @@ export class Actors {
     // same shader, which does not send them: nothing.
     gl.vertexAttrib4f(7, 0, 0, 0, 0);
     gl.vertexAttrib4f(8, 0, 0, 0, 0);
-    // Every viewmodel is uploaded once. They are a few hundred triangles each,
-    // so carrying all six costs less than switching would.
-    this.weapons = {
-      m16: this._uploadMesh(buildWeaponMesh(), 0, 0),
-      shotgun: this._uploadMesh(buildShotgunMesh(), 0, 0),
-      rpg: this._uploadMesh(buildRpgMesh(), 0, 0),
-      grenade: this._uploadMesh(buildGrenadeMesh(), 0, 0),
-      c4: this._uploadMesh(buildC4Mesh(), 0, 0),
-      banana: this._uploadMesh(buildBananaMesh(), 0, 0),
-      railgun: this._uploadMesh(buildRailgunMesh(), 0, 0),
-      plasma: this._uploadMesh(buildPlasmaMesh(), 0, 0),
-      flak: this._uploadMesh(buildFlakMesh(), 0, 0),
-      splinter: this._uploadMesh(buildSplinterMesh(), 0, 0),
-      sdpistol: this._uploadMesh(buildPistolMesh(), 0, 0),
-      bow: this._uploadMesh(buildBowMesh(), 0, 0),
-      bowTech: this._uploadMesh(buildTechBowMesh(), 0, 0),
-      bowTactic: this._uploadMesh(buildTacticBowMesh(), 0, 0),
-      marksman: this._uploadMesh(buildMarksmanMesh(), 0, 0),
-      doublebarrel: this._uploadMesh(buildDoubleBarrelMesh(), 0, 0),
-      chainsaw: this._uploadMesh(buildChainsawMesh(), 0, 0),
-      shieldsaw: this._uploadMesh(buildShieldSawMesh(), 0, 0),
-      flail: this._uploadMesh(buildFlailMesh(), 0, 0),
-      void: this._uploadMesh(buildVoidMesh(), 0, 0),
-      magnum: this._uploadMesh(buildMagnumMesh(), 0, 0),
-      autoshotgun: this._uploadMesh(buildAutoShotgunMesh(), 0, 0),
-      minigun: this._uploadMesh(buildMinigunMesh(), 0, 0),
-      launcher: this._uploadMesh(buildLauncherMesh(), 0, 0),
-      swarm: this._uploadMesh(buildSwarmMesh(), 0, 0),
-      hailstorm: this._uploadMesh(buildHailstormMesh(), 0, 0),
-      volt: this._uploadMesh(buildVoltMesh(), 0, 0),
-      arbalest: this._uploadMesh(buildArbalestMesh(), 0, 0),
-      ripper: this._uploadMesh(buildRipperMesh(), 0, 0),
-      cling: this._uploadMesh(buildClingMesh(), 0, 0),
-      blade: this._uploadMesh(buildBladeMesh(), 0, 0),
-      hammer: this._uploadMesh(buildHammerMesh(), 0, 0),
-      flare: this._uploadMesh(buildFlareMesh(), 0, 0),
-      knife: this._uploadMesh(buildKnifeMesh(), 0, 0),
-      baton: this._uploadMesh(buildBatonMesh(), 0, 0),
-      bat: this._uploadMesh(buildBatMesh(), 0, 0),
-      fists: this._uploadMesh(buildFistMesh(1), 0, 0),
-      // Not weapons of their own: the left fist beside the right, and the
-      // boot that comes up into view for a kick.
-      fistL: this._uploadMesh(buildFistMesh(-1), 0, 0),
-      boot: this._uploadMesh(buildBootMesh(), 0, 0),
-      combo: this._uploadMesh(buildComboMesh(), 0, 0),
-      storm: this._uploadMesh(buildStormMesh(), 0, 0),
-      sludge: this._uploadMesh(buildSludgeMesh(), 0, 0),
-      translocator: this._uploadMesh(buildTranslocatorMesh(), 0, 0),
-      warhead: this._uploadMesh(buildWarheadMesh(), 0, 0),
-      twins: this._uploadMesh(buildBerettaMesh(), 0, 0),
-      dartphone: this._uploadMesh(buildDartPhoneMesh(), 0, 0),
-      tknives: this._uploadMesh(buildKnifeMesh(), 0, 0),
-      duck: this._uploadMesh(buildDuckMesh(), 0, 0),
-      wire: this._uploadMesh(buildWireMesh(), 0, 0),
-      furioso: this._uploadMesh(buildRingMesh(), 0, 0),
-      particle: this._uploadMesh(buildParticleMesh(), 0, 0),
-    };
-    this.weapon = this.weapons.m16;
+    // What you hold is made when you first hold it. The rifle is what a game
+    // starts with.
+    this.rack = new Rack(gl);
+    this.rack.order('m16');
+    // Where it was drawn last, for whoever wants to know how it has moved.
+    this.held = { name: null, at: mat4.create(), lens: mat4.create(), triangles: 0 };
 
     this.gib = this._uploadMesh(buildGibMesh(), MAX_GIBS, 2);
     // Rubble draws through the same program out of its own mesh.
     this.rubble = this._uploadMesh(buildRubbleMesh(), MAX_GIBS, 2);
+    // And so does what is torn off a vehicle.
+    this.scrap = SCRAPS.map((_, i) => this._uploadMesh(buildScrapMesh(i), MAX_SCRAP, 2));
+    this.wheel = this._uploadMesh(buildWheelMesh(), MAX_WHEELS, 2);
+    this.pieces = [this.gib, this.rubble, this.wheel, ...this.scrap];
 
     // The pads. One instanced mesh per kind, drawn only for what is near you.
     this.pickups = {};
@@ -2090,6 +1260,8 @@ export class Actors {
       rocket: this._uploadMesh(buildProjectileMesh('rocket'), MAX_PROPS, 2),
       grenade: this._uploadMesh(buildProjectileMesh('grenade'), MAX_PROPS, 2),
       shell: this._uploadMesh(buildProjectileMesh('grenade'), MAX_PROPS, 2),
+      // The incendiary grenade is a grenade to look at until it goes off.
+      incendiary: this._uploadMesh(buildProjectileMesh('grenade'), MAX_PROPS, 2),
       c4: this._uploadMesh(buildProjectileMesh('c4'), MAX_PROPS, 2),
       plasma: this._uploadMesh(buildProjectileMesh('plasma'), MAX_PROPS, 2),
       flak: this._uploadMesh(buildProjectileMesh('flak'), MAX_PROPS, 2),
@@ -2227,23 +1399,24 @@ export class Actors {
   /** Sorts what is in the air into its per kind instance buffers. */
   updateProjectiles(list) {
     const gl = this.gl;
-    const counts = { rocket: 0, grenade: 0, c4: 0, banana: 0, plasma: 0, flak: 0,
-      splinter: 0, nuke: 0, void: 0, ultra: 0, blast: 0, ultraBlast: 0, voidStorm: 0, voidMaw: 0, arrow: 0, fireball: 0, shieldsaw: 0,
-      bolt: 0, cling: 0, disc: 0, flare: 0 };
+    // One count for every kind that has a mesh. This was a list written out
+    // by hand, and the kinds added after it (the warhead, the dart, the
+    // throwing knife, the duck, the beacon, the sludge and the core) had a
+    // mesh built for them and were never drawn: a warhead flew the whole way
+    // to its target as a trail of smoke with nothing at the front of it.
+    const counts = {};
+    for (const kind in this.props) counts[kind] = 0;
     for (const b of list) {
       const mesh = this.props[b.kind];
-      if (!mesh || counts[b.kind] === undefined) continue;
-      const cap = b.kind === 'nuke' || b.kind === 'void' || b.kind === 'voidMaw' ? 8
-        : b.kind === 'ultra' || b.kind === 'ultraBlast' ? MAX_ULTRA
-          : b.kind === 'voidStorm' ? MAX_STORM : b.kind === 'fireball' ? MAX_PROPS * 2
-            : b.kind === 'shieldsaw' ? 4 : MAX_PROPS;
-      if (counts[b.kind] >= cap) continue;
+      if (!mesh) continue;
+      if (counts[b.kind] >= mesh.maxInstances) continue;
       const o = counts[b.kind] * 8;
       const d = mesh.instData;
       // A rocket points where it is going; everything else tumbles.
       const flying = b.kind === 'rocket' || b.kind === 'splinter' || b.kind === 'nuke'
         || b.kind === 'ultra' || b.kind === 'blast' || b.kind === 'ultraBlast' || b.kind === 'arrow'
-        || b.kind === 'fireball' || b.kind === 'bolt' || b.kind === 'flare';
+        || b.kind === 'fireball' || b.kind === 'bolt' || b.kind === 'flare'
+        || b.kind === 'warhead' || b.kind === 'dart';
       // An arrow that has gone in keeps pointing the way it was going.
       const vx = b.stuck && b.fx !== undefined ? b.fx : b.vx;
       const vy = b.stuck && b.fx !== undefined ? b.fy : b.vy;
@@ -2268,14 +1441,24 @@ export class Actors {
     }
   }
 
-  updateSoldiers(list) {
+  /**
+   * Everybody on foot. Who has a body by now goes to the crowd, and the rest
+   * are drawn as they were before there were any, as men of boxes.
+   *
+   * @param {object[]} list
+   * @param {{position, frustum}} [camera] nobody has a body without one
+   * @param {number} [time] seconds of the world
+   */
+  updateSoldiers(list, camera, time) {
     const gl = this.gl;
     const data = this.soldier.instData;
     let n = 0;
-    for (const s of list) {
+    const boxes = camera ? this.crowd.update(list, camera, time) : list;
+    for (const s of boxes) {
       if (!s.alive || n >= MAX_SOLDIERS) continue;
       const o = n * 12;
-      data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = s.yaw;
+      // Negated for the same reason as the vehicles: see updateVehicles.
+      data[o] = s.x; data[o + 1] = s.y; data[o + 2] = s.z; data[o + 3] = -s.yaw;
       // x carries the fall, which is both death and a banana, y the roll a
       // ragdoll picks up from the hit, w the walk phase.
       data[o + 4] = s.lean; data[o + 5] = s.roll || 0;
@@ -2301,15 +1484,57 @@ export class Actors {
     }
   }
 
+  /**
+   * The same shaders built another way, for the second renderer.
+   * @param {(src: string) => string} surface makes a body's shader write its
+   *   surface down instead of lighting it
+   * @param {(src: string) => string} over makes a see through one look the
+   *   depth up for itself
+   */
+  buildSet(surface, over) {
+    const gl = this.gl;
+    return {
+      drone: createProgram(gl, DRONE_VS, surface(DRONE_FS), 'drone.g'),
+      soldier: createProgram(gl, SOLDIER_VS, surface(SOLDIER_FS), 'soldier.g'),
+      people: createProgram(gl, surface(PEOPLE_VS), surface(PEOPLE_FS), 'people.g').first((p) => p.int('uBones', BONE_UNIT).int('uBonesPast', PAST_UNIT)),
+      mech: createProgram(gl, MECH_VS, surface(BODY_FS), 'mech.g'),
+      pickup: createProgram(gl, PICKUP_VS, surface(BODY_FS), 'pickup.g'),
+      gib: createProgram(gl, GIB_VS, surface(BODY_FS), 'gib.g'),
+      viewmodel: createProgram(gl, HELD_VS, surface(HELD_FS), 'viewmodel.g'),
+      spark: createProgram(gl, SPARK_VS, over(SPARK_FS), 'spark.next'),
+      cars: createProgram(gl, surface(CARS_VS), surface(CARS_FS), 'cars.g').first(onCars),
+      carsDark: createProgram(gl, surface(CARS_DARK_VS), surface(CARS_DARK_FS), 'carsDark.g'),
+    };
+  }
+
+  /** Which set the draw calls below use from here on. */
+  useSet(set) {
+    const s = set || this.lit;
+    this.progDrone = s.drone;
+    this.progSoldier = s.soldier;
+    this.progPeople = s.people;
+    this.progMech = s.mech;
+    this.progPickup = s.pickup;
+    this.progGib = s.gib;
+    this.progViewmodel = s.viewmodel;
+    this.progSpark = s.spark;
+    this.progCars = s.cars;
+    this.progCarsDark = s.carsDark;
+  }
+
   drawSoldiers() {
-    if (!this.soldier.instanceCount) return 0;
+    // Those with bones say how far they have come, where somebody wants to know.
+    if (this.told) this.told(true);
+    const people = this.crowd.draw(this.progPeople);
+    if (this.told) this.told(false);
+    if (!this.soldier.instanceCount) return people;
     const gl = this.gl;
     this.progSoldier.use();
     gl.bindVertexArray(this.soldier.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, this.soldier.count, this.soldier.indexType, 0,
       this.soldier.instanceCount);
     gl.bindVertexArray(null);
-    return 1;
+    return people + 1;
   }
 
   updateJets(list) {
@@ -2395,20 +1620,19 @@ export class Actors {
 
   updateGibs(list) {
     const gl = this.gl;
-    const flesh = this.gib.instData, stone = this.rubble.instData;
-    let n = 0, k = 0;
+    for (const mesh of this.pieces) mesh.instanceCount = 0;
     for (const g of list) {
       if (!g.alive) continue;
       // Broken render and brick are parts 21 and 22, and go to the rubble.
-      const isStone = g.part > 20.5 && g.part < 22.5;
-      if (isStone ? k >= MAX_GIBS : n >= MAX_GIBS) continue;
-      const data = isStone ? stone : flesh;
-      const o = (isStone ? k++ : n++) * 8;
+      const mesh = g.part > 20.5 && g.part < 22.5 ? this.rubble : g.part === WHEEL ? this.wheel : g.part >= SCRAP ? this.scrap[g.shape % SCRAPS.length] : this.gib;
+      const data = mesh.instData, o = mesh.instanceCount * 8;
+      if (o >= data.length) continue;
+      mesh.instanceCount++;
       data[o] = g.x; data[o + 1] = g.y; data[o + 2] = g.z; data[o + 3] = g.yaw;
       data[o + 4] = g.pitch; data[o + 5] = g.roll; data[o + 6] = g.scale; data[o + 7] = g.part;
     }
-    for (const [mesh, count] of [[this.gib, n], [this.rubble, k]]) {
-      mesh.instanceCount = count;
+    for (const mesh of this.pieces) {
+      const count = mesh.instanceCount;
       if (count > 0) {
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instVbo);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.instData, 0, count * 8);
@@ -2418,11 +1642,11 @@ export class Actors {
   }
 
   drawGibs() {
-    if (!this.gib.instanceCount && !this.rubble.instanceCount) return 0;
+    if (!this.pieces.some((mesh) => mesh.instanceCount)) return 0;
     const gl = this.gl;
     this.progGib.use();
     let calls = 0;
-    for (const mesh of [this.gib, this.rubble]) {
+    for (const mesh of this.pieces) {
       if (!mesh.instanceCount) continue;
       gl.bindVertexArray(mesh.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
@@ -2432,8 +1656,15 @@ export class Actors {
     return calls;
   }
 
-  updateVehicles(list) {
+  /**
+   * @param {object[]} list whatever drives or flies, with a type
+   * @param {object} camera @param {number} time seconds of the world, for how the cars among them move
+   */
+  updateVehicles(list, camera, time) {
     const gl = this.gl;
+    if (camera) this.carpark.update(list, camera, time);
+    // Only until there are bodies for them.
+    const boxes = !this.carpark.ready;
     const counts = { car: 0, bus: 0, jeep: 0, tank: 0, heli: 0, jet: 0, train: 0 };
     // The live ones first and the burnt out shells after, so a street full of
     // wrecks never leaves a car that is still driving without a body.
@@ -2441,7 +1672,7 @@ export class Actors {
       ? [...list.filter((v) => !(v.health <= 0)), ...list.filter((v) => v.health <= 0)] : list;
     for (const v of ordered) {
       const mesh = this.vehicles[v.type];
-      if (!v.alive || !mesh || counts[v.type] >= mesh.maxInstances) continue;
+      if (!v.alive || !mesh || counts[v.type] >= mesh.maxInstances || (v.type === 'car' && !boxes)) continue;
       const o = counts[v.type] * 16;
       const d = mesh.instData;
       d[o] = v.x; d[o + 1] = v.y; d[o + 2] = v.z;
@@ -2463,7 +1694,8 @@ export class Actors {
       // nought to one, which leaves the gear of those always up.
       // A tank sends its turret's angle on the hull instead, which the shader
       // turns the turret's own parts by.
-      // A car has neither, and sends which of the six paints it wears.
+      // A car has neither. It is only drawn here until there is a body for it
+      // (carpark.js), and sends whether it is a taxi, which are ivory.
       d[o + 7] = v.type === 'jet' ? (v.gearDown === false ? 0 : 2)
         : (v.type === 'tank' ? (v.turret || 0) : (v.type === 'car' ? (v.paint || 0) : v.rotor));
       // Its damage, for the ones on the ground that keep any.
@@ -2678,6 +1910,15 @@ export class Actors {
     return draws;
   }
 
+  /** The cars, which are part of the street and there whether anybody else is or not. */
+  drawCars() {
+    const dark = this.carpark.darken(this.progCarsDark);
+    if (this.told && this.carpark.inSight) this.told(true);
+    const draws = dark + this.carpark.draw(this.progCars);
+    if (this.told && this.carpark.inSight) this.told(false);
+    return draws;
+  }
+
   drawVehicles() {
     const gl = this.gl;
     let draws = 0;
@@ -2738,22 +1979,53 @@ export class Actors {
     return draws;
   }
 
-  drawSoldierShadows(lightViewProj) {
-    if (!this.soldier.instanceCount) return 0;
+  /** The cars, the aircraft, what lies about and what is flying. */
+  drawOtherShadows(lightViewProj) {
+    const gl = this.gl;
+    let draws = 0;
+    const draw = (mesh) => {
+      if (!mesh.instanceCount) return;
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, mesh.instanceCount);
+      draws++;
+    };
+    if (!this.progBodyShadow) {
+      this.progBodyShadow = createProgram(gl, BODY_SHADOW_VS, DRONE_SHADOW_FS, 'bodyShadow');
+    }
+    this.progBodyShadow.use().mat4('uLightViewProj', lightViewProj).float('uGib', 0);
+    for (const type in this.vehicles) draw(this.vehicles[type]);
+    draw(this.jet);
+    for (const kind in this.props) draw(this.props[kind]);
+    this.progBodyShadow.float('uGib', 1);
+    for (const mesh of this.pieces) draw(mesh);
+    gl.bindVertexArray(null);
+    return draws;
+  }
+
+  drawSoldierShadows(lightViewProj, near) {
+    const people = this.crowd.shade(this.progPeopleShadow, lightViewProj, near);
+    if (!this.soldier.instanceCount) return people;
     const gl = this.gl;
     this.progSoldierShadow.use().mat4('uLightViewProj', lightViewProj);
     gl.bindVertexArray(this.soldier.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, this.soldier.count, this.soldier.indexType, 0,
       this.soldier.instanceCount);
     gl.bindVertexArray(null);
-    return 1;
+    return people + 1;
   }
 
-  /** @param {Array} sparks entries from the effects pool */
+  /**
+   * What glows is drawn in its own colour. Smoke, dust and blood do not glow,
+   * and have no shader that could light them, so they are given the light
+   * there is where they are, here, one answer for a whole puff.
+   *
+   * @param {Array} sparks entries from the effects pool
+   */
   updateSparks(sparks) {
     const gl = this.gl;
     this.sparks.count = 0;
     this.blood.count = 0;
+    const lit = this._lit || (this._lit = new Float32Array(3));
     for (const s of sparks) {
       if (!s.alive) continue;
       // Kinds three and four are blood and go in the other buffer.
@@ -2765,6 +2037,14 @@ export class Actors {
       data[o + 4] = s.bx; data[o + 5] = s.by; data[o + 6] = s.bz;
       data[o + 7] = Math.max(0, s.life / s.maxLife);
       data[o + 8] = s.r; data[o + 9] = s.g; data[o + 10] = s.b; data[o + 11] = s.size;
+      const dull = s.kind === 3 || s.kind === 4;
+      if (this.lightAt && (dull || (s.kind === 1 && isDust(s)))) {
+        this.lightAt(s.ax, s.ay, s.az, lit);
+        // Dust is added to what is behind it, so by day it may not be more
+        // than it was drawn as.
+        const most = dull ? 4 : 1;
+        for (let k = 0; k < 3; k++) data[o + 8 + k] *= Math.min(most, lit[k]);
+      }
       into.count++;
     }
     for (const buf of [this.sparks, this.blood]) {
@@ -2778,13 +2058,15 @@ export class Actors {
   /** How many sparks of either sort are being drawn. */
   get sparkCount() { return this.sparks.count + this.blood.count; }
 
-  drawSparks() {
+  /** @param {Function} [soft] hands the program the depth to look up */
+  drawSparks(soft = null) {
     const gl = this.gl;
     if (!this.sparks.count && !this.blood.count) return 0;
     let draws = 0;
     gl.enable(gl.BLEND);
     gl.depthMask(false);
     this.progSpark.use();
+    if (soft) soft(this.progSpark);
     if (this.sparks.count) {
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.bindVertexArray(this.sparks.vao);
@@ -2807,56 +2089,82 @@ export class Actors {
   /**
    * The viewmodel, in its own narrow projection with a cleared depth buffer so
    * it can never poke through a wall.
+   *
+   * @param {number} aspect
+   * @param {object} pose where it is, which way it leans, `weapon`, and if
+   *   parts of it have moved `moves`, sixteen numbers for each
+   * @param {number} muzzle how bright the flash is
+   * @param {number} near the share of the depth it gets to itself, or 0 for
+   *   the whole of a cleared one
+   * @param {number[]} [shake] by how much of the picture this frame is held
+   *   off centre
    */
-  drawViewmodel(aspect, pose, muzzle) {
-    const gl = this.gl;
-    const mesh = (pose.weapon && this.weapons[pose.weapon]) || this.weapons.m16;
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    mat4.perspective(this.viewProj, 55 * Math.PI / 180, aspect, 0.004, 6);
+  drawViewmodel(aspect, pose, muzzle, near = 0, shake = null) {
+    const gl = this.gl, held = this.held;
+    // Either the depth buffer is done with, and is cleared for it, or the
+    // weapon gets the nearest few hundredths of it to itself, in front of
+    // anything the world could have put there.
+    if (near > 0) gl.depthRange(0, near);
+    else gl.clear(gl.DEPTH_BUFFER_BIT);
+    mat4.perspective(held.lens, HELD_LENS.fov * Math.PI / 180, aspect, HELD_LENS.near, HELD_LENS.far);
+    this.viewProj.set(held.lens);
+    if (shake) { this.viewProj[8] -= shake[0]; this.viewProj[9] -= shake[1]; }
 
-    // Build the weapon transform: aim blend, sway, recoil kick and holster.
-    const m = this.viewMat;
-    mat4.identity(m);
-    const t = mat4.create();
-    mat4.fromTranslation(t, pose.x, pose.y, pose.z);
-    mat4.multiply(m, m, t);
-    rotate(m, pose.pitch, pose.yaw, pose.roll);
-
-    this.progViewmodel.use()
-      .mat4('uViewModelProj', this.viewProj)
-      .mat4('uViewModelMat', m)
-      .float('uMuzzle', muzzle)
-      .float('uMuzzleSeed', pose.seed || 0);
+    const prog = this.progViewmodel.use();
+    const [suited, hard, hidden] = pose.suit || NO_SUIT;
+    prog.mat4('uViewModelProj', this.viewProj).float('uMuzzleSeed', pose.seed || 0).vec3('uSuit', suited, hard, hidden);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
-    gl.bindVertexArray(mesh.vao);
-    gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+    held.triangles = 0;
+    held.name = null;
+    let draws = 0;
     // Anything else in view with it: the other fist, a boot coming up for a
-    // kick. Each has its own place and turn, and no flash.
-    let draws = 1;
-    for (const e of pose.extras || []) {
-      const em = this.weapons[e.weapon];
-      if (!em) continue;
+    // kick, the second pistol. Each has its own place and turn.
+    for (const e of [pose, ...(pose.extras || [])]) {
+      const mesh = this.rack.get(e.mesh || e.weapon || 'm16');
+      if (!mesh) continue;
+      const m = this.viewMat;
       mat4.identity(m);
-      mat4.fromTranslation(t, e.x, e.y, e.z);
-      mat4.multiply(m, m, t);
+      mat4.fromTranslation(_t, e.x, e.y, e.z);
+      mat4.multiply(m, m, _t);
       rotate(m, e.pitch, e.yaw, e.roll);
-      this.progViewmodel.mat4('uViewModelMat', m).float('uMuzzle', e.muzzle || 0);
-      gl.bindVertexArray(em.vao);
-      gl.drawElements(gl.TRIANGLES, em.count, em.indexType, 0);
+      // A left one is the right one in a mirror.
+      if (e.mirror) { m[0] = -m[0]; m[1] = -m[1]; m[2] = -m[2]; gl.frontFace(gl.CW); }
+      if (e === pose) { held.name = e.mesh || e.weapon || 'm16'; held.at.set(m); }
+      prog.mat4('uViewModelMat', m)
+        .float('uMuzzle', e === pose ? muzzle : e.muzzle || 0)
+        .vec3('uFlashAt', mesh.flash[0], mesh.flash[1], mesh.flash[2])
+        .mat4v('uMoves', e.moves || STILL);
+      gl.bindVertexArray(mesh.vao);
+      // Where there is no history to put a thing together from that one sees
+      // through, it is laid over what is behind it, once a point: the first
+      // time round only says how near the nearest of it is.
+      const over = hidden > 0 && !(near > 0);
+      if (over) {
+        gl.colorMask(false, false, false, false);
+        gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+        gl.colorMask(true, true, true, true);
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      }
+      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      if (over) gl.disable(gl.BLEND);
+      if (e.mirror) gl.frontFace(gl.CCW);
+      held.triangles += mesh.count / 3;
       draws++;
     }
     gl.bindVertexArray(null);
+    if (near > 0) gl.depthRange(0, 1);
     return draws;
   }
 
   dispose() {
     const gl = this.gl;
-    for (const mesh of [this.drone, this.soldier, this.jet, this.gib, this.rubble,
+    this.rack.dispose();
+    for (const mesh of [this.drone, this.soldier, this.jet, ...this.pieces,
       ...this.mechMeshes.map((e) => e.mesh),
-      ...Object.values(this.weapons),
       ...Object.values(this.props), ...Object.values(this.pickups),
       ...Object.values(this.vehicles)]) {
       gl.deleteVertexArray(mesh.vao);
@@ -2871,6 +2179,13 @@ export class Actors {
   }
 }
 
+/** Every part of it where it was made. */
+const STILL = new Float32Array(16 * HELD_MOVES);
+/** What somebody wears who does not wear the suit. */
+const NO_SUIT = [0, 0, 0];
+for (let k = 0; k < STILL.length; k++) if (k % 16 % 5 === 0) STILL[k] = 1;
+
+const _t = mat4.create();
 const _rot = mat4.create();
 function rotate(m, pitch, yaw, roll) {
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
