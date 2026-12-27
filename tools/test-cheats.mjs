@@ -43,6 +43,9 @@ async function run() {
     s.soldiers.enabled = false;
     s.jets.enabled = false;
     s.cheats.reset();
+    // Nor does one of the five machines the game parks round the start at random
+    // stand between this file and somebody it shoots at.
+    s.vehicles.reset();
     s.teleport(81, 0); s.look(90, -2); s.setTime(15.4);
     s.setQuality('low');
   });

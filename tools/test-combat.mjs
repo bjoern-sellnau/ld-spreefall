@@ -64,15 +64,24 @@ async function run() {
         s.camera.update(16 / 9);
         return l;
       },
+      // Nobody else on the square. The game parks five machines round the start
+      // at random, and in one run of forty one of them stands in the line of these
+      // shots and takes them all; and soldiers come over it while the checks run,
+      // how far depends on how fast the machine draws.
+      alone() {
+        const s = window.spreefall;
+        s.soldiers.reset(); s.vehicles.reset(); s.mechs.reset(); s.jets.reset();
+      },
     };
   });
 
   // --- a drone in the open takes three body shots ---------------------------
   const kill = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.effects.clear();
+    s.drones.reset(); s.weapon.reset(); s.combat.reset(); s.effects.clear(); window.T.alone();
     const d = window.T.park(-30, 5, 0);
-    const dist = window.T.aimAt(d);
+    const dist = window.T.aimAt(d), met = [], told = s.weapon.onFire;
+    s.weapon.onFire = (e) => { met.push(e.surface); if (told) told(e); };
     // Spread is random, so shoot from dead centre by zeroing it for the test.
     s.weapon.spread = 0;
     const hp = [];
@@ -82,14 +91,15 @@ async function run() {
       hp.push(Math.round(d.health));
       if (!d.alive || d.state === 4) break;
     }
+    s.weapon.onFire = told;
     return {
-      dist: +dist.toFixed(1), hp, dead: d.state === 4,
+      dist: +dist.toFixed(1), hp, met, dead: d.state === 4,
       kills: s.combat.kills, score: s.combat.score,
       shots: s.weapon.shotsFired, hits: s.weapon.hits, ammo: s.weapon.ammo,
     };
   });
   check('a drone in the open dies to a burst', kill.dead,
-    `${kill.dist} m, health ${kill.hp.join(' to ')}, ${kill.hits}/${kill.shots} hits`);
+    `${kill.dist} m, health ${kill.hp.join(' to ')}, ${kill.hits}/${kill.shots} hits, on ${kill.met.join(', ')}`);
   check('the kill is credited and scored', kill.kills === 1 && kill.score > 0,
     `kills ${kill.kills}, score ${kill.score}`);
   check('firing consumes ammunition', kill.ammo === 30 - kill.shots, `ammo ${kill.ammo}`);
@@ -97,7 +107,7 @@ async function run() {
   // --- a core hit is worth more than a body hit ----------------------------
   const core = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     const d = window.T.park(-26, 4, 0);
     window.T.aimAt(d);
     s.weapon.spread = 0;
@@ -124,11 +134,7 @@ async function run() {
   // --- cover: the Brandenburg Gate stops the shot --------------------------
   const cover = await page.evaluate(() => {
     const s = window.spreefall;
-    s.drones.reset(); s.weapon.reset();
-    // This is about the Gate and nobody else: soldiers come over the square
-    // while the checks above run, and how far they have got depends on how fast
-    // the machine draws. One of them in the line is a hit, and not on the drone.
-    s.soldiers.reset(); s.vehicles.reset(); s.mechs.reset(); s.jets.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     // Behind a cross wall of the Gate, 81 m west of the spawn. The passages
     // either side of the walls are open, and where the walls are depends on
     // the extract the city was built from (the synthetic one here, the live
@@ -182,7 +188,7 @@ async function run() {
     const s = window.spreefall;
     const mem = s.world.manifest.landmarks.find((l) => l.key === 'memorial');
     s.teleport(mem.x, mem.z);
-    s.drones.reset(); s.weapon.reset();
+    s.drones.reset(); s.weapon.reset(); window.T.alone();
     // Out over the stelae, in whichever direction no stele or tree is in the
     // way: how tall they stand near the middle depends on the extract.
     let off = [-28, 6, 0];

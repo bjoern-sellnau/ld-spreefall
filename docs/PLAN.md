@@ -8517,9 +8517,10 @@ any tier, hour and weather, for comparing two states of a shader.
     are byte for byte the same.
   - A tile that takes long stays as it is for six times as long as it took, a quarter of a
     second at most, however much comes down on it meanwhile.
-  - In the ten seconds after a warhead at the Reichstag that is 1.7 seconds of work
-    instead of 6.1, and steps of more than 33 ms are 25 instead of 84. At the Gate they
-    are 5 instead of 8, with all those pieces in the air. In node, on the machine here.
+  - In the ten seconds after a warhead at the Reichstag that is 1.4 to 1.7 seconds of
+    work instead of 5.6 to 7.3, and steps of more than 33 ms are 22 to 25 instead of 79 to
+    104. At the Gate they are 2 to 5 instead of 8 to 11, with all those pieces in the air.
+    In node, on the machine here, three runs of each.
 - On the pictures of it there was something else: dots in the air where the Gate had been.
   Ten thousand triangles of it, 54 square metres in all, stayed when everything round them
   had gone, chips of leaves and hooves of less than 40 square centimetres each. Such a one
@@ -8530,6 +8531,22 @@ any tier, hour and weather, for comparing two states of a shader.
   The check that was red asks for more than sixty now.
 - [Half a second and a good second after it, before and now, without the fire and the
   smoke that go with a warhead](screenshots/v2-62-the-gate-flies-apart.png).
+
+## CI: nothing else in the line of fire
+
+- The run after that (52048831147) was green in 15 of 16 jobs, and in the live city the
+  three things above are as they should be: 136 stops and kiosks with nothing in any of
+  them, all eight people round the Gate in under a roof, and 127 pieces of the Gate in the
+  air at once.
+- The one red job was the drones, three checks that had been green twelve times: four
+  rounds at a drone thirty metres off in the open, each of them a hit and none on the
+  drone. The game parks two jeeps, a tank, a helicopter and a fighter round the start, at
+  random and 30 to 140 m off, and in 96 of 4,000 tries one of them stood in that line.
+  With a fighter put there on purpose the suite writes word for word what it wrote on
+  GitHub.
+- So it was the check and not the game. The arsenal suite has cleared the square since the
+  same thing happened to it in October; the drones and the cheats do now as well, and the
+  drones say what every round met.
 
 ## v2: played at random
 
