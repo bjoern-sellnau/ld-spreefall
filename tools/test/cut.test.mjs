@@ -8,6 +8,7 @@ import { Cutter, Sink, PART } from '../../src/game/cut.js';
 import { tileMesh } from '../../src/engine/world.js';
 import { MAT, FACADE_FLAG, VERTEX_STRIDE, POS_SCALE, UV_SCALE } from '../../src/shared/constants.js';
 import { town, GROUND } from './town.mjs';
+import { loadWorld, opts } from './core.mjs';
 
 /** One house of brick, ten rooms by three, five storeys. */
 const block = () => ({ house }) => house(20, 20, 60, 32);
@@ -196,6 +197,79 @@ test('a lamp that was hit lies in the road and is nothing to bump into', () => {
   const high = Math.max(...metal.flatMap((q) => q.p.map((p) => p[1]))), far = Math.max(...metal.flatMap((q) => q.p.map((p) => Math.abs(p[0] - 70))));
   assert.ok(high < GROUND + 0.6 && far > 5.5, `it lies: ${high - GROUND} m high, ${far} m long`);
   assert.equal(s.world.segments(0).length, 0);
+});
+
+test('a gap has a ragged edge on every side of it where something stands, in a front and in a roof', () => {
+  const s = set(block()), c = s.L.columnAt(38, 22), roof = s.L.columnAt(38, 26);
+  without(s, [[38, 22, 2], [38, 26, roof.n - 1]]);
+  const all = triangles(s.world).filter(outside), top = roof.ys[roof.n];
+  // Something that has gone from there on: two of its corners on the line it broke along, somewhere in the middle of that.
+  const edge = (list, on, at, along, lo, hi) => list.some(({ p }) => [0, 1, 2].some((i) => {
+    const a = p[i], b = p[(i + 1) % 3], m = (a[along] + b[along]) / 2;
+    return Math.abs(a[on] - at) < 0.03 && Math.abs(b[on] - at) < 0.03 && Math.abs(a[along] - b[along]) > 0.1 && m > lo + 1 && m < hi - 1;
+  }));
+  const front = all.filter((q) => Math.abs(q.mid[2] - 20) < 0.3 && q.mid[0] > 36 && q.mid[0] < 40 && q.mid[1] > c.ys[2] && q.mid[1] < c.ys[3]);
+  assert.ok(edge(front, 0, 36, 1, c.ys[2], c.ys[3]), 'to the west');
+  assert.ok(edge(front, 0, 40, 1, c.ys[2], c.ys[3]), 'to the east');
+  assert.ok(edge(front, 1, c.ys[2], 0, 36, 40), 'under it');
+  assert.ok(edge(front, 1, c.ys[3], 0, 36, 40), 'over it');
+  const lid = all.filter((q) => Math.abs(q.mid[1] - top) < 0.3 && q.n[1] > 0.9 && q.mid[0] > 36 && q.mid[0] < 40 && q.mid[2] > 24 && q.mid[2] < 28);
+  assert.ok(sum(lid) > 0.2 && sum(lid) < 10, `${sum(lid).toFixed(1)} of the sixteen square metres of roof are left`);
+  for (const [on, at, along, lo, hi] of [[0, 36, 2, 24, 28], [0, 40, 2, 24, 28], [2, 24, 0, 36, 40], [2, 28, 0, 36, 40]]) assert.ok(edge(lid, on, at, along, lo, hi), `the roof at ${on ? 'z' : 'x'} = ${at}`);
+});
+
+/** Square metres of what was drawn of a house on a piece of it, without the floors and torn sides a piece is given. */
+function skin(C, cells) {
+  const [c] = cells[0], k = new Sink(C.lattice.xOf(c.cx) + 2, c.ys[0] + 9, C.lattice.zOf(c.cz) + 2);
+  C.chunk(cells, k);
+  let area = 0;
+  for (let i = 0; i < k.m; i += 3) {
+    const o = [0, 1, 2].map((j) => k.idx[i + j] * VERTEX_STRIDE);
+    if (k.view.getUint8(o[2] + 14) >= MAT.INSIDE) continue;
+    const [q, a, b] = o.map((w) => [0, 2, 4].map((j) => k.view.getInt16(w + j, true) / POS_SCALE)), e = a.map((w, j) => w - q[j]), f = b.map((w, j) => w - q[j]);
+    area += Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2;
+  }
+  return area;
+}
+
+test('a house cut out storey by storey is the house, with nothing of it missing and nothing twice', () => {
+  // One that lies askew to the squares: at its ends one column has what is left of two.
+  const s = set(({ house }) => house(21.3, 20.7, 56.6, 32.5));
+  assert.ok([...s.L.cols.values()].some((c) => c.into), 'a column that is part of the next');
+  const drawn = sum(triangles(s.world).filter(outside)), cols = [...s.L.cols.values()].filter((c) => c.ys && !c.into);
+  let one = 0, all = 0;
+  for (const c of cols) {
+    const each = Array.from({ length: c.n }, (_, k) => skin(s.C, [[c, k]])), whole = skin(s.C, each.map((_, k) => [c, k]));
+    one += each.reduce((a, w) => a + w, 0); all += whole;
+    // Two with another between them, as one piece.
+    assert.ok(Math.abs(skin(s.C, [[c, 0], [c, 2]]) - each[0] - each[2]) < 0.02 * each[0] + 0.02, `the first and the third of column ${c.key}`);
+  }
+  assert.ok(drawn > 1500 && Math.abs(all - drawn) < drawn * 0.005, `whole columns: ${all.toFixed(1)} of ${drawn.toFixed(1)} square metres`);
+  assert.ok(Math.abs(one - drawn) < drawn * 0.005, `one storey at a time: ${one.toFixed(1)} of ${drawn.toFixed(1)}`);
+});
+
+test('and so is the Brandenburg Gate, which is thousands of small stones', opts, () => {
+  const world = loadWorld(), L = new Lattice(world), C = new Cutter(world, L);
+  L.prepare(-24, -12, 24, 18);
+  const cols = [...L.cols.values()].filter((c) => c.ys && !c.into && c.n > 2 && c.refs.length > 1000 && Math.hypot(L.xOf(c.cx) + 2, L.zOf(c.cz) - 1) < 30);
+  assert.ok(cols.length > 12, `${cols.length} columns of it`);
+  for (const c of cols) {
+    const each = Array.from({ length: c.n }, (_, k) => skin(C, [[c, k]])), whole = skin(C, each.map((_, k) => [c, k])), one = each.reduce((a, w) => a + w, 0);
+    assert.ok(whole > 20 && Math.abs(one - whole) < whole * 0.004, `column ${c.key}: ${one.toFixed(1)} storey by storey, ${whole.toFixed(1)} at once`);
+    const two = skin(C, [[c, 0], [c, 2]]);
+    assert.ok(Math.abs(two - each[0] - each[2]) < two * 0.004, `column ${c.key}: ${two.toFixed(1)}, and ${(each[0] + each[2]).toFixed(1)} for the first and the third`);
+  }
+});
+
+test('when all of the Gate has gone, not a chip of it hangs in the air', opts, () => {
+  const world = loadWorld(), L = new Lattice(world), C = new Cutter(world, L), dirty = new Set();
+  L.prepare(-40, -36, 40, 42);
+  const high = (list) => list.filter((q) => outside(q) && q.area > 1e-5 && Math.hypot(q.mid[0], q.mid[2] - 3) < 26 && q.mid[1] > world.groundHeight(q.mid[0], q.mid[2]) + 2.5);
+  const round = [-1, 1].flatMap((a) => [-1, 1].map((b) => world.tileIndex(a * 10, b * 10))), left = () => round.flatMap((t) => high(triangles(world, t)));
+  assert.ok(left().length > 20000);
+  for (const c of L.cols.values()) if (c.ys && !c.into && Math.hypot(L.xOf(c.cx) + 2, L.zOf(c.cz) - 1) < 36) for (let k = 0; k < c.n; k++) if (c.stands(k)) { L.take(c, k); C.mark(c, dirty); }
+  for (const t of dirty) C.compose(t);
+  assert.equal(left().length, 0);
 });
 
 test('a piece that falls is what was there, and a slab of front has a thickness', () => {

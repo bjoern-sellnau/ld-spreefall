@@ -250,6 +250,10 @@ test('a warhead lays the middle flat, tears the edge, and leaves what is further
   }, 3);
   s.d.blast(150, GROUND + 1, 150, 90, 3000);
   assert.ok(s.world.tallestNear(160, 107, 8, GROUND) > 15, 'the front of it takes a moment');
+  // From tile to tile, and the next one is fifty metres off: a quarter of a second.
+  const next = s.d.lattice, after = [];
+  for (let i = 0; i < 30; i++) { s.d.update(1 / 60); const c = next.columnAt(210, 146); after.push(!!c && !!c.ys && c.stands(c.n - 1)); }
+  assert.ok(after[10] && !after[29], `the house at 60 m stands for ${after.filter((v) => v).length} sixtieths of a second`);
   s.wait(60);
   const stands = (r0, r1) => {
     let left = 0, all = 0;
@@ -269,6 +273,68 @@ test('a warhead lays the middle flat, tears the edge, and leaves what is further
   assert.ok(s.card.most <= s.d.falling.most);
   assert.equal(s.card.live.size, 0);
   grounded(s);
+});
+
+const sixteen = ({ house }) => { for (let x = 4; x < 100; x += 24) for (let z = 4; z < 100; z += 24) house(x, z, x + 16, z + 12, { seed: x + z }); };
+/** A warhead over some houses, with DEMO as given, and what of them it threw. */
+function razed(how, build = sixteen) {
+  const was = { ...DEMO };
+  Object.assign(DEMO, how);
+  try {
+    const s = made(build), { falling, cutter } = s.d, { chunk } = falling, { compose } = cutter, thrown = [];
+    let flying = false;
+    const composed = [];
+    const fling = s.d._fling;
+    s.d._fling = function (storm) { flying = true; fling.call(this, storm); flying = false; };
+    falling.chunk = function (cells) { if (flying) thrown.push({ t: s.d.clock, cells }); return chunk.call(this, cells); };
+    cutter.compose = function (t) { composed.push(s.d.clock); return compose.call(this, t); };
+    // Without a crater: that has its tile put together when it is dug, pause or not.
+    s.d.ground = false;
+    s.d.blast(50, GROUND + 1, 50, 90, 3000);
+    const took = s.wait(60), m = tileMesh(s.world.tiles[0]);
+    grounded(s);
+    assert.equal(s.said.down.filter((e) => e.storm).length, 1, 'it is told once that it is over');
+    return { s, thrown, took, composed, mesh: Buffer.from(m.buffer).toString('base64') };
+  } finally { Object.assign(DEMO, was); }
+}
+
+test('what a warhead tears out of the walls comes from all over, however little time there is to cut it', () => {
+  // One piece a frame is the least there is, and half a second is all it has.
+  const slow = razed({ cutting: 0 }), fast = razed({ cutting: 1e9 });
+  assert.ok(slow.thrown.length >= 28 && slow.thrown.length <= 32, `${slow.thrown.length} pieces`);
+  assert.equal(fast.thrown.length, 46);
+  for (const { thrown } of [slow, fast]) {
+    const rooms = thrown.flatMap(({ cells }) => cells.map(([c, k]) => c.key * 64 + k)), quarters = [0, 0, 0, 0];
+    assert.equal(new Set(rooms).size, rooms.length, 'no room twice');
+    assert.ok(thrown[thrown.length - 1].t - thrown[0].t <= DEMO.late + 0.02, 'and none that sets off when the dust has settled');
+    for (const { cells: [[c]] } of thrown.slice(0, 28)) quarters[(c.cx * 4 < 50 ? 0 : 1) + (c.cz * 4 < 50 ? 0 : 2)]++;
+    assert.ok(Math.min(...quarters) >= 4, `of the first 28 from each quarter: ${quarters}`);
+  }
+  // One small house and nothing else: all of it flies, and all of it once.
+  const { s, thrown } = razed({ cutting: 1e9 }, ({ house }) => house(40, 44, 48, 52)), rooms = thrown.flatMap(({ cells }) => cells);
+  assert.ok(rooms.length > 12 && rooms.length === new Set(rooms.map(([c, k]) => c.key * 64 + k)).size && rooms.length <= gone(s), `${rooms.length} of ${gone(s)} rooms`);
+});
+
+test('a tile that takes long is not put together for every piece that lands on it, and is right in the end', () => {
+  const each = razed({ cutting: 1e9, striking: 1e9, pause: [0, 0] }), rare = razed({ cutting: 1e9, striking: 1e9, pause: [1e9, 0.25] });
+  const nearest = ({ composed }) => Math.min(...composed.slice(1).map((t, i) => t - composed[i]));
+  assert.ok(nearest(each) < 0.02, `without a pause twice within ${nearest(each).toFixed(3)} s`);
+  assert.ok(rare.composed.length > 3 && nearest(rare) > 0.24, `with one never within ${nearest(rare).toFixed(3)} s`);
+  assert.equal(rare.mesh, each.mesh);
+  // Whoever lets a district go, or puts it back, does not wait for that.
+  const was = DEMO.pause, s = made(sixteen);
+  DEMO.pause = [1e9, 9];
+  try {
+    const half = (x, z) => { s.d.blast(x, GROUND + 1, z, 60, 3000); for (let i = 0; i < 10; i++) s.d.update(1 / 60); };
+    half(10, 10);
+    assert.ok(s.d.busy && s.d.pause.size > 0);
+    s.d.reset();
+    assert.equal(s.d.pause.size, 0);
+    half(10, 10);
+    s.d.blast(90, GROUND + 1, 90, 60, 3000);
+    s.d.bakeAll();
+    assert.equal(s.d.busy, false);
+  } finally { DEMO.pause = was; }
 });
 
 test('what lies on a floor goes when the floor does', () => {

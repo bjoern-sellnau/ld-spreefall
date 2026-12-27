@@ -256,6 +256,25 @@ async function run() {
   check('on a phone on its side both names are on the screen, clear of the rest and as big as a thumb', small.seen && small.clear && small.high >= 48, JSON.stringify(small));
   check('and all of the title with them, the hint of an iPhone as well', small.fits && small.hint, `${small.fits}, ${small.hint}`);
   await phone.screenshot({ path: path.join(SHOTS, 'versions-05-phone.png') });
+  // Phones have letters of their own. The widest a machine is likely to have take a
+  // tenth more room than the narrowest, and with those the buttons once broke in two rows.
+  const wider = (on) => phone.evaluate((on) => {
+    for (const e of document.querySelectorAll('#title .blurb, #title .play, #title .hint, #title .buildline, #title .version, #title .wordmark')) {
+      e.style.letterSpacing = '';
+      if (on) { const c = getComputedStyle(e), px = parseFloat(c.fontSize); e.style.letterSpacing = `${(parseFloat(c.letterSpacing) || 0) + 0.09 * px}px`; }
+    }
+  }, on);
+  await wider(true);
+  const wide = await names(phone);
+  await wider(false);
+  check('nor does a wider letter push any of it off the screen', wide.seen && wide.clear && wide.fits && wide.high >= 48 && wide.high < 60, JSON.stringify(wide));
+  const tall = [];
+  for (const [width, height] of [[390, 664], [375, 553], [360, 640]]) {
+    await phone.setViewportSize({ width, height });
+    tall.push(await names(phone));
+  }
+  await phone.setViewportSize(PHONE);
+  check('and held upright both names are on the screen too', tall.every((t) => t.seen && t.clear && t.high >= 48), JSON.stringify(tall.map((t) => [t.seen, t.clear, t.high])));
   await phone.tap('#otherversion');
   await phone.waitForURL(`${OLD}**`);
   await titleUp(phone, PHONE);

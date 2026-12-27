@@ -26,10 +26,11 @@ body.touch .version { padding: 18px 22px; }
 /* A phone on its side is low and wide, and an iPhone has a hint to show there as
    well: the names stand beside the buttons then, and as high as they are. */
 @media (max-height: 520px) and (min-width: 560px) {
-  #tpmain:not(.hidden) { display: grid; grid-template-columns: 1fr auto auto 1fr; column-gap: 14px; }
-  #tpmain > * { grid-column: 1 / -1; }
-  #tpmain > .playbuttons { grid-column: 2; }
-  #tpmain > .versions { grid-column: 3; }
+  #tpmain:not(.hidden) { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; margin-inline: -4vw; }
+  #tpmain > * { flex: 0 0 100%; }
+  /* Not every phone has a narrow letter, and what is wider makes fewer lines. */
+  #tpmain > .blurb { flex-basis: auto; max-width: 72ch; }
+  #tpmain > .playbuttons, #tpmain > .versions { flex: none; }
   #tpmain > .hint:not(.hidden) + .buildline { margin-top: 0; }
   .version { display: flex; align-items: center; }
 }

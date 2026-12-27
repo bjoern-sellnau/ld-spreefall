@@ -8411,11 +8411,26 @@ any tier, hour and weather, for comparing two states of a shader.
 - **On a phone** on its side the two names stand beside the buttons, because under them
   there was no room: an iPhone has the bars of its browser there and a hint about them
   on the title. All of it fits into 667 by 331 pixels, which is what was taken for a
-  small one of those, from memory and not read anywhere.
+  small one of those, from memory and not read anywhere. The first run on GitHub had it
+  in two rows and off the screen, since the letters of that machine are a tenth wider.
+  With its letters put on here it was the same; now the row holds together and the
+  paragraph over it may be wider there, and with three sets of letters, narrow to wide,
+  it all fits from 667 by 331 to 932 by 380.
+- **What either costs.** Version 2 has a `low` and a `medium` as well, drawn by the
+  renderer of version 1, but there is more to its city, its people and its weapons. In
+  the same four places and by turns, on the software renderer here, in milliseconds a
+  picture, version 1 first: at `low` and 960 by 540 it is 73 and 133 in front of the
+  Gate, 86 and 108 on Unter den Linden, 80 and 125 in front of the Reichstag, 110 and
+  123 in the Tiergarten. At `medium` and 1266 by 585, which is what a phone starts
+  with, 164 and 229, 183 and 208, 145 and 221, 250 and 269. On a real card or a phone
+  that has not been measured. Where version 2 is too slow, version 1 is the lighter
+  game.
 - **The deploy** builds both cities at the same time. The step was tried here just as
   the workflow has it, with all 81 made up districts: 258 seconds and at most 1.2 GB
   of memory for the two of them, on four processors like those of a runner. If either
-  fails nothing is deployed, and the site stays as it is.
+  fails nothing is deployed, and the site stays as it is. A fresh clone with nothing
+  but the newest commit, which is what a runner has, fetches version 1 by its number
+  and builds the same city from it, to the last bit.
 - Not in it: version 1 gets nothing new, no repairs either, and there is no way from
   the middle of a flight or a fight in the one to the same moment in the other.
 - Without a `v1/` there is no switch: a clone has none until `npm run v1` has made
@@ -8425,14 +8440,96 @@ any tier, hour and weather, for comparing two states of a shader.
   in how many pieces, and what is done to the page, and three more in
   indoors.test.mjs for where one comes out. Of 39 faults built in they find all but
   one, and that one only makes it ask when there is nothing to ask. test-versions.mjs,
-  23 in a browser, goes there and back by itself: the same place, heading, hour, game
+  25 in a browser, goes there and back by itself: the same place, heading, hour, game
   and difficulty, out of a house in either, the city of version 1 bit for bit the one
-  that was zipped, on the smallest phone too and with a browser that cannot unzip. It
-  has been run against the finished site as well, under a path like the one it has on
-  Pages. In CI it is the thirteenth suite.
+  that was zipped, on the smallest phone too, on its side and upright, with wider
+  letters, and with a browser that cannot unzip. It has been run against the finished
+  site as well, under a path like the one it has on Pages. In CI it is the thirteenth
+  suite.
 - Screenshots: [the title with both names](screenshots/versions-01-title-2.png),
   [the same on an iPhone](screenshots/versions-05-phone.png), and [one place in
   version 1 and in version 2](screenshots/v2-61-one-place-in-both.png).
+
+## CI: a bus stop stands where there is room for one
+
+- The first run on GitHub with the switch in it (52041162442) failed a second check, one
+  that has nothing to do with it: of four people round the Brandenburg Gate two did not
+  come in under a roof before the acid rain. It has been like that since version 1 and
+  got by on luck. The check writes down where everybody ended, and in the last five runs
+  four of twenty stood 3.1 to 3.7 m short of where they had been sent, and too far from
+  the Gate for that to be one of its own places. So it was a bus stop beside it.
+- In the made up city the same thing happens at a stop with a parked car in it: the three
+  who may stand under its roof were sent there if the middle one of the three places
+  could be walked to, and one of the others was behind the car. Whoever had that one went
+  round between the car and the house behind it until the rain came.
+- So there were two faults.
+  - A stop or a kiosk was put down every 130 m without looking whether there was room for
+    it. Of 122 in the middle of the made up city 62 had a trunk, a parked car or a wall in
+    them, or within the step it takes to walk round one, and ten stood in a side street or
+    on another carriageway. Now it looks (`roomFor`, `onRoad`), and where there is no room
+    it goes up or down the street, three metres at a time and up to 18. That gives 149, none
+    of them where cars drive and nothing in any of them; 53 are where they were.
+    - The streets themselves are asked whether cars drive there. The raster the ground is
+      written down in was the first thought, but it says asphalt wherever nothing else was
+      drawn, so in the real city it would have thrown out good places too.
+    - Finding them takes 27 ms where it took 16, and 51 where it took 21 in a made up
+      district with as much street as a real one. That is once for every district, behind
+      its loading screen.
+  - Everybody is sent to a place now and not to a shelter (`placesFor`): the nearest that
+    nobody has taken and that they can walk to in a straight line, over the ground as it
+    goes. The Gate is one of them with a place at each of its spots.
+- 7,187 people were put down round every shelter of the made up city, four at a time and
+  up to 45 m off. 3,507 had such a way and every one of them got there. 2,594 had none,
+  being in yards and behind blocks; they go for the nearest place all the same, and four
+  in five found a way round in time. For the rest there was no place left: a stop has
+  three.
+- Checks: five more in extreme.test.mjs, which find 47 of 49 faults built in; the other
+  two change nothing in what comes out. In the weather suite there are
+  eight people round the Gate now instead of four, every one of them who has a way has to
+  get in, and nothing of the city may stand in any shelter.
+- Version 1 has the same stops in the same places and stays as it is.
+
+## v2: the Gate flies apart again
+
+- With other work going on beside it the city suite failed a check here: of what a
+  warhead reaches at the Gate 19 pieces were in the air at once, and more than 20 are
+  asked for. In the last five runs on GitHub it had been 26 to 65. Before the landmarks
+  were built stone by stone (163) it was about 125, and so it was not the machine.
+- A piece that flies is cut out of what the tile was, and for that every triangle of its
+  square was looked at: ten at a plain house, up to seven thousand at the Gate. There
+  were six milliseconds for a tile, one piece of the Gate took up to ten, and so one
+  piece of it flew and the rest was simply gone. On a machine four times slower it was
+  nine pieces of all four tiles. And they were cut in order, so whatever there was time
+  for came from one corner of a tile.
+- What is different:
+  - A piece only looks at what reaches into its own storeys, which is half the time at
+    the Gate and at the Reichstag. 35,078 pieces and slabs round four places are byte for
+    byte what they were.
+  - They are cut when the rooms have gone already, four milliseconds a frame for up to
+    half a second, from every tile in turn and each from another part of it than the last.
+  - So at the Gate it is 125 to 148 at once, and 122 on the machine that is four times
+    slower.
+- Five times as many pieces come down on what stands, and for that the tile is put
+  together again and again. That was already what cost most, at the Reichstag above all.
+  - A wall whose room has gone was still cut to size before anybody asked whether anything
+    beside it stands that it could stick out of. Now that is asked first, once a room:
+    35 ms a tile became 11 where nearly all has gone, and 52 tiles in four stages of ruin
+    are byte for byte the same.
+  - A tile that takes long stays as it is for six times as long as it took, a quarter of a
+    second at most, however much comes down on it meanwhile.
+  - In the ten seconds after a warhead at the Reichstag that is 1.7 seconds of work
+    instead of 6.1, and steps of more than 33 ms are 25 instead of 84. At the Gate they
+    are 5 instead of 8, with all those pieces in the air. In node, on the machine here.
+- On the pictures of it there was something else: dots in the air where the Gate had been.
+  Ten thousand triangles of it, 54 square metres in all, stayed when everything round them
+  had gone, chips of leaves and hooves of less than 40 square centimetres each. Such a one
+  is no roof over anything and nobody had written down whose it was. At the Reichstag it
+  was 723. Now they go with the square they are in, and nothing is left at either.
+- Checks: four more in cut.test.mjs and two in demolition.test.mjs, which find all of 29
+  faults built in; one of them takes the real Gate away and counts what hangs in the air.
+  The check that was red asks for more than sixty now.
+- [Half a second and a good second after it, before and now, without the fire and the
+  smoke that go with a warhead](screenshots/v2-62-the-gate-flies-apart.png).
 
 ## v2: played at random
 

@@ -579,21 +579,41 @@ export class Cutter {
     }
   }
 
+  /**
+   * What still stands round a room that has gone, a bit for each: the four
+   * sides, then what is under it and what is over it. In the middle of a gap
+   * that is nothing, and most of a landmark's thousands of triangles are there.
+   */
+  _round(c, k, gx, gz) {
+    const L = this.lattice, id = L.keyOf(gx, gz);
+    let m = this.gaps.get(id);
+    if (!m) { m = new Int8Array(c.n).fill(-1); this.gaps.set(id, m); }
+    if (m[k] >= 0) return m[k];
+    const ys = c.ys, mid = (Math.max(ys[k], -1e5) + ys[k + 1]) / 2, stay = this._keep(c);
+    let bits = (k > 0 && stay[k - 1] ? 16 : 0) | (k < c.n - 1 && stay[k + 1] ? 32 : 0);
+    for (let s = 0; s < 4; s++) {
+      const n = L.at(gx + SIDES[s].dx, gz + SIDES[s].dz);
+      if (!n || n === c || !n.ys) continue;
+      const j = n.storey(mid);
+      if (this._keep(n)[j] && mid >= n.ys[j] - 1 && mid <= n.ys[j + 1] + 1) bits |= 1 << s;
+    }
+    return m[k] = bits;
+  }
+
   /** A piece that has gone, but for what still sticks out of its neighbours. */
   _goes(F, q, c, k, gx, gz, sink) {
+    const round = this._round(c, k, gx, gz) & (F.upright ? 63 : 15);
+    if (!round) return;
     const L = this.lattice, ys = c.ys;
     const y0 = k === 0 ? -1e6 : ys[k], y1 = k === c.n - 1 ? 1e6 : ys[k + 1];
     let P = clip(q, 0, 1, 0, -y0);
     if (P.n) P = clip(P, 0, -1, 0, y1);
     if (!P.n) return;
     P = copy(P);
-    const mid = (Math.max(ys[k], -1e5) + ys[k + 1]) / 2;
     // To the sides, where the wall or the roof goes on into the next column.
     for (let s = 0; s < 4; s++) {
-      const side = SIDES[s], n = L.at(gx + side.dx, gz + side.dz);
-      if (!n || n === c || !n.ys) continue;
-      const j = n.storey(mid);
-      if (!this._keep(n)[j] || mid < n.ys[j] - 1 || mid > n.ys[j + 1] + 1) continue;
+      if (!(round & (1 << s))) continue;
+      const side = SIDES[s];
       const at = side.axis === 0 ? L.xOf(gx) + (side.far ? CELL : 0) - F.inX : L.zOf(gz) + (side.far ? CELL : 0) - F.inZ;
       const f = side.far ? -1 : 1;
       this._teeth(F, P, c, side.axis === 0 ? f : 0, 0, side.axis === 0 ? 0 : f, -at * f,
@@ -602,9 +622,8 @@ export class Cutter {
     if (!F.upright) return;
     // Up and down, where the storey over it or under it still stands.
     const along = Math.abs(F.nx) > Math.abs(F.nz) ? 2 : 0;
-    const stay = this._keep(c);
-    if (k > 0 && stay[k - 1]) this._teeth(F, P, c, 0, 1, 0, -ys[k], along, c.key * 7 + k * 2, sink);
-    if (k < c.n - 1 && stay[k + 1]) this._teeth(F, P, c, 0, -1, 0, ys[k + 1], along, c.key * 7 + k * 2 + 1, sink);
+    if (round & 16) this._teeth(F, P, c, 0, 1, 0, -ys[k], along, c.key * 7 + k * 2, sink);
+    if (round & 32) this._teeth(F, P, c, 0, -1, 0, ys[k + 1], along, c.key * 7 + k * 2 + 1, sink);
   }
 
   /**
@@ -774,6 +793,7 @@ export class Cutter {
     sink.bytes.set(new Uint8Array(m.buffer, m.vOff, m.vCount * VERTEX_STRIDE));
     sink.n = m.vCount;
     this.live = new Map();
+    this.gaps = new Map();
     const cols = this.touched.get(t) || EMPTY, moved = this.moved.get(t);
     const mark = new Uint8Array(T ? T.tris : 0);
     for (const c of cols) {
@@ -803,7 +823,7 @@ export class Cutter {
     // What was wrecked can stick out a little past what it was.
     rec.mesh = sink.mesh([min[0] - 1, min[1] - 0.5, min[2] - 1], [max[0] + 1, max[1] + 0.5, max[2] + 1]);
     if (T) this._walls(t, T, inner);
-    this.live = null;
+    this.live = this.gaps = null;
     const ms = performance.now() - t0;
     this.stats.tiles++; this.stats.ms += ms; this.stats.worst = Math.max(this.stats.worst, ms);
     return true;
@@ -960,6 +980,28 @@ export class Cutter {
     return { ...F.lab, flags: (F.lab.flags & ~1) | FACADE_FLAG.WRECK | street };
   }
 
+  /**
+   * Every triangle of a column that reaches into one of these heights, once.
+   * A column of the Gate has seven thousand and one of a plain house ten, and
+   * one storey of either only wants its own.
+   */
+  _reaching(c, runs, fn) {
+    const seen = new Set(), refs = c.refs;
+    let had = -1, T = null, rec = null;
+    for (let i = 0; i < refs.length; i += 2) {
+      const t = refs[i], tri = refs[i + 1];
+      if (t !== had) { had = t; T = this.lattice.tiles.get(t); rec = this.world.tiles[t]; }
+      if (!T || !rec) continue;
+      const { pos, idx } = T, a = pos[idx[tri * 3] * 3 + 1], b = pos[idx[tri * 3 + 1] * 3 + 1], d = pos[idx[tri * 3 + 2] * 3 + 1];
+      const low = Math.min(a, b, d) - 1e-6, high = Math.max(a, b, d) + 1e-6;
+      if (!runs.some((r) => high >= r[0] && low <= r[1])) continue;
+      const id = t * 131072 + tri;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      fn(T, rec, tri, t);
+    }
+  }
+
   /** A lamp or a bench on its own, as it stands in its tile, for when it goes over. */
   thing(t, id, sink) {
     this.lattice.readTile(t);
@@ -1008,13 +1050,7 @@ export class Cutter {
         runs.push([k === 0 ? -1e6 : c.ys[k], e === c.n - 1 ? 1e6 : c.ys[e + 1]]);
         k = e;
       }
-      const seen = new Set();
-      for (let i = 0; i < c.refs.length; i += 2) {
-        const t = c.refs[i], tri = c.refs[i + 1], id = t * 131072 + tri;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const T = L.tiles.get(t), rec = this.world.tiles[t];
-        if (!T || !rec) continue;
+      this._reaching(c, runs, (T, rec, tri) => {
         const one = this._load(T, pristine(rec), tri);
         const lab = this._loose(one);
         this._squares(one, (piece) => {
@@ -1024,7 +1060,7 @@ export class Cutter {
             if (q.n >= 3) sink.poly(q, lab);
           }
         }, squares);
-      }
+      });
       if (c.house.free || c.open) continue;
       this._shell(c, has, by, sink);
     }
@@ -1081,17 +1117,11 @@ export class Cutter {
     let made = null;
     const squares = [c];
     for (const s of SIDES) { const n = L.cols.get(L.keyOf(c.cx + s.dx, c.cz + s.dz)); if (n && n.into === c) squares.push(n); }
-    const seen = new Set();
-    for (let i = 0; i < c.refs.length; i += 2) {
-      const t = c.refs[i], tri = c.refs[i + 1], id = t * 131072 + tri;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const T = L.tiles.get(t), rec = this.world.tiles[t];
-      if (!T || !rec) continue;
+    this._reaching(c, [[y0, y1]], (T, rec, tri, t) => {
       const one = this._load(T, pristine(rec), tri);
-      if (!one.upright || (!one.lab.levels && !c.house.free)) continue;
+      if (!one.upright || (!one.lab.levels && !c.house.free)) return;
       // All of it has to be of one front: a corner has two.
-      if (made && Math.abs(made.nx * one.nx + made.nz * one.nz) < 0.95) continue;
+      if (made && Math.abs(made.nx * one.nx + made.nz * one.nz) < 0.95) return;
       const lab = this._loose(one);
       this._squares(one, (piece) => {
         let q = clip(piece, 0, 1, 0, -Math.max(y0, k === 0 ? this.world.tiles[t].min[1] : y0));
@@ -1125,7 +1155,7 @@ export class Cutter {
         const broken = { ...this._broken(c, one), flags: PART.BREAK | FACADE_FLAG.WRECK };
         for (const g of lines) this._jamb(one, q, g[0], g[1], g[2], g[3], -g[0], -g[1], -g[2], thick, broken, sink);
       }, squares);
-    }
+    });
     if (!made) return null;
     return {
       x: (made.x0 + made.x1) / 2, y: (made.y0 + made.y1) / 2, z: (made.z0 + made.z1) / 2,

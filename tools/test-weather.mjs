@@ -380,10 +380,19 @@ async function run() {
     const s = window.spreefall;
     const all = s.shelters();
     const near = all.filter((o) => Math.hypot(o.x - 81, o.z) < 400);
-    return { all: all.length, near: near.length, kinds: [...new Set(near.map((o) => o.kind))].sort() };
+    // Lines along it and across it, which is not how the game looks for the room.
+    const full = all.filter((o) => {
+      const c = Math.cos(o.yaw), sn = Math.sin(o.yaw), y = s.world.groundHeight(o.x, o.z) + 1;
+      const at = (lx, lz) => [o.x + c * lx + sn * lz, o.z - sn * lx + c * lz];
+      return [[-2, -0.6, 2, -0.6], [-2, 0, 2, 0], [-2, 0.6, 2, 0.6], [-1.5, -0.8, -1.5, 0.8], [0, -0.8, 0, 0.8], [1.5, -0.8, 1.5, 0.8]].some(([a, b, d, e]) => {
+        const [x0, z0] = at(a, b), [x1, z1] = at(d, e);
+        return !s.world.lineOfSight(x0, y, z0, x1, y, z1);
+      });
+    }).length;
+    return { all: all.length, near: near.length, full, kinds: [...new Set(near.map((o) => o.kind))].sort() };
   });
-  check('bus shelters and kiosks stand along the pavements of the real streets',
-    shelters.near >= 4 && shelters.kinds.join() === 'kiosk,stop', JSON.stringify(shelters));
+  check('bus shelters and kiosks stand along the pavements of the real streets, and nothing of the city in any of them',
+    shelters.near >= 4 && shelters.kinds.join() === 'kiosk,stop' && shelters.full === 0, JSON.stringify(shelters));
 
   // The warning, word for word, twenty seconds ahead, counted down, and the
   // people who live here running for the shelters while it counts.
@@ -565,13 +574,21 @@ async function run() {
     s.fixedForTest(1 / 30);
     const underYou = s.youSheltered();
     const runners = [];
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 8; k++) {
       const sd = s.soldiers.spawnCivilianNear(roof.x, roof.z, 22, 45);
       if (sd) { sd.directed = null; runners.push(sd); }
     }
     const open = runners.filter((sd) => !s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
     const hp = s.combat.health + s.combat.shield;
     s.extreme.announce('acid', roof.x, roof.z);
+    // Those who have a straight way to where they are sent, by the ray that stops
+    // their feet, and one that can be run in the twenty seconds. Somebody put down
+    // in a yard has none, and does not count.
+    const way = runners.filter((sd) => {
+      if (!sd.directed) return false;
+      const dx = sd.directed.x - sd.x, dz = sd.directed.z - sd.z, l = Math.hypot(dx, dz) || 1;
+      return l < 70 && !s.world.raycast(sd.x, sd.y + 1.1, sd.z, dx / l, 0, dz / l, l);
+    });
     for (let t = 0; t < 21; t += 1 / 30) s.fixedForTest(1 / 30);
     let low = hp, out = 0;
     for (let t = 0; t < 8; t += 1 / 30) {
@@ -579,12 +596,12 @@ async function run() {
       low = Math.min(low, s.combat.health + s.combat.shield);
       if (!s.youSheltered()) out++;
     }
-    const under = runners.filter((sd) => sd.alive && sd.health > 0 && s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
+    const under = way.filter((sd) => sd.alive && sd.health > 0 && s.sheltered(sd.x, sd.y + 0.5, sd.z)).length;
     // Where each one ended up, for when it fails: how far from the middle
-    // of the Gate, and how far short of where they were sent.
+    // of the Gate, how far short of where they were sent, and to what.
     const where = runners.map((sd) => [Math.round(sd.x - roof.x), Math.round(sd.z - roof.z),
-      sd.directed ? +Math.hypot(sd.directed.x - sd.x, sd.directed.z - sd.z).toFixed(1) : null]);
-    return { found: true, name: roof.name, spots: roof.spots.length, underYou, out, runners: runners.length, open, under, where,
+      sd.directed ? +Math.hypot(sd.directed.x - sd.x, sd.directed.z - sd.z).toFixed(1) : null, sd.directed ? sd.directed.shelter.kind : '', way.includes(sd)]);
+    return { found: true, name: roof.name, spots: roof.spots.length, underYou, out, runners: runners.length, open, way: way.length, under, where,
       lost: +(hp - low).toFixed(1), acid: s.extreme.now().acid };
   });
   // From the carriageway out east to Pariser Platz, in the acid rain, with
@@ -605,7 +622,7 @@ async function run() {
   check('the Brandenburg Gate is a roof: in a passage you are out of the acid rain',
     gate.found && gate.underYou && gate.out === 0 && gate.lost <= 0 && gate.acid === 1, JSON.stringify(gate));
   check('and the people round it run in under it when the warning comes',
-    gate.found && gate.spots > 20 && gate.runners >= 3 && gate.under >= Math.min(3, gate.runners - 1), JSON.stringify(gate));
+    gate.found && gate.spots > 20 && gate.way >= 3 && gate.under === gate.way, JSON.stringify(gate));
   await page.evaluate(() => window.spreefall.extreme.clear());
 
   const together = await page.evaluate(() => {

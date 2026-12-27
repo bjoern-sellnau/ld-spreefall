@@ -377,7 +377,10 @@ async function run() {
     bySteps.skip || !bySteps.away ? 'no second building found'
       : `${bySteps.steps[0].other} m, still ${last.other} m, ${bySteps.apart} m away`);
   check('the walls are still there the moment a warhead goes off', walls.at === walls.before);
-  check('what it has reached falls rather than being gone', walls.falling > 20 && walls.took > 1.5,
+  // The Gate is among it, and that is thousands of small stones. When it was built
+  // of them there was only the time to cut one piece out of it, and thirty of all
+  // four tiles; how many there are does not depend on the machine any more.
+  check('what it has reached falls rather than being gone', walls.falling > 60 && walls.took > 1.5,
     `${walls.falling} pieces in the air at once, quiet after ${walls.took} s`);
   check('and in the middle of it nothing is left but a stump of a ground floor here and there',
     walls.stood > 40 && walls.upstairs === 0 && walls.stands < walls.stood * 0.1,

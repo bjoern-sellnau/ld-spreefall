@@ -32,6 +32,9 @@ export const DEMO = {
   // How fast the front of it runs, metres a second. Sound in air is 343 and a
   // shock is faster, but slower than either is what can be seen.
   front: 210,
+  // How late a piece of what it takes may still set off, seconds. They are cut a
+  // few a frame, and by then nobody can see where one has come from.
+  late: 0.5,
 
   // A hit narrower than this many metres spends most of itself on a dent, by
   // how much narrower it is: a room of brick takes a magazine and a half.
@@ -58,6 +61,9 @@ export const DEMO = {
   // wait their turn, and for putting tiles together again, and how many
   // places of a heap are looked at a frame while it slides.
   cutting: 4, striking: 6, composing: 6, laying: 3, sliding: 400,
+  // And how long a tile then stays as it is while more comes down on it:
+  // seconds for every millisecond it took, and no longer than the second.
+  pause: [0.006, 0.25],
 
   // The craters. The radius is a share of the blast with a floor under it,
   // the depth a share of the radius, and a warhead's hole is a fraction of
@@ -82,6 +88,8 @@ export function scarOf(site) {
 }
 
 const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
+/** The largest number that goes into both. */
+const common = (a, b) => (b ? common(b, a % b) : a);
 
 export class Demolition {
   /**
@@ -114,6 +122,7 @@ export class Demolition {
     this.dirty = new Set();     // tiles to be put together again
     this.seeds = new Set();     // columns whose neighbours have to be asked again
     this.laid = new Map();      // tile -> when its litter was last drawn
+    this.pause = new Map();     // tile -> until when it stays as it was last put together
     this.damage = new Map();    // column key -> what it has taken in all
     this.clock = 0;
     this.spent = 0;
@@ -154,7 +163,7 @@ export class Demolition {
     this.falling.clear();
     this.laying = null;
     this.sites.length = this.queue.length = this.storms.length = this.events.length = this.later.length = 0;
-    for (const m of [this.creaks, this.doomed, this.dirty, this.seeds, this.laid, this.damage]) m.clear();
+    for (const m of [this.creaks, this.doomed, this.dirty, this.seeds, this.laid, this.pause, this.damage]) m.clear();
     this.cutter.clear();
     this.heaps.clear();
     this.lattice.clear();
@@ -542,7 +551,7 @@ export class Demolition {
       if (d < R) tiles.push({ t, d });
     }
     tiles.sort((a, b) => a.d - b.d);
-    const storm = { x, y, z, radius: R, damage, tiles, at: 0, ready: 0, t: 0, rooms: 0, blown: true };
+    const storm = { x, y, z, radius: R, damage, tiles, at: 0, ready: 0, t: 0, rooms: 0, blown: true, loose: [], told: false };
     this.storms.push(storm);
     return storm;
   }
@@ -578,25 +587,23 @@ export class Demolition {
     this._flattenThings(s, t);
     if (!gone.length) return;
     s.rooms += gone.length;
-    // The pieces one sees fly: out of the walls, more of them the nearer.
-    const near = Math.hypot(ox + size / 2 - this.eye.x, oz + size / 2 - this.eye.z);
-    let room = Math.min(near < 260 ? 46 : near < 600 ? 20 : 8, this.falling.most - this.falling.shown);
-    const walls = gone.filter(([c, k]) => (c.st[k] & SKIN) && c.stands(k));
-    const bodies = [], t0 = performance.now(), by = Math.max(1, Math.floor(walls.length / Math.max(1, room)));
-    for (let i = 0; i < walls.length && room > 0 && performance.now() - t0 < DEMO.striking; i += by) {
-      const [c, k, d] = walls[i], cells = [[c, k]];
-      if (k + 1 < c.n && c.stands(k + 1) && r() < 0.5) cells.push([c, k + 1]);
-      const b = this.falling.chunk(cells), x = b.x - s.x, z = b.z - s.z, l = Math.hypot(x, z) || 1, hard = (1.15 - d) * 21 * (0.6 + 0.7 * r());
-      b.under = null; b.ox = x / l; b.oz = z / l;
-      b.vx = (x / l) * hard + (r() - 0.5) * 4; b.vz = (z / l) * hard + (r() - 0.5) * 4; b.vy = (1.1 - d) * 11 * r();
-      b.wx = b.oz * (0.4 + r() * 1.6) + (r() - 0.5); b.wy = (r() - 0.5) * 1.2; b.wz = -b.ox * (0.4 + r() * 1.6) + (r() - 0.5);
-      // Its share of the heap comes with the rest of the street.
-      b.volume *= 0.2;
-      bodies.push(b);
-      room--;
+    // The pieces one sees fly: out of the walls, more of them the nearer, and
+    // each from another part of the tile than the last. There may not be the
+    // time for all of them, and in order they would all be from one corner.
+    const near = Math.hypot(ox + size / 2 - this.eye.x, oz + size / 2 - this.eye.z), most = near < 260 ? 46 : near < 600 ? 20 : 8;
+    const walls = gone.filter(([c, k]) => (c.st[k] & SKIN) && c.stands(k)), n = walls.length, list = [], had = new Set();
+    let step = Math.max(1, Math.round(n * 0.618));
+    while (common(step, n) > 1) step++;
+    for (let i = 0; i < n && list.length < most; i++) {
+      const [c, k, d] = walls[(i * step) % n], id = c.key * 64 + k;
+      if (had.has(id)) continue;
+      const cells = [[c, k]];
+      had.add(id);
+      if (k + 1 < c.n && c.stands(k + 1) && !had.has(id + 1) && r() < 0.5) { cells.push([c, k + 1]); had.add(id + 1); }
+      list.push({ cells, d });
     }
+    if (n) s.loose.push({ t: s.t, list: list.reverse() });
     for (const [c, k] of gone) if (L.take(c, k)) this._mark(c);
-    for (const b of bodies) this.falling._join(b);
     // What hung on what has gone comes down with it, unasked for anything more.
     if (rim.length) {
       const more = L.region(rim, 2).solve().falling();
@@ -606,6 +613,29 @@ export class Demolition {
       for (let i = 0; i < poured.length; i += 4) this.heaps.fill(poured[i], poured[i + 1], poured[i + 2], poured[i + 3]);
       this.heaps.settle(ox, oz, ox + size, oz + size);
     } });
+  }
+
+  /**
+   * What flies out of the walls a warhead takes, a few pieces a frame and from
+   * every tile in turn. A plain house is a tenth of a millisecond a piece and
+   * the Gate half of one, on a fast machine.
+   */
+  _fling(s) {
+    const r = this.random, t0 = performance.now();
+    do {
+      const from = s.loose.shift();
+      if (!from) return;
+      if (s.t - from.t > DEMO.late || this.falling.shown >= this.falling.most) continue;
+      const { cells, d } = from.list.pop();
+      if (from.list.length) s.loose.push(from);
+      const b = this.falling.chunk(cells), x = b.x - s.x, z = b.z - s.z, l = Math.hypot(x, z) || 1, hard = (1.15 - d) * 21 * (0.6 + 0.7 * r());
+      b.under = null; b.ox = x / l; b.oz = z / l;
+      b.vx = (x / l) * hard + (r() - 0.5) * 4; b.vz = (z / l) * hard + (r() - 0.5) * 4; b.vy = (1.1 - d) * 11 * r();
+      b.wx = b.oz * (0.4 + r() * 1.6) + (r() - 0.5); b.wy = (r() - 0.5) * 1.2; b.wz = -b.ox * (0.4 + r() * 1.6) + (r() - 0.5);
+      // Its share of the heap comes with the rest of the street.
+      b.volume *= 0.2;
+      this.falling._join(b);
+    } while (performance.now() - t0 < DEMO.cutting);
   }
 
   /** Everything small in a warhead's reach: gone near it, over further out. */
@@ -667,9 +697,11 @@ export class Demolition {
         const [ox, oz] = w.tileOrigin(s.tiles[s.ready++].t);
         this.lattice.prepare(ox + 1, oz + 1, ox + w.tileSize - 1, oz + w.tileSize - 1);
       }
+      this._fling(s);
       if (s.at < s.tiles.length) continue;
-      this.storms.splice(i, 1);
-      if (s.rooms && this.onCollapse) this.onCollapse({ x: s.x, y: this.world.groundHeight(s.x, s.z), z: s.z, radius: s.radius, height: 12, rooms: s.rooms, over: false, storm: true });
+      if (!s.told && s.rooms && this.onCollapse) this.onCollapse({ x: s.x, y: this.world.groundHeight(s.x, s.z), z: s.z, radius: s.radius, height: 12, rooms: s.rooms, over: false, storm: true });
+      s.told = true;
+      if (!s.loose.length) this.storms.splice(i, 1);
     }
   }
 
@@ -775,8 +807,13 @@ export class Demolition {
     for (const t of list) {
       // Not a second one that would take as long as the first.
       if (done.length && performance.now() - t0 > budget * 0.5) break;
+      // Nor the same one again for every piece that comes down on it, if it is
+      // one that takes long: it has the last of them soon enough.
+      if (budget < Infinity && this.clock < (this.pause.get(t) ?? 0)) continue;
       this.dirty.delete(t);
+      const t1 = performance.now();
       if (this.cutter.compose(t)) done.push(t);
+      this.pause.set(t, this.clock + Math.min(DEMO.pause[1], (performance.now() - t1) * DEMO.pause[0]));
     }
     if (done.length && this.onBaked) this.onBaked(done);
   }
@@ -1071,6 +1108,7 @@ export class Demolition {
     for (const site of [...this.sites]) { site.shown = site.level; this.bake(site); }
     for (let i = 0; i < 400 && this.busy; i++) {
       for (const s of this.storms) s.t = 1e6;
+      this.pause.clear();
       for (const l of this.later) l.t = 0;
       for (const e of this.events) e.t = -1;
       this.creaks.clear();

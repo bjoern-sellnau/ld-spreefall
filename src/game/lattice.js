@@ -476,6 +476,7 @@ export class Lattice {
     const tri = [ax, az, bx, bz, cx, cz];
     // The height of its plane over a point of the plan.
     const plane = (x, z) => ay - (nx * (x - ax) + nz * (z - az)) / ny;
+    let whose = null;
     for (let gx = cx0; gx <= cx1; gx++) {
       const strip = cx0 === cx1 ? tri : keepSide(keepSide(tri, 0, this.xOf(gx), 1), 0, this.xOf(gx + 1), -1);
       if (strip.length < 6) continue;
@@ -484,7 +485,7 @@ export class Lattice {
         if (pts.length < 6) continue;
         const area = Math.abs(areaOf(pts));
         if (area < 0.004) continue;
-        const col = this._column(gx, gz);
+        const col = whose = this._column(gx, gz);
         col.refs.push(tile, t);
         let lo = Infinity, hi = -Infinity;
         for (let i = 0; i < pts.length; i += 2) {
@@ -495,6 +496,10 @@ export class Lattice {
         col.roofs.push({ seed: seed & 63, up: ny > 0, area, lo, hi, pts: ny > 0 ? pts : null });
       }
     }
+    // The chip of a leaf or of a hoof is no roof over anything, but it goes
+    // when the rest does: ten thousand of them hung in the air where the Gate
+    // had been.
+    if (!whose) this._column(this.cxOf((ax + bx + cx) / 3), this.czOf((az + bz + cz) / 3)).refs.push(tile, t);
   }
 
   _wall(col, tile, t, seed, len, lo, hi, who, mat = 0) {

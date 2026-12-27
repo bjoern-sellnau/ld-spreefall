@@ -103,6 +103,8 @@ the title of either is **Version 1 | Version 2**, and in the pause of either
 same way at the same hour, on the page of the game you were in; **Spielen**
 carries on from there. Where the other version has a house in that place, you come
 out in the street beside it. Settings, money and campaigns are the same in both.
+Version 1 is the lighter of the two: on the processor here, which has to draw for
+itself, a picture at `low` takes 1.1 to 1.8 times as long in version 2.
 
 A clone has only version 2 at first. `npm run v1` takes version 1 out of the git
 history, builds its city with the tools it had and puts it in `v1/`, a few seconds
@@ -1175,7 +1177,8 @@ metres across round where it was announced.
 
 Shelter is a roof: a bus shelter (glass, a bench and the stop's green H on
 yellow) or a kiosk's awning, one every hundred and thirty metres or so of
-street, the passages of the Brandenburg Gate, any other roof over the way
+street where the pavement has room for it, the passages of the Brandenburg
+Gate, any other roof over the way
 (a canopy, an arcade), or the inside of a vehicle or a mech. Under it you are
 out of all four, except the very core of a tornado; the rain stops round you
 there, and a line under the warning says whether where you stand keeps it

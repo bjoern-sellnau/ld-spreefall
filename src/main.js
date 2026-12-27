@@ -29,7 +29,7 @@ import { Combat, COMBAT, DIFFICULTY } from './game/combat.js';
 import { Effects } from './game/effects.js';
 import { Weather, WEATHER, KINDS as WEATHER_KINDS, RANDOM as WEATHER_RANDOM } from './game/weather.js';
 import { Extreme, EXTREME, EXTREME_KINDS, warningText, strength as extremeStrength } from './game/extreme.js';
-import { SHELTERS, sheltersOf, covers, sheltersNearest, standIn, hurtShelter } from './game/shelters.js';
+import { SHELTERS, sheltersOf, roomFor, covers, placesFor, hurtShelter } from './game/shelters.js';
 import { Projectiles, PROJECTILE } from './game/projectiles.js';
 import { throwArc, THROW as THROW_SPEC } from './game/throwarc.js';
 import { ArcView } from './ui/arcview.js';
@@ -5221,11 +5221,10 @@ async function main() {
   function cityShelters() {
     const idx = trafficRoads();
     if (shelterIdx !== idx) {
-      const was = shelterList, now = sheltersOf(idx, trafficJunctions(), (cx, cz, x, z, bx, bz) => {
-        if (world.isLoaded && !world.isLoaded(x, z)) return false;
-        const gc = world.groundHeight(cx, cz), g = world.groundHeight(x, z);
-        return world.lineOfSight(cx, gc + 1, cz, x, g + 1, z) && Math.abs(g - gc) < 1.2
-          && world.lineOfSight(x, g + 1.2, z, bx, world.groundHeight(bx, bz) + 1.2, bz);
+      const was = shelterList, now = sheltersOf(idx, trafficJunctions(), (sh, cx, cz) => {
+        if (world.isLoaded && !world.isLoaded(sh.x, sh.z)) return false;
+        const gc = world.groundHeight(cx, cz), g = world.groundHeight(sh.x, sh.z);
+        return Math.abs(g - gc) < 1.2 && world.surfaceAt(sh.x, sh.z) !== SURFACE.WATER && roomFor(world, sh) && world.lineOfSight(cx, gc + 1, cz, sh.x, g + 1, sh.z);
       });
       shelterList = carryOver(was, now, ['health', 'broken']);
       shelterIdx = idx;
@@ -5285,24 +5284,6 @@ async function main() {
     }
     return roofList;
   }
-  /**
-   * Where the k-th one to arrive stands. Under a roof with room for many,
-   * the nearest spot nobody has taken that can be walked to in a straight
-   * line from where they are: a spot in the next passage over is the other
-   * side of a cross wall, and they would stand against it in the rain.
-   */
-  function placeIn(sh, k, sd, taken) {
-    if (!sh.spots) return standIn(sh, k);
-    const g = world.groundHeight(sd.x, sd.z);
-    const free = sh.spots.filter((p) => !taken.has(p))
-      .map((p) => ({ p, d: Math.hypot(p.x - sd.x, p.z - sd.z) })).sort((a, b) => a.d - b.d);
-    const seen = free.slice(0, 40).find(({ p }) =>
-      world.lineOfSight(sd.x, g + 1, sd.z, p.x, world.groundHeight(p.x, p.z) + 1, p.z));
-    const p = (seen || free[0] || { p: sh.spots[0] }).p;
-    taken.add(p);
-    return p;
-  }
-  const roomIn = (sh) => (sh.spots ? Math.min(60, sh.spots.length) : 3);
   /** You: under a roof, or in something with one. */
   function youSheltered() {
     if (state.inVehicle || state.inMech) return true;
@@ -5370,46 +5351,35 @@ async function main() {
   };
 
   /**
-   * Everybody who lives here and has a shelter near enough runs for it,
-   * three to a bus shelter or a kiosk and as many as fit under the Gate;
-   * the rest run away from where they are. When it is all over they go back
-   * to what they were doing.
+   * Whether somebody's feet take them to a place in a straight line: the ray at
+   * chest height that stops them, first all the way at the height they start at,
+   * which rules most places out, and then over the ground as it goes.
    */
-  /**
-   * Whether somebody can walk to a shelter in a straight line from where he
-   * is: the same ray at chest height that stops him when he walks, so what
-   * this lets through is what his feet will.
-   */
-  function walkable(sd, sh) {
-    if (sh.spots) return true;
-    const p = standIn(sh, 1);
-    const dx = p.x - sd.x, dz = p.z - sd.z;
-    const l = Math.hypot(dx, dz);
+  function canWalk(sd, p) {
+    const l = Math.hypot(p.x - sd.x, p.z - sd.z), step = 4;
     if (l < 0.5) return true;
-    return !world.raycast(sd.x, sd.y + 1.1, sd.z, dx / l, 0, dz / l, l);
+    const dx = (p.x - sd.x) / l, dz = (p.z - sd.z) / l;
+    if (world.raycast(sd.x, sd.y + 1.1, sd.z, dx, 0, dz, l)) return false;
+    for (let d = step; d < l; d += step) {
+      const x = sd.x + dx * d, z = sd.z + dz * d;
+      if (world.raycast(x, world.groundHeight(x, z) + 1.1, z, dx, 0, dz, Math.min(step, l - d))) return false;
+    }
+    return true;
   }
+  /**
+   * Everybody who lives here and has a shelter near enough runs for it,
+   * three to a bus shelter or a kiosk and one to every spot under the Gate.
+   * When it is all over they go back to what they were doing.
+   */
   function shelterCivilians(go) {
-    const room = new Map();
-    const taken = new Set();
-    const places = go ? [...cityShelters(), ...roofShelters()] : [];
-    for (const sd of soldiers.active) {
-      if (!sd.civilian || sd.health <= 0 || !sd.alive) continue;
-      if (!go) {
-        if (sd.directed && sd.directed.shelter) sd.directed = null;
-        continue;
-      }
-      if (Math.hypot(sd.x - player.x, sd.z - player.z) > 160) continue;
-      if (sd.directed && !sd.directed.shelter) continue;
-      // The nearest with room that he can walk to in a straight line, since
-      // that is how he walks; a full one sends him on to the next, and with
-      // nothing in a clear line he tries the nearest anyway.
-      const open = sheltersNearest(places, sd.x, sd.z, 90).filter((o) => (room.get(o) || 0) < roomIn(o));
-      const sh = open.find((o) => walkable(sd, o)) || open[0];
-      if (!sh) continue;
-      const k = room.get(sh) || 0;
-      room.set(sh, k + 1);
-      const p = placeIn(sh, k, sd, taken);
-      sd.directed = { x: p.x, z: p.z, speed: 3.6, bold: true, shelter: sh };
+    if (!go) {
+      for (const sd of soldiers.active) if (sd.directed && sd.directed.shelter) sd.directed = null;
+      return;
+    }
+    const people = soldiers.active.filter((sd) => sd.civilian && sd.alive && sd.health > 0
+      && Math.hypot(sd.x - player.x, sd.z - player.z) <= 160 && (!sd.directed || sd.directed.shelter));
+    for (const [sd, p] of placesFor(people, [...cityShelters(), ...roofShelters()], canWalk)) {
+      sd.directed = { ...p, speed: 3.6, bold: true };
     }
   }
 
